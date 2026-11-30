@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
+import { AwaitingReviewPanel } from '../components/AwaitingReviewPanel';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { PlanVersionStatusCard } from '../components/PlanVersionStatusCard';
 import { SpecStatusCard } from '../components/SpecStatusCard';
@@ -8,14 +9,13 @@ import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
 import { formatWhen } from '../lib/format';
-import type { CodebaseTarget, PlanImportProposalSummary } from '../lib/types';
+import type { CodebaseTarget } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 export function OverviewPage() {
   const { tenantId, project, metrics, knowledge, workItems, evidence, activities, campaigns, channels, live } =
     useWorkspace();
   const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
-  const [pendingPlanImports, setPendingPlanImports] = useState(0);
   const [codebaseTargets, setCodebaseTargets] = useState<CodebaseTarget[]>([]);
   const planningSteps = [
     {
@@ -59,23 +59,9 @@ export function OverviewPage() {
   useEffect(() => {
     let cancelled = false;
     if (!live || !tenantId || !project) {
-      setPendingPlanImports(0);
       setCodebaseTargets([]);
       return;
     }
-    apiFetch<PlanImportProposalSummary[]>(
-      `/tenants/${tenantId}/projects/${project.id}/plan-import-proposals/`,
-    )
-      .then((rows) => {
-        if (!cancelled) {
-          setPendingPlanImports(
-            (Array.isArray(rows) ? rows : []).filter((row) => row.status === 'Proposed').length,
-          );
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setPendingPlanImports(0);
-      });
     apiFetch<CodebaseTarget[]>(
       `/tenants/${tenantId}/projects/${project.id}/coordination/codebase-targets`,
     )
@@ -115,7 +101,10 @@ export function OverviewPage() {
         </div>
       </section>
 
-      <AgentPushCallout pendingPlanImports={pendingPlanImports} channelMessageCount={postedMessages} />
+      <AwaitingReviewPanel />
+
+      {/* Pending plan proposals are listed in the panel above; the callout now only explains channel messages. */}
+      <AgentPushCallout pendingPlanImports={0} channelMessageCount={postedMessages} />
 
       <section aria-labelledby="planning-flow-title" className="space-y-4">
         <div>
@@ -213,7 +202,7 @@ export function OverviewPage() {
             <EmptyState
               label={
                 postedMessages > 0
-                  ? 'No published knowledge yet. Agent payloads are on Coordination until Plan import is approved.'
+                  ? 'No published knowledge yet. Agent payloads are on Coordination until Plan review is approved.'
                   : 'No knowledge items yet.'
               }
             />

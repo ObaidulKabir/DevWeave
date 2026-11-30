@@ -45,6 +45,42 @@ function usePendingGrantCount(): number {
   return pending;
 }
 
+/**
+ * Plan expansion proposals agents made under reviewed knowledge. They come back with the outline read
+ * rather than from a list of their own, and stay proposed until an owner accepts or rejects them.
+ */
+function usePendingExpansionCount(): number {
+  const { tenantId, project, live } = useWorkspace();
+  const [pending, setPending] = useState(0);
+
+  useEffect(() => {
+    if (!live || !tenantId || !project) {
+      setPending(0);
+      return;
+    }
+
+    let cancelled = false;
+    const load = () => {
+      apiFetch<{ proposals?: Array<{ status: string }> }>(`/tenants/${tenantId}/projects/${project.id}/plan/`)
+        .then((outline) => {
+          if (!cancelled) setPending((outline?.proposals ?? []).filter((p) => p.status === 'Proposed').length);
+        })
+        .catch(() => {
+          if (!cancelled) setPending(0);
+        });
+    };
+
+    load();
+    const timer = window.setInterval(load, POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [tenantId, project, live]);
+
+  return pending;
+}
+
 type ReviewItem = {
   key: string;
   count: number;
@@ -59,8 +95,9 @@ type ReviewItem = {
  * other proposed knowledge, and agent grants. Each row links to the page where it is decided.
  */
 export function AwaitingReviewPanel() {
-  const { knowledge, live, project } = useWorkspace();
+  const { knowledge, workItems, evidence, live, project } = useWorkspace();
   const planProposals = usePendingPlanImports();
+  const expansions = usePendingExpansionCount();
   const grants = usePendingGrantCount();
 
   const { specDecisions, proposedKnowledge } = useMemo(() => {
@@ -68,6 +105,21 @@ export function AwaitingReviewPanel() {
     const spec = proposed.filter((item) => item.typeId === 'spec.decision').length;
     return { specDecisions: spec, proposedKnowledge: proposed.length - spec };
   }, [knowledge]);
+
+  // An agent reports work as done, but only a person verifies and approves it.
+  const workToVerify = useMemo(
+    () =>
+      workItems.filter(
+        (item) =>
+          item.reportedState === 'Completed' &&
+          (item.verificationState === 'Unverified' || item.approvalState === 'Pending'),
+      ).length,
+    [workItems],
+  );
+  const evidenceToReview = useMemo(
+    () => evidence.filter((record) => record.reviewState === 'Unreviewed').length,
+    [evidence],
+  );
 
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -81,6 +133,14 @@ export function AwaitingReviewPanel() {
       action: 'Review plans',
     },
     {
+      key: 'plan-expansions',
+      count: expansions,
+      label: (n) => `${plural(n, 'plan expansion proposal', 'plan expansion proposals')} from agents`,
+      hint: 'An expansion stays a suggestion until you accept it into the outline.',
+      to: '/plan-outline',
+      action: 'Review expansions',
+    },
+    {
       key: 'spec-decisions',
       count: specDecisions,
       label: (n) => `${plural(n, 'specification decision', 'specification decisions')} to approve`,
@@ -92,9 +152,25 @@ export function AwaitingReviewPanel() {
       key: 'knowledge',
       count: proposedKnowledge,
       label: (n) => `${plural(n, 'proposed knowledge item', 'proposed knowledge items')}`,
-      hint: 'Proposed items stay out of the governed plan until reviewed.',
+      hint: 'Includes specification overlays and bundles. Proposed items stay out of the governed plan until reviewed.',
       to: '/knowledge',
       action: 'Review knowledge',
+    },
+    {
+      key: 'work-to-verify',
+      count: workToVerify,
+      label: (n) => `${plural(n, 'completed work item', 'completed work items')} to verify or approve`,
+      hint: 'Agents report work as done; only a person verifies and approves it.',
+      to: '/work',
+      action: 'Verify work',
+    },
+    {
+      key: 'evidence',
+      count: evidenceToReview,
+      label: (n) => `${plural(n, 'evidence record', 'evidence records')} not yet reviewed`,
+      hint: 'Evidence does not count toward acceptance until it is reviewed.',
+      to: '/evidence',
+      action: 'Review evidence',
     },
     {
       key: 'grants',

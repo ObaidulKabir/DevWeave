@@ -1,0 +1,54 @@
+import { useEffect, useState } from 'react';
+import { apiFetch } from '../lib/api';
+import { formatWhen } from '../lib/format';
+import { useWorkspace } from '../workspace/WorkspaceContext';
+
+type ApiVersion = { service: string; version: string; commit?: string | null; startedAt?: string | null };
+
+/**
+ * Which build this Studio and the API are, so an owner can check what is deployed before re-testing
+ * something that was reported as fixed. The API part needs a signed-in session.
+ */
+export function BuildInfo() {
+  const { live } = useWorkspace();
+  const [api, setApi] = useState<ApiVersion | 'unavailable' | null>(null);
+
+  useEffect(() => {
+    if (!live) {
+      setApi(null);
+      return;
+    }
+    let cancelled = false;
+    apiFetch<ApiVersion>('/version')
+      .then((value) => {
+        if (!cancelled) setApi(value);
+      })
+      .catch(() => {
+        if (!cancelled) setApi('unavailable');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [live]);
+
+  const studioCommit = __STUDIO_COMMIT__ === 'unknown' ? 'no commit recorded' : __STUDIO_COMMIT__;
+
+  return (
+    <div
+      className="rounded-xl border border-[var(--line)] bg-white p-3 text-[10px] leading-relaxed text-[var(--muted)]"
+      aria-label="Build information"
+    >
+      <p className="font-semibold text-[var(--ink-soft)]">Build</p>
+      <p className="mt-1 font-mono" title={`Built ${__STUDIO_BUILT_AT__}`}>
+        Studio {__STUDIO_VERSION__} · {studioCommit}
+      </p>
+      <p className="font-mono" title={typeof api === 'object' && api?.startedAt ? `Started ${formatWhen(api.startedAt)}` : undefined}>
+        {api === null
+          ? 'API · sign in to check'
+          : api === 'unavailable'
+            ? 'API · version unavailable'
+            : `API ${api.version} · ${api.commit ?? 'no commit recorded'}`}
+      </p>
+    </div>
+  );
+}

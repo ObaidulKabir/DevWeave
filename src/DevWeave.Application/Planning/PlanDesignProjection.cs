@@ -44,5 +44,6 @@ public static class PlanDesignProjection
         resolvedItemId = proposal.ResolvedItemId?.Value,
         reviewedBy = proposal.ReviewedBy?.Value,
         proposal.ReviewedAt,
+        decisionNote = proposal.DecisionNote,
     };
 }

@@ -78,7 +78,7 @@ public static class PlanDesignEndpoints
         DecideExpansionRequest request, HttpContext http, PlanDesignService service, CancellationToken ct) =>
         await ExecuteAsync(() => service.DecideAsync(new(tenantId), new(projectId),
             AuthenticatedPrincipal.GetId(http), new(proposalId),
-            request.AcceptedItemId is { } id ? new(id) : null, ct), proposal => Results.Ok(PlanDesignProjection.Proposal(proposal)));
+            request.AcceptedItemId is { } id ? new(id) : null, request.Note, ct), proposal => Results.Ok(PlanDesignProjection.Proposal(proposal)));
 
     private static async Task<IResult> ExecuteAsync<T>(Func<Task<T>> action, Func<T, IResult> success)
     {
@@ -100,4 +100,5 @@ public sealed record DetachOutlineRequest(Guid ItemId);
 public sealed record CreatePlanWorkLinkRequest(Guid WorkItemId, Guid KnowledgeItemId, Guid RevisionId);
 public sealed record RemovePlanWorkLinkRequest(Guid WorkItemId, Guid KnowledgeItemId);
 public sealed record ProposeExpansionRequest(Guid ParentItemId, string Key, string Title, string TypeId, string Rationale);
-public sealed record DecideExpansionRequest(Guid? AcceptedItemId);
+/// <summary>Owner decision on an expansion proposal. A null AcceptedItemId rejects it; Note records why.</summary>
+public sealed record DecideExpansionRequest(Guid? AcceptedItemId, string? Note = null);

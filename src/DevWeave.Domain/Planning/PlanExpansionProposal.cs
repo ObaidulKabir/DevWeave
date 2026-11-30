@@ -28,6 +28,8 @@ public sealed class PlanExpansionProposal
     public KnowledgeItemId? ResolvedItemId { get; private set; }
     public PrincipalId? ReviewedBy { get; private set; }
     public DateTimeOffset? ReviewedAt { get; private set; }
+    /// <summary>Why the reviewer accepted or rejected the proposal; shown on the proposal so the reason is not lost.</summary>
+    public string? DecisionNote { get; private set; }
 
     private PlanExpansionProposal() { }
 
@@ -46,13 +48,16 @@ public sealed class PlanExpansionProposal
         };
     }
 
-    public void Decide(PrincipalId reviewer, KnowledgeItemId? acceptedItem)
+    public void Decide(PrincipalId reviewer, KnowledgeItemId? acceptedItem, string? note = null)
     {
+        if (note is { Length: > 2000 })
+            throw new ArgumentException("Decision note must be at most 2000 characters.");
         if (Status != PlanProposalStatus.Proposed)
             throw new InvalidOperationException("Proposal has already been decided.");
         Status = acceptedItem is null ? PlanProposalStatus.Rejected : PlanProposalStatus.Accepted;
         ResolvedItemId = acceptedItem;
         ReviewedBy = reviewer;
         ReviewedAt = DateTimeOffset.UtcNow;
+        DecisionNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
     }
 }

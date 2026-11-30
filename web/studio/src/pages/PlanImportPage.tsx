@@ -418,6 +418,14 @@ export function PlanImportPage() {
                 </ul>
               </section>
 
+              {detail.status !== 'Proposed' ? (
+                <p className="rounded-xl border border-[var(--line)] bg-[var(--mist)]/40 px-4 py-3 text-sm" data-testid="decision-note">
+                  <span className="font-semibold">{detail.status}</span>
+                  {detail.reviewedAt ? ` ${formatWhen(detail.reviewedAt)}` : ''}.{' '}
+                  {detail.decisionNote ? <>Reason: {detail.decisionNote}</> : 'No reason was recorded.'}
+                </p>
+              ) : null}
+
               {detail.status === 'Proposed' ? (
                 <div className="space-y-3 border-t border-[var(--line)] pt-4">
                   <label className="block space-y-1">

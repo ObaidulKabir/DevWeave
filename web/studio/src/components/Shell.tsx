@@ -3,6 +3,7 @@ import { useAuth } from '../auth/AuthContext';
 import { usePendingPlanImports } from '../lib/usePendingPlanImports';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { BrandMark } from './BrandMark';
+import { BuildInfo } from './BuildInfo';
 
 const NAV = [
   ['/apps', 'Applications'],
@@ -106,6 +107,7 @@ export function Shell() {
               </p>
             ) : null}
           </div>
+          <BuildInfo />
           <button
             type="button"
             className="w-full rounded-xl border border-[var(--line)] bg-white px-3 py-2 text-left text-sm font-semibold text-[var(--ink-soft)] transition hover:bg-[var(--mist)]"

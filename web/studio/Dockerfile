@@ -7,6 +7,9 @@ COPY . .
 # Empty = same-origin; nginx proxies API routes (see nginx.conf).
 ARG VITE_API_BASE_URL=
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+# .git is not in the build context, so the commit shown in the Studio footer is passed in.
+ARG VITE_BUILD_COMMIT=unknown
+ENV VITE_BUILD_COMMIT=$VITE_BUILD_COMMIT
 RUN npm run build
 
 FROM nginx:1.27-alpine

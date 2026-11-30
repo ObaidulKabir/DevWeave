@@ -116,6 +116,11 @@ export function AwaitingReviewPanel() {
       ).length,
     [workItems],
   );
+  // Work whose holder went quiet past what agents may take over: no agent will touch it, so a person must.
+  const stuckWork = useMemo(
+    () => workItems.filter((item) => item.claim?.state === 'NeedsAttention').length,
+    [workItems],
+  );
   const evidenceToReview = useMemo(
     () => evidence.filter((record) => record.reviewState === 'Unreviewed').length,
     [evidence],
@@ -163,6 +168,14 @@ export function AwaitingReviewPanel() {
       hint: 'Agents report work as done; only a person verifies and approves it.',
       to: '/work',
       action: 'Verify work',
+    },
+    {
+      key: 'stuck-work',
+      count: stuckWork,
+      label: (n) => `${plural(n, 'claimed work item', 'claimed work items')} stuck with no progress`,
+      hint: 'The agent missed its own deadline and no other agent will take it. Release it to the pool or decide what to do.',
+      to: '/work',
+      action: 'Review stuck work',
     },
     {
       key: 'evidence',

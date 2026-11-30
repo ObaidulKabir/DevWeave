@@ -24,6 +24,10 @@ public static class McpToolAuthorization
         ["get_project_metrics"] = [AgentCapability.ReadKnowledge],
         ["report_work_item"] = [AgentCapability.WriteKnowledge],
         ["update_work_item_plan_state"] = [AgentCapability.WriteKnowledge],
+        // Execution agents take work through the lease path; planning agents report it. Either may claim the next ready item.
+        ["claim_next_ready_work_item"] = [AgentCapability.ExecuteWorkflow, AgentCapability.WriteKnowledge],
+        ["heartbeat_work_item"] = [AgentCapability.ExecuteWorkflow, AgentCapability.WriteKnowledge],
+        ["release_work_item"] = [AgentCapability.ExecuteWorkflow, AgentCapability.WriteKnowledge],
         ["resolve_spec"] = [AgentCapability.ReadKnowledge],
         ["get_effective_spec"] = [AgentCapability.ReadKnowledge],
         ["list_spec_topics"] = [AgentCapability.ReadKnowledge],

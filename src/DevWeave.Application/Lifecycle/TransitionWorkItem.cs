@@ -36,6 +36,46 @@ public sealed class TransitionWorkItem
         ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: false, ct,
             item => item.Report(state, actorId, reason, expectedVersion));
 
+    /// <summary>Takes the work with the holder's estimated earliest and latest finish time.</summary>
+    public Task<WorkItemChange> StartWorkAsync(TenantId tenantId, ProjectId projectId,
+        WorkItemId itemId, PrincipalId actorId, string reason, int expectedVersion,
+        DateTimeOffset finishFrom, DateTimeOffset finishBy, CancellationToken ct = default) =>
+        ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: false, ct,
+            item => item.StartWork(actorId, reason, expectedVersion, finishFrom, finishBy));
+
+    /// <summary>
+    /// The holder shows it is still working, so the claim is not taken for abandoned. Passing a new finish time
+    /// extends the deadline; a bare note records progress and leaves the deadline as it was.
+    /// </summary>
+    public Task<WorkItemChange> TouchAsync(TenantId tenantId, ProjectId projectId,
+        WorkItemId itemId, PrincipalId actorId, string note, int expectedVersion,
+        DateTimeOffset? finishFrom = null, DateTimeOffset? finishBy = null,
+        CancellationToken ct = default) =>
+        ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: false, ct,
+            item => [item.Touch(actorId, note, expectedVersion, finishFrom, finishBy)]);
+
+    /// <summary>Another agent takes over work that went quiet and commits to its own estimate; the takeover is recorded and counted.</summary>
+    public Task<WorkItemChange> ReclaimAsync(TenantId tenantId, ProjectId projectId,
+        WorkItemId itemId, PrincipalId actorId, string reason, int expectedVersion,
+        DateTimeOffset? finishFrom = null, DateTimeOffset? finishBy = null,
+        CancellationToken ct = default) =>
+        ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: false, ct,
+            item => [item.Reclaim(actorId, reason, expectedVersion, finishFrom, finishBy)]);
+
+    /// <summary>
+    /// Returns work to the pool. The holder may release its own claim; a person with review authority
+    /// (project Owner or Admin) may release anyone's, which is how stuck work is freed.
+    /// </summary>
+    public async Task<WorkItemChange> ReleaseAsync(TenantId tenantId, ProjectId projectId,
+        WorkItemId itemId, PrincipalId actorId, string reason, int expectedVersion,
+        CancellationToken ct = default)
+    {
+        var principal = await _principals.GetByIdAsync(tenantId, actorId, ct);
+        var isPerson = principal is { IsActive: true, Type: PrincipalType.Human };
+        return await ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: isPerson, ct,
+            item => [item.Release(actorId, reason, expectedVersion, mayReleaseAny: isPerson)]);
+    }
+
     public Task<WorkItemChange> VerifyAsync(TenantId tenantId, ProjectId projectId,
         WorkItemId itemId, PrincipalId actorId, string reason, int expectedVersion,
         CancellationToken ct = default) =>

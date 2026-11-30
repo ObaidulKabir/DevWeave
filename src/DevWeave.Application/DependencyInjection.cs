@@ -57,6 +57,8 @@ public static class DependencyInjection
         services.AddScoped<ReplanWork>();
         services.AddScoped<ListWorkItems>();
         services.AddScoped<TransitionWorkItem>();
+        services.AddSingleton(WorkClaimPolicy.Default);
+        services.AddScoped<ClaimNextReadyWorkItem>();
         services.AddScoped<ListWorkItemTransitions>();
 
         services.AddScoped<CreateKnowledgeItem>();

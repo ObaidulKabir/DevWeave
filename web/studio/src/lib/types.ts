@@ -158,6 +158,20 @@ export interface Relationship {
   createdBy?: string;
 }
 
+/**
+ * Who is working on an item and whether the claim is healthy. Held is on track; Overdue is past the deadline the
+ * agent promised; Stale means another agent may take it over; NeedsAttention means a person must decide.
+ */
+export interface WorkClaim {
+  state: 'None' | 'Held' | 'Overdue' | 'Stale' | 'NeedsAttention';
+  holderId?: string | null;
+  idleMinutes?: number | null;
+  overdueMinutes?: number | null;
+  expectedFinishFrom?: string | null;
+  expectedFinishBy?: string | null;
+  reclaimCount: number;
+}
+
 export interface WorkItem {
   id: string;
   key: string;
@@ -171,6 +185,7 @@ export interface WorkItem {
   approvalState: string;
   version?: number;
   updatedAt?: string;
+  claim?: WorkClaim;
 }
 
 export interface Milestone {

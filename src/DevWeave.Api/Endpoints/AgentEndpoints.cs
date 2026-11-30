@@ -37,6 +37,7 @@ public static class AgentEndpoints
         group.MapGet("/agents/{agentId:guid}/grants", ListGrantsAsync);
         group.MapPost("/agent-credentials/{credentialId:guid}/test", TestCredentialAsync);
         group.MapPost("/agents/{agentId:guid}/connection-check", CheckConnectionAsync);
+        group.MapPost("/agents/connect", ConnectAgentAsync);
         group.MapPost("/agent-grants", GrantCapabilityAsync);
         group.MapPost("/agent-grants/{grantId:guid}/approve", ApproveGrantAsync);
         group.MapPost("/agent-grants/{grantId:guid}/revoke", RevokeGrantAsync);
@@ -164,6 +165,70 @@ public static class AgentEndpoints
 
         var ok = result.Passed && stages.All(s => s.Status != "failed");
         return Results.Ok(new KeyTestResponse(ok, result.Agent?.Id.Value, stages));
+    }
+
+    /// <summary>
+    /// Connects an agent to a project in one all-or-nothing step: creates the agent when asked, adds it to the tenant
+    /// and project, proposes and approves the preset's grants, and issues a key. The caller must be able to approve
+    /// grants (tenant Owner or Admin); if any step fails nothing is left behind.
+    /// </summary>
+    private static async Task<IResult> ConnectAgentAsync(
+        Guid tenantId,
+        ConnectAgentRequest request,
+        ConnectAgent useCase,
+        HttpContext http,
+        CancellationToken ct)
+    {
+        if (!AgentPresets.TryGet(request.Preset, out var capabilities))
+            return Results.BadRequest(new AgentError("invalid-preset", $"Preset must be one of: {string.Join(", ", AgentPresets.Names)}."));
+
+        try
+        {
+            var connection = await useCase.ExecuteAsync(
+                new TenantId(tenantId),
+                AuthenticatedPrincipal.GetId(http),
+                new ConnectAgentCommand(
+                    request.AgentId is { } id ? new PrincipalId(id) : null,
+                    request.NewAgentEmail,
+                    new ProjectId(request.ProjectId),
+                    capabilities,
+                    request.ClassificationCeiling,
+                    string.IsNullOrWhiteSpace(request.Label) ? AgentPresets.DefaultLabel(request.Preset) : request.Label.Trim(),
+                    request.ExpiresAt),
+                ct);
+
+            var credential = connection.Credential.Credential;
+            return Results.Created(
+                $"/tenants/{tenantId}/agents/{connection.Agent.Id}",
+                new AgentConnectedResponse(
+                    MapAgent(connection.Agent),
+                    connection.AgentCreated,
+                    request.Preset.Trim(),
+                    MapCredential(connection.Credential),
+                    connection.Grants.Select(MapGrant).ToList(),
+                    $"/tenants/{tenantId}/agent-credentials/{credential.Id}/authenticate",
+                    $"/tenants/{tenantId}/projects/{request.ProjectId}/mcp/rpc"));
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.BadRequest(new AgentError("invalid-request", ex.Message));
+        }
+        catch (NotFoundException)
+        {
+            return Results.NotFound();
+        }
+        catch (ConflictException ex)
+        {
+            return Results.Conflict(new AgentError("agent-conflict", ex.Message));
+        }
+        catch (UnauthorizedTenantException ex)
+        {
+            return Results.Json(new AgentError("forbidden", ex.Message), statusCode: StatusCodes.Status403Forbidden);
+        }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            return Results.Conflict(new AgentError("agent-conflict", "The agent or its membership conflicts with existing data; an agent with this email may already exist."));
+        }
     }
 
     private static async Task<IResult> ListAgentsAsync(

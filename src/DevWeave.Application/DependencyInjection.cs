@@ -146,6 +146,7 @@ public static class DependencyInjection
         services.AddScoped<AuthenticateAgent>();
         services.AddScoped<DiagnoseAgentCredential>();
         services.AddScoped<CheckAgentConnection>();
+        services.AddScoped<ConnectAgent>();
         services.AddScoped<GrantAgentCapability>();
         services.AddScoped<ApproveAgentGrant>();
         services.AddScoped<RevokeAgentGrant>();

@@ -45,7 +45,7 @@ export function RelationsPage() {
           <EmptyState
             label={
               postedMessages > 0
-                ? 'No published relations yet. Agent Relations messages are on Coordination until Plan import is approved.'
+                ? 'No published relations yet. Agent Relations messages are on Coordination until Plan review is approved.'
                 : 'No relationships loaded for this project. First create knowledge items, then connect them using a registered relation type through the API.'
             }
           />

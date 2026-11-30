@@ -321,7 +321,7 @@ export function CoordinationPage() {
           title="Channel messages"
           subtitle={
             selectedChannelId
-              ? `Payloads posted to ${shortId(selectedChannelId)}. These are not Knowledge items until Plan import.`
+              ? `Payloads posted to ${shortId(selectedChannelId)}. These are not Knowledge items until Plan review.`
               : 'Select a channel to read what the agent posted.'
           }
         >

@@ -1,5 +1,6 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { usePendingPlanImports } from '../lib/usePendingPlanImports';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { BrandMark } from './BrandMark';
 
@@ -10,7 +11,7 @@ const NAV = [
   ['/overview', 'Overview'],
   ['/plan-map', 'Plan map'],
   ['/plan-outline', 'Plan outline'],
-  ['/plan-import', 'Plan import'],
+  ['/plan-import', 'Plan review'],
   ['/plan-versions', 'Plan versions'],
   ['/knowledge', 'Knowledge'],
   ['/documents', 'Documents'],
@@ -31,6 +32,7 @@ export function Shell() {
   const navigate = useNavigate();
   const { logout, principalId, source } = useAuth();
   const { tenantId, project, projects, setProjectId, connection, live, error } = useWorkspace();
+  const pendingPlanImports = usePendingPlanImports();
 
   function onLogout() {
     logout();
@@ -65,14 +67,22 @@ export function Shell() {
               to={to}
               end={to === '/apps'}
               className={({ isActive }) =>
-                `block rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                `flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition ${
                   isActive
                     ? 'bg-teal-50 text-[var(--signal)]'
                     : 'text-[var(--ink-soft)] hover:bg-[var(--mist)] hover:text-[var(--ink)]'
                 }`
               }
             >
-              {label}
+              <span>{label}</span>
+              {to === '/plan-import' && pendingPlanImports > 0 ? (
+                <span
+                  className="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold leading-none text-white"
+                  aria-label={`${pendingPlanImports} plan ${pendingPlanImports === 1 ? 'proposal' : 'proposals'} awaiting review`}
+                >
+                  {pendingPlanImports}
+                </span>
+              ) : null}
             </NavLink>
           ))}
         </nav>

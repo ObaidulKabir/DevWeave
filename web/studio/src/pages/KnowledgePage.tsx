@@ -367,7 +367,7 @@ export function KnowledgePage() {
               <EmptyState
                 label={
                   knowledge.length === 0 && postedMessages > 0
-                    ? 'No published knowledge. Agent Knowledge/Relations/Work messages are on Coordination until Plan import.'
+                    ? 'No published knowledge. Agent Knowledge/Relations/Work messages are on Coordination until Plan review.'
                     : filter === 'review'
                       ? 'Nothing is waiting for review. 🎉'
                       : 'No items in this view.'

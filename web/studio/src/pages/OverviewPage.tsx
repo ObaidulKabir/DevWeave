@@ -213,7 +213,7 @@ export function OverviewPage() {
             <EmptyState
               label={
                 postedMessages > 0
-                  ? 'No published knowledge yet. Agent payloads are on Coordination until Plan import is approved.'
+                  ? 'No published knowledge yet. Agent payloads are on Coordination until Plan review is approved.'
                   : 'No knowledge items yet.'
               }
             />

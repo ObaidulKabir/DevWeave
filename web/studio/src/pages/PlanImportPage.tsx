@@ -6,6 +6,7 @@ import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
 import { formatWhen, shortId } from '../lib/format';
+import { PLAN_IMPORTS_CHANGED } from '../lib/usePendingPlanImports';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 type PlanImportSummary = {
@@ -60,6 +61,20 @@ type PlanImportDetail = PlanImportSummary & {
   resultMapping?: Record<string, string> | null;
 };
 
+/** "5 knowledge items, 2 outline entries, 3 relations and 5 work items" from a proposal's counts. */
+function describeCreated(p: PlanImportSummary): string {
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const parts = [
+    plural(p.knowledgeCount, 'knowledge item', 'knowledge items'),
+    plural(p.outlineCount, 'outline entry', 'outline entries'),
+    plural(p.relationCount, 'relation', 'relations'),
+    plural(p.milestoneCount, 'milestone', 'milestones'),
+    plural(p.workItemCount, 'work item', 'work items'),
+  ];
+  if ((p.codebaseTargetCount ?? 0) > 0) parts.push(plural(p.codebaseTargetCount ?? 0, 'git target', 'git targets'));
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+}
+
 export function PlanImportPage() {
   const { tenantId, project, live, busy, run, refresh, channels } = useWorkspace();
   const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
@@ -112,9 +127,10 @@ export function PlanImportPage() {
       });
       setDetail(updated);
       setNote('');
-      setMessage(action === 'approve' ? 'Plan import approved and materialized.' : 'Plan import rejected.');
+      setMessage(action === 'approve' ? 'Plan proposal approved and materialized.' : 'Plan proposal rejected.');
       await load();
       await refresh();
+      window.dispatchEvent(new Event(PLAN_IMPORTS_CHANGED));
     });
   }
 
@@ -122,7 +138,7 @@ export function PlanImportPage() {
     <div className="space-y-6">
       <section className="panel rounded-2xl px-6 py-6">
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">Control plane · Review</p>
-        <h2 className="font-display mt-2 text-3xl font-bold tracking-tight">Plan import proposals</h2>
+        <h2 className="font-display mt-2 text-3xl font-bold tracking-tight">Plan review</h2>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
           Desktop planning agents submit full plan bundles via <code className="font-mono text-xs">propose_initial_plan</code>.
           Review the immutable payload here; approve to materialize Knowledge, Relations, outline, and Work without retyping.
@@ -271,6 +287,9 @@ export function PlanImportPage() {
                       onChange={(event) => setNote(event.target.value)}
                     />
                   </label>
+                  <p className="text-sm text-[var(--ink-soft)]" data-testid="approve-summary">
+                    Approving creates {describeCreated(detail)}. Rejecting creates nothing.
+                  </p>
                   <div className="flex flex-wrap gap-2">
                     <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void decide('approve')}>
                       Approve and materialize
@@ -280,6 +299,29 @@ export function PlanImportPage() {
                     </button>
                   </div>
                 </div>
+              ) : detail.status === 'Approved' ? (
+                <section className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4" role="status">
+                  <h3 className="font-display text-lg font-bold text-emerald-900">Approved: {describeCreated(detail)} created</h3>
+                  <p className="text-sm text-emerald-950">Open the result:</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Link className="btn btn-primary" to="/plan-outline">View plan outline</Link>
+                    {detail.workItemCount > 0 ? (
+                      <Link className="btn btn-ghost" to="/work">View work items</Link>
+                    ) : null}
+                    <Link className="btn btn-ghost" to="/knowledge">View knowledge</Link>
+                    {detail.relationCount > 0 ? (
+                      <Link className="btn btn-ghost" to="/relations">View relations</Link>
+                    ) : null}
+                  </div>
+                  {detail.resultMapping ? (
+                    <details>
+                      <summary className="cursor-pointer text-xs font-semibold text-emerald-900">Result mapping (proposal ref to created id)</summary>
+                      <pre className="mt-2 overflow-auto rounded-xl border border-[var(--line)] bg-white px-3 py-3 font-mono text-[11px]">
+                        {JSON.stringify(detail.resultMapping, null, 2)}
+                      </pre>
+                    </details>
+                  ) : null}
+                </section>
               ) : detail.resultMapping ? (
                 <section>
                   <h3 className="font-display text-lg font-bold">Result mapping</h3>

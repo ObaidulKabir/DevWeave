@@ -16,7 +16,7 @@ export function AgentPushCallout({
         <p className="mt-1 leading-relaxed">
           Imported Knowledge, Relations, and Work stay unpublished until an Owner approves the immutable bundle in{' '}
           <Link className="font-semibold underline" to="/plan-import">
-            Plan import
+            Plan review
           </Link>
           . Coordination channels do not display planning records.
         </p>
@@ -44,7 +44,7 @@ export function AgentPushCallout({
           to read the payloads. To materialize a plan, the planning agent must call{' '}
           <code className="font-mono text-xs">propose_initial_plan</code>, then an Owner approves it under{' '}
           <Link className="font-semibold underline" to="/plan-import">
-            Plan import
+            Plan review
           </Link>
           .
         </p>

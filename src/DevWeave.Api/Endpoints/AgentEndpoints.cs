@@ -8,6 +8,8 @@ using DevWeave.Domain.Agents;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Projects;
+using DevWeave.Application.Abstractions.Planned;
+using DevWeave.Mcp.Protocol;
 
 namespace DevWeave.Api.Endpoints;
 
@@ -33,6 +35,7 @@ public static class AgentEndpoints
         group.MapPost("/agents/{agentId:guid}/credentials/{credentialId:guid}/enable", EnableCredentialAsync);
         group.MapPost("/agents/{agentId:guid}/credentials/{credentialId:guid}/rotate", RotateCredentialAsync);
         group.MapGet("/agents/{agentId:guid}/grants", ListGrantsAsync);
+        group.MapPost("/agent-credentials/{credentialId:guid}/test", TestCredentialAsync);
         group.MapPost("/agent-grants", GrantCapabilityAsync);
         group.MapPost("/agent-grants/{grantId:guid}/approve", ApproveGrantAsync);
         group.MapPost("/agent-grants/{grantId:guid}/revoke", RevokeGrantAsync);
@@ -59,6 +62,72 @@ public static class AgentEndpoints
         return Results.Created(
             $"/tenants/{tenantId}/agents/{agent.Id}",
             MapAgent(agent));
+    }
+
+    /// <summary>
+    /// Owner-side key test. Runs the exchange and one MCP initialize call server-side, where the real
+    /// identity is known, and reports which stage failed. The anonymous exchange keeps its opaque 401.
+    /// </summary>
+    private static async Task<IResult> TestCredentialAsync(
+        Guid tenantId,
+        Guid credentialId,
+        TestAgentCredentialRequest request,
+        DiagnoseAgentCredential diagnose,
+        IAccessTokenService tokens,
+        McpServer mcp,
+        IAgentGrantRepository grants,
+        HttpContext http,
+        CancellationToken ct)
+    {
+        var tenant = new TenantId(tenantId);
+        var diagnosis = await diagnose.ExecuteAsync(tenant, new AgentCredentialId(credentialId), request.Secret, ct);
+        var stages = diagnosis.Stages.Select(s => new KeyTestStageResponse(s.Name, s.Status, s.Detail)).ToList();
+
+        if (!diagnosis.Passed || diagnosis.Agent is null)
+            return Results.Ok(new KeyTestResponse(false, diagnosis.Agent?.Id.Value, stages));
+
+        var agent = diagnosis.Agent;
+
+        try
+        {
+            tokens.Issue(agent.TenantId, agent.Id, agent.Type, TimeSpan.FromMinutes(1));
+            stages.Add(new("token", "passed", "A short-lived access token was issued."));
+        }
+        catch (Exception)
+        {
+            stages.Add(new("token", "failed", "The server could not issue an access token. Check the Auth signing key configuration."));
+            stages.Add(new("mcp-initialize", "skipped", "Not checked because an earlier stage failed."));
+            stages.Add(new("grants", "skipped", "Not checked because an earlier stage failed."));
+            return Results.Ok(new KeyTestResponse(false, agent.Id.Value, stages));
+        }
+
+        if (request.ProjectId is not { } projectGuid)
+        {
+            stages.Add(new("mcp-initialize", "skipped", "Select a project to test the MCP initialize call."));
+            stages.Add(new("grants", "skipped", "Select a project to check grants."));
+            return Results.Ok(new KeyTestResponse(true, agent.Id.Value, stages));
+        }
+
+        var projectId = new ProjectId(projectGuid);
+        var scope = new AuthorizedScope(tenant, agent.Id, projectId, "MCP key test", http.TraceIdentifier);
+        var response = await mcp.HandleRequestAsync(scope, Guid.Empty, new JsonRpcRequest("2.0", 1, McpMethods.Initialize, null), ct);
+        var initialized = response.Error is null;
+        stages.Add(initialized
+            ? new("mcp-initialize", "passed", "The MCP server answered initialize for this agent.")
+            : new("mcp-initialize", "failed", $"MCP initialize was refused: {response.Error!.Message}"));
+
+        var now = DateTimeOffset.UtcNow;
+        var active = (await grants.ListForAgentAsync(tenant, agent.Id, ct))
+            .Where(g => g.IsActive(now) && g.CoversProject(projectId))
+            .Select(g => g.Capability.ToString())
+            .Distinct()
+            .OrderBy(c => c, StringComparer.Ordinal)
+            .ToList();
+        stages.Add(active.Count > 0
+            ? new("grants", "passed", $"Active grants for this project: {string.Join(", ", active)}.")
+            : new("grants", "failed", "This agent has no active grants for the project. Approve a Planning or Execution preset first."));
+
+        return Results.Ok(new KeyTestResponse(initialized && active.Count > 0, agent.Id.Value, stages));
     }
 
     private static async Task<IResult> ListAgentsAsync(

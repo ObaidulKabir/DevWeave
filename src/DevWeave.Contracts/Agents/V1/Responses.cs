@@ -110,3 +110,8 @@ public sealed record AccessTokenResponse(
     string AccessToken,
     string TokenType,
     int ExpiresInSeconds);
+/// <summary>One stage of an owner-side key test. Status is passed, failed or skipped.</summary>
+public sealed record KeyTestStageResponse(string Name, string Status, string Detail);
+
+/// <summary>Result of an owner-side key test. Never returned to anonymous callers.</summary>
+public sealed record KeyTestResponse(bool Ok, Guid? AgentId, IReadOnlyList<KeyTestStageResponse> Stages);

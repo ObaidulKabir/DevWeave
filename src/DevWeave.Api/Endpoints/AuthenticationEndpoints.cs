@@ -21,6 +21,11 @@ public static class AuthenticationEndpoints
         endpoints.MapPost("/tenants/{tenantId:guid}/agents/{agentId:guid}/authenticate", AuthenticateAgentAsync)
             .AllowAnonymous();
 
+        // Credential-only exchange: the credential id already identifies the owning agent, so callers do
+        // not have to supply (and keep in sync) a second id.
+        endpoints.MapPost("/tenants/{tenantId:guid}/agent-credentials/{credentialId:guid}/authenticate", ExchangeCredentialAsync)
+            .AllowAnonymous();
+
         endpoints.MapGet("/auth/whoami", WhoAmIAsync).RequireAuthorization();
 
         return endpoints;
@@ -40,6 +45,37 @@ public static class AuthenticationEndpoints
                 new TenantId(tenantId),
                 new PrincipalId(agentId),
                 new AgentCredentialId(request.CredentialId),
+                request.Secret,
+                ct);
+
+            var accessToken = tokens.Issue(agent.TenantId, agent.Id, agent.Type, AccessTokenLifetime);
+
+            return Results.Ok(new AccessTokenResponse(
+                accessToken,
+                "Bearer",
+                (int)AccessTokenLifetime.TotalSeconds));
+        }
+        catch (UnauthorizedTenantException)
+        {
+            return Results.Json(
+                new AgentError("authentication-failed", "Invalid agent credentials."),
+                statusCode: StatusCodes.Status401Unauthorized);
+        }
+    }
+
+    private static async Task<IResult> ExchangeCredentialAsync(
+        Guid tenantId,
+        Guid credentialId,
+        ExchangeCredentialRequest request,
+        AuthenticateAgent useCase,
+        IAccessTokenService tokens,
+        CancellationToken ct)
+    {
+        try
+        {
+            var agent = await useCase.ExecuteAsync(
+                new TenantId(tenantId),
+                new AgentCredentialId(credentialId),
                 request.Secret,
                 ct);
 

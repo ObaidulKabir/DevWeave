@@ -11,6 +11,12 @@ public sealed record IssueAgentCredentialRequest(string Label, DateTimeOffset? E
 
 public sealed record AuthenticateAgentRequest(Guid CredentialId, string Secret);
 
+/// <summary>Credential-only exchange: the credential id is in the route, so only the secret is sent.</summary>
+public sealed record ExchangeCredentialRequest(string Secret);
+
+/// <summary>Owner-side key test; ProjectId enables the MCP initialize and grant checks.</summary>
+public sealed record TestAgentCredentialRequest(string Secret, Guid? ProjectId);
+
 public sealed record RevokeAgentCredentialRequest(Guid Actor);
 
 public sealed record DisableAgentCredentialRequest(Guid Actor);

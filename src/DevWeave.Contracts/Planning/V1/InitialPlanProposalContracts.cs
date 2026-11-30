@@ -92,6 +92,17 @@ public sealed record InitialPlanProposalDetailResponse(
     DateTimeOffset? ReviewedAt,
     string? DecisionNote,
     InitialPlanProposalV1 Payload,
-    IReadOnlyDictionary<string, Guid>? ResultMapping);
+    IReadOnlyDictionary<string, Guid>? ResultMapping,
+    IReadOnlyList<string>? DeclinedRefs = null);
 
-public sealed record DecideInitialPlanProposalRequest(string? Note);
+/// <summary>
+/// Owner decision on a plan proposal. When none of the ref lists is supplied, approval applies the whole
+/// bundle. When any list is supplied the approval is partial: only the listed knowledge items, work items
+/// and codebase targets are created, and everything not listed is declined. Relations, outline nodes,
+/// milestones and work links follow the items they connect. Ignored on reject.
+/// </summary>
+public sealed record DecideInitialPlanProposalRequest(
+    string? Note,
+    IReadOnlyList<string>? KnowledgeRefs = null,
+    IReadOnlyList<string>? WorkItemRefs = null,
+    IReadOnlyList<string>? CodebaseTargetRefs = null);

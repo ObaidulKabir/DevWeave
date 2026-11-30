@@ -47,7 +47,8 @@ public static class PlanImportEndpoints
             async () =>
             {
                 var (proposal, _) = await service.ApproveAsync(
-                    new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(proposalId), request?.Note, ct);
+                    new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(proposalId), request?.Note, ct,
+                    PlanImportSelection.From(request));
                 return service.ToDetail(proposal);
             },
             Results.Ok);

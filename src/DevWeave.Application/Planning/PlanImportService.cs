@@ -114,7 +114,8 @@ public sealed class PlanImportService(
         PrincipalId actor,
         InitialPlanProposalId id,
         string? note,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        PlanImportSelection? selection = null)
     {
         await AuthorizeHumanReviewerAsync(tenant, project, actor, ct);
         var proposal = await proposals.GetAsync(tenant, project, id, ct)
@@ -124,7 +125,10 @@ public sealed class PlanImportService(
         if (proposal.ProposedBy == actor)
             throw new ConflictException("A proposer cannot approve their own plan import.");
 
+        // The stored payload and its hash never change; a selection only narrows what is materialized.
         var payload = Deserialize(proposal.PayloadJson);
+        if (selection is not null)
+            payload = selection.Apply(payload);
         await ValidatePayloadAsync(tenant, project, payload, Classification.Restricted, ct);
 
         IReadOnlyDictionary<string, Guid> mapping = new Dictionary<string, Guid>();
@@ -189,6 +193,7 @@ public sealed class PlanImportService(
         IReadOnlyDictionary<string, Guid>? mapping = null;
         if (!string.IsNullOrWhiteSpace(proposal.ResultMappingJson))
             mapping = JsonSerializer.Deserialize<Dictionary<string, Guid>>(proposal.ResultMappingJson, JsonOptions);
+        var declined = DeclinedRefs(proposal.Status, payload, mapping);
         return new InitialPlanProposalDetailResponse(
             proposal.Id.Value,
             proposal.IdempotencyKey,
@@ -201,7 +206,27 @@ public sealed class PlanImportService(
             proposal.ReviewedAt,
             proposal.DecisionNote,
             payload,
-            mapping);
+            mapping,
+            declined);
+    }
+
+    /// <summary>
+    /// Refs of items in an approved proposal that were not created, such as knowledge:adr or work:w2, so a
+    /// partial approval shows exactly what was declined.
+    /// </summary>
+    private static IReadOnlyList<string>? DeclinedRefs(
+        InitialPlanProposalStatus status,
+        InitialPlanProposalV1 payload,
+        IReadOnlyDictionary<string, Guid>? mapping)
+    {
+        if (status != InitialPlanProposalStatus.Approved || mapping is null)
+            return null;
+
+        return payload.Knowledge.Select(k => $"knowledge:{k.Ref}")
+            .Concat((payload.WorkItems ?? []).Select(w => $"work:{w.Ref}"))
+            .Concat((payload.CodebaseTargets ?? []).Select(t => $"codebase:{t.Ref}"))
+            .Where(key => !mapping.ContainsKey(key))
+            .ToArray();
     }
 
     private async Task<Dictionary<string, Guid>> MaterializeAsync(

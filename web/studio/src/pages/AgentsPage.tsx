@@ -24,10 +24,14 @@ const CAPABILITIES: { value: string; label: string; help: string }[] = [
   { value: 'TraverseRelations', label: 'Traverse relations', help: 'Follow typed relations between knowledge items.' },
   { value: 'ExecuteWorkflow', label: 'Execute workflow', help: 'Take leases, submit change sets and request integration.' },
 ];
+const PLANNING_CAPABILITIES = ['ReadKnowledge', 'WriteKnowledge', 'TraverseRelations'] as const;
+const EXECUTION_CAPABILITIES = ['ReadKnowledge', 'AssembleContext', 'ExecuteWorkflow'] as const;
 const AGENT_PRESETS = {
-  Planning: ['ReadKnowledge', 'WriteKnowledge', 'TraverseRelations'],
-  Execution: ['ReadKnowledge', 'AssembleContext', 'ExecuteWorkflow'],
-} as const;
+  Planning: PLANNING_CAPABILITIES as readonly string[],
+  Execution: EXECUTION_CAPABILITIES as readonly string[],
+  // Solo / pilot: one agent carries both roles. Use separate agents once several agents work in parallel.
+  Combined: [...new Set<string>([...PLANNING_CAPABILITIES, ...EXECUTION_CAPABILITIES])] as readonly string[],
+};
 const CEILINGS = ['Public', 'Internal', 'Confidential', 'Restricted'] as const;
 
 type AgentRecord = {
@@ -827,8 +831,13 @@ export function AgentsPage() {
                   <button type="button" className="btn btn-ghost text-xs" disabled={disabled || !project} onClick={() => applyPreset('Execution')}>
                     Apply Execution
                   </button>
+                  <button type="button" className="btn btn-ghost text-xs" disabled={disabled || !project} onClick={() => applyPreset('Combined')}>
+                    Apply Planning + Execution
+                  </button>
                   <p className="w-full text-xs text-[var(--muted)]">
-                    Planning: design and propose_initial_plan. Execution: leases and change sets. Keep them on separate agents.
+                    Planning: design and propose_initial_plan. Execution: leases and change sets. Planning + Execution
+                    gives one agent both roles, fine for a solo or pilot agent; use separate agents when several agents
+                    work in parallel.
                   </p>
                 </div>
 

@@ -7,8 +7,27 @@ import { StateBadge } from '../components/StateBadge';
 import { MetaLine } from '../components/MetaLine';
 import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
-import type { Milestone, WorkItem } from '../lib/types';
+import { shortId } from '../lib/format';
+import type { Milestone, WorkClaim, WorkItem } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
+
+/** One plain sentence for a claim: who has it, what they promised, and what happens next. */
+function claimSummary(claim?: WorkClaim): string {
+  if (!claim || claim.state === 'None') return 'Not claimed';
+  const by = claim.expectedFinishBy ? new Date(claim.expectedFinishBy).toLocaleString() : null;
+  const holder = claim.holderId ? `Held by ${shortId(claim.holderId)}` : 'Held';
+  const promise = by ? `, promised to finish by ${by}` : '';
+  switch (claim.state) {
+    case 'Held':
+      return `${holder}${promise}.`;
+    case 'Overdue':
+      return `${holder}${promise}; ${claim.overdueMinutes ?? 0} min past that. Another agent takes it over if it runs further over.`;
+    case 'Stale':
+      return `${holder}${promise}; ${claim.overdueMinutes ?? claim.idleMinutes ?? 0} min past. The next agent that asks for work takes it over.`;
+    default:
+      return `${holder}${promise}. No progress for too long${claim.reclaimCount > 0 ? ` after ${claim.reclaimCount} takeover(s)` : ''}: release it to the pool or decide what to do.`;
+  }
+}
 
 export function WorkPage() {
   const {
@@ -20,6 +39,7 @@ export function WorkPage() {
   const [milestoneId, setMilestoneId] = useState('');
   const [dependencyId, setDependencyId] = useState('');
   const [reportTarget, setReportTarget] = useState<WorkItem | null>(null);
+  const [releaseTarget, setReleaseTarget] = useState<WorkItem | null>(null);
 
   async function createMilestone(event: FormEvent) {
     event.preventDefault();
@@ -58,6 +78,24 @@ export function WorkPage() {
       setWorkItems((current) => [created, ...current]);
       setWorkForm({ key: '', title: '', description: '' });
       setDependencyId('');
+    }
+  }
+
+  async function releaseClaim() {
+    if (!tenantId || !project || !releaseTarget) return;
+    const target = releaseTarget;
+    const result = await run(() =>
+      apiFetch<{ item: WorkItem }>(`/tenants/${tenantId}/projects/${project.id}/work-items/${target.id}/release`, {
+        method: 'POST',
+        body: JSON.stringify({
+          reason: `Released from Owner Studio (${claimSummary(target.claim)})`,
+          expectedVersion: target.version ?? 1,
+        }),
+      }),
+    );
+    setReleaseTarget(null);
+    if (result?.item) {
+      setWorkItems((current) => current.map((item) => (item.id === result.item.id ? result.item : item)));
     }
   }
 
@@ -148,6 +186,20 @@ export function WorkPage() {
                   <StateBadge label="verify" value={item.verificationState} />
                   <StateBadge label="approve" value={item.approvalState} />
                 </div>
+                {item.claim && item.claim.state !== 'None' ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--mist)]/40 px-3 py-2 text-xs">
+                    <StateBadge label="claim" value={item.claim.state} />
+                    <span className="min-w-0 flex-1 text-[var(--ink-soft)]">{claimSummary(item.claim)}</span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost px-2 py-1 text-xs"
+                      disabled={!live || busy}
+                      onClick={() => setReleaseTarget(item)}
+                    >
+                      Release to pool
+                    </button>
+                  </div>
+                ) : null}
                 <MetaLine revision={item.version} updatedAt={item.updatedAt} verification={item.verificationState} />
               </div>
             ))}
@@ -189,6 +241,22 @@ export function WorkPage() {
         </form>
       </Panel>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(releaseTarget)}
+        title="Release this work to the pool?"
+        body={
+          <>
+            The agent working on <strong>{releaseTarget?.key}</strong> loses the claim, the item goes back to
+            NotStarted, and any agent can take it. Use this when the agent has stopped making progress.
+          </>
+        }
+        confirmLabel="Release to pool"
+        danger
+        busy={busy}
+        onCancel={() => setReleaseTarget(null)}
+        onConfirm={releaseClaim}
+      />
 
       <ConfirmDialog
         open={Boolean(reportTarget)}

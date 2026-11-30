@@ -36,6 +36,8 @@ public sealed class McpServer
     private readonly PlanImportService _planImport;
     private readonly ListWorkItems _listWorkItems;
     private readonly TransitionWorkItem _transitionWorkItem;
+    private readonly ClaimNextReadyWorkItem _claimNextReadyWorkItem;
+    private readonly WorkClaimPolicy _claimPolicy;
     private readonly SpecificationService _specs;
     private readonly IAgentGrantRepository _grants;
     private readonly ICoordinationRepository _coordination;
@@ -61,6 +63,8 @@ public sealed class McpServer
         PlanImportService planImport,
         ListWorkItems listWorkItems,
         TransitionWorkItem transitionWorkItem,
+        ClaimNextReadyWorkItem claimNextReadyWorkItem,
+        WorkClaimPolicy claimPolicy,
         SpecificationService specs,
         IAgentGrantRepository grants,
         ICoordinationRepository coordination,
@@ -82,6 +86,8 @@ public sealed class McpServer
         _planImport = planImport;
         _listWorkItems = listWorkItems;
         _transitionWorkItem = transitionWorkItem;
+        _claimNextReadyWorkItem = claimNextReadyWorkItem;
+        _claimPolicy = claimPolicy;
         _specs = specs;
         _grants = grants;
         _coordination = coordination;
@@ -523,6 +529,36 @@ public sealed class McpServer
                 expectedVersion = new { type = "integer", description = "CAS version from list_work_items. Defaults to the current version. A mismatch is -32009 conflict." },
             },
             ["state", "reason"]),
+        NamedTool("claim_next_ready_work_item", "Ask the control plane for the next Work item you can start, and claim it exclusively in one call. Ready means Planned or Ready, NotStarted, and every dependency already reported Completed; the highest priority is taken first. You must report an estimate: estimateMinMinutes (the fewest minutes you expect) and estimateMaxMinutes (the most). The upper bound is your deadline: the control plane judges the claim against it, shows other agents and owners the window, and escalates if you overrun it. Optional filters: milestoneId or milestoneKey, and minPriority (Low, Normal, High, Critical = this priority or higher). Returns the claimed item (now reported InProgress by you) with what it depends on and what it unblocks. If another agent takes the same item first you are handed the next one, so you never need to retry or see a conflict. If nothing is ready you get claimed=false with a reason and counts. A claim does not last forever: keep it alive with heartbeat_work_item while you work, give it up with release_work_item if you cannot finish, and report it Completed when done. Escalation follows your deadline: a short way past it the claim is Overdue (a warning), then another agent that asks for work takes it over and the response says reclaimed=true, and work far past its deadline or taken over twice is listed in needsAttention for a person and is not handed out. To keep working past your upper bound, send a new estimate with heartbeat_work_item before it passes. Requires ExecuteWorkflow or WriteKnowledge. Verify and approve stay with humans in Studio.",
+            new
+            {
+                estimateMinMinutes = new { type = "integer", minimum = 0, description = "Your lower bound: the fewest minutes you expect the work to take." },
+                estimateMaxMinutes = new { type = "integer", minimum = 1, description = "Your upper bound: the most minutes you expect it to take. This is your deadline; stay under it or send a new estimate." },
+                milestoneId = UuidProp(),
+                milestoneKey = StringProp("Only claim work in the milestone with this key."),
+                minPriority = StringProp("Only claim work at this priority or higher: Low, Normal, High, or Critical."),
+            },
+            new[] { "estimateMinMinutes", "estimateMaxMinutes" }),
+        NamedTool("heartbeat_work_item", "Tell the control plane you are still working on a Work item you claimed, with a short progress note. Your claim is judged against the upper bound you promised: once you are past it by the grace period another agent takes the work over, so send a new estimate (remainingMaxMinutes) before that if you need longer. A note alone records progress but does not move the deadline. Pass workItemId or key. Only the agent holding the claim can send it; if the claim was taken over you get a conflict and should stop. Requires ExecuteWorkflow or WriteKnowledge.",
+            new
+            {
+                workItemId = UuidProp(),
+                key = StringProp("Work item key."),
+                note = StringProp("What you have done so far."),
+                remainingMinMinutes = new { type = "integer", minimum = 0, description = "Optional new lower bound: the fewest minutes still needed from now." },
+                remainingMaxMinutes = new { type = "integer", minimum = 1, description = "Optional new upper bound: the most minutes still needed from now. Sending it moves your deadline; leave it out to keep the deadline you promised." },
+                expectedVersion = new { type = "integer", description = "Optional CAS version. Defaults to the current version." },
+            },
+            ["note"]),
+        NamedTool("release_work_item", "Give a claimed Work item back so any agent can take it, when you cannot or will not finish it. Pass workItemId or key and a reason. The item returns to NotStarted and appears as ready work again. Only the agent holding the claim can release it. Requires ExecuteWorkflow or WriteKnowledge.",
+            new
+            {
+                workItemId = UuidProp(),
+                key = StringProp("Work item key."),
+                reason = StringProp("Why you are giving it up."),
+                expectedVersion = new { type = "integer", description = "Optional CAS version. Defaults to the current version." },
+            },
+            ["reason"]),
         NamedTool("resolve_spec", "Resolve the single binding specification decision for a topic in this project, as data. Returns origin, revision ids and any conflicts. Honors ReadKnowledge grant",
             new { topic = StringProp() }, new[] { "topic" }),
         NamedTool("get_effective_spec", "Read every binding specification decision for this project, plus undecided topics and incompatibilities. Honors ReadKnowledge grant",
@@ -620,6 +656,9 @@ public sealed class McpServer
             },
             "report_work_item" => await ReportWorkItemFromArgsAsync(scope, args, ct),
             "update_work_item_plan_state" => await UpdateWorkItemPlanStateFromArgsAsync(scope, args, ct),
+            "claim_next_ready_work_item" => await ClaimNextReadyWorkItemFromArgsAsync(scope, args, ct),
+            "heartbeat_work_item" => await HeartbeatWorkItemFromArgsAsync(scope, args, ct),
+            "release_work_item" => await ReleaseWorkItemFromArgsAsync(scope, args, ct),
             "resolve_spec" => SpecProjection.Resolution(await _specs.ResolveAsync(
                 scope.TenantId, scope.ProjectId!, scope.ActorId, args.GetProperty("topic").GetString()!, ct)),
             "get_effective_spec" => SpecProjection.Effective(await _specs.EffectiveAsync(
@@ -1099,6 +1138,148 @@ public sealed class McpServer
         return MapWorkChange(change);
     }
 
+    private async Task<object> ClaimNextReadyWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    {
+        WorkPriority? minPriority = null;
+        var priorityText = OptionalString(args, "minPriority");
+        if (!string.IsNullOrWhiteSpace(priorityText))
+        {
+            if (!Enum.TryParse<WorkPriority>(priorityText.Trim(), ignoreCase: true, out var parsed) ||
+                !Enum.IsDefined(parsed) || int.TryParse(priorityText.Trim(), out _))
+                throw new ArgumentException($"Unknown minPriority '{priorityText}'. Use Low, Normal, High, or Critical.");
+            minPriority = parsed;
+        }
+
+        var milestoneId = OptionalGuid(args, "milestoneId");
+        var filter = new ReadyWorkFilter(
+            milestoneId is Guid id ? new MilestoneId(id) : null,
+            OptionalString(args, "milestoneKey"),
+            minPriority);
+
+        var minMinutes = OptionalInt(args, "estimateMinMinutes");
+        var maxMinutes = OptionalInt(args, "estimateMaxMinutes");
+        if (minMinutes is null || maxMinutes is null)
+            throw new ArgumentException(
+                "Report your estimate: estimateMinMinutes (fewest minutes) and estimateMaxMinutes (most minutes). " +
+                "The upper bound is your deadline; the control plane escalates if you overrun it.");
+
+        var claim = await _claimNextReadyWorkItem.ExecuteAsync(
+            scope.TenantId, scope.ProjectId!, scope.ActorId, filter,
+            new ClaimEstimate(TimeSpan.FromMinutes(minMinutes.Value), TimeSpan.FromMinutes(maxMinutes.Value)), ct);
+
+        var summary = new
+        {
+            waitingOnDependencies = claim.WaitingOnDependencies,
+            inProgress = claim.InProgress,
+            completed = claim.Completed,
+        };
+
+        if (!claim.Claimed)
+        {
+            return new
+            {
+                claimed = false,
+                reason = claim.Reason == NothingClaimedReason.Contended ? "contended" : "no-ready-work",
+                alreadyHeld = claim.AlreadyHeld,
+                needsAttention = claim.NeedsAttention,
+                summary,
+                hint = (claim.Reason == NothingClaimedReason.Contended
+                    ? "Other writers kept changing every candidate. Ask again."
+                    : claim.WaitingOnDependencies > 0
+                        ? "Nothing is ready: the remaining items are waiting on dependencies that are not Completed yet."
+                        : "Nothing is ready: every matching item is claimed, finished, blocked or cancelled.")
+                    + (claim.NeedsAttention.Count > 0
+                        ? $" {claim.NeedsAttention.Count} item(s) have had no progress for too long and are waiting on a person: {string.Join(", ", claim.NeedsAttention)}."
+                        : string.Empty),
+            };
+        }
+
+        object Ref(WorkItemRef r) => new { id = r.Id, key = r.Key, title = r.Title, reportedState = r.ReportedState.ToString() };
+        return new
+        {
+            claimed = true,
+            workItem = MapWorkItem(claim.Change!.Item, claim.Change.DependsOn),
+            dependsOn = claim.DependsOn.Select(Ref).ToArray(),
+            dependents = claim.Dependents.Select(Ref).ToArray(),
+            reclaimed = claim.Reclaimed,
+            previousHolder = claim.PreviousHolder,
+            remainingReady = claim.RemainingReady,
+            alreadyHeld = claim.AlreadyHeld,
+            needsAttention = claim.NeedsAttention,
+            summary,
+            hint = (claim.Reclaimed
+                    ? "You took this over from an agent that stopped making progress. "
+                    : string.Empty)
+                + "Send heartbeat_work_item while you work so it is not taken from you, release_work_item if you cannot finish, and report_work_item Completed when done. Humans verify and approve.",
+        };
+    }
+
+    private object ClaimView(WorkItem item)
+    {
+        var claim = WorkClaims.Describe(item, _claimPolicy, DateTimeOffset.UtcNow);
+        return new
+        {
+            state = claim.State.ToString(),
+            holderId = claim.HolderId,
+            idleMinutes = claim.Idle is null ? (int?)null : (int)claim.Idle.Value.TotalMinutes,
+            expectedFinishFrom = claim.FinishFrom,
+            expectedFinishBy = claim.FinishBy,
+            overdueMinutes = claim.OverdueBy is null ? (int?)null : (int)claim.OverdueBy.Value.TotalMinutes,
+            reclaimCount = claim.ReclaimCount,
+        };
+    }
+
+    private async Task<object> HeartbeatWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    {
+        var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+        var expectedVersion = OptionalInt(args, "expectedVersion") ?? details.Item.Version;
+        var remainingMin = OptionalInt(args, "remainingMinMinutes");
+        var remainingMax = OptionalInt(args, "remainingMaxMinutes");
+        if (remainingMin is not null && remainingMax is null)
+            throw new ArgumentException("Send remainingMaxMinutes with remainingMinMinutes, or neither.");
+        DateTimeOffset? finishFrom = null;
+        DateTimeOffset? finishBy = null;
+        if (remainingMax is { } most)
+        {
+            if (most <= 0 || (remainingMin ?? 0) < 0 || (remainingMin ?? 0) > most)
+                throw new ArgumentException("remainingMaxMinutes must be positive and at least remainingMinMinutes.");
+            if (TimeSpan.FromMinutes(most) > _claimPolicy.MaxEstimate)
+                throw new ArgumentException($"remainingMaxMinutes cannot exceed {(int)_claimPolicy.MaxEstimate.TotalMinutes} minutes.");
+            var now = DateTimeOffset.UtcNow;
+            finishFrom = now.AddMinutes(remainingMin ?? 0);
+            finishBy = now.AddMinutes(most);
+        }
+
+        try
+        {
+            var change = await _transitionWorkItem.TouchAsync(
+                scope.TenantId, scope.ProjectId!, details.Item.Id, scope.ActorId, RequireString(args, "note"), expectedVersion,
+                finishFrom, finishBy, ct);
+            return MapWorkChange(change);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // The claim is gone or never was yours: say so as a conflict, so the agent stops instead of carrying on.
+            throw new ConflictException(ex.Message);
+        }
+    }
+
+    private async Task<object> ReleaseWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    {
+        var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+        var expectedVersion = OptionalInt(args, "expectedVersion") ?? details.Item.Version;
+        try
+        {
+            var change = await _transitionWorkItem.ReleaseAsync(
+                scope.TenantId, scope.ProjectId!, details.Item.Id, scope.ActorId, RequireString(args, "reason"), expectedVersion, ct);
+            return MapWorkChange(change);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ConflictException(ex.Message);
+        }
+    }
+
     private async Task<object> UpdateWorkItemPlanStateFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
     {
         var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
@@ -1173,10 +1354,11 @@ public sealed class McpServer
         raw.Trim().Replace("-", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal)
             .Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant();
 
-    private static object MapWorkItem(WorkItemDetails details) => MapWorkItem(details.Item, details.DependsOn);
+    private object MapWorkItem(WorkItemDetails details) => MapWorkItem(details.Item, details.DependsOn);
 
-    private static object MapWorkItem(WorkItem item, IReadOnlyList<WorkItemId> dependsOn) => new
+    private object MapWorkItem(WorkItem item, IReadOnlyList<WorkItemId> dependsOn) => new
     {
+        claim = ClaimView(item),
         id = item.Id.Value,
         key = item.Key,
         title = item.Title,
@@ -1195,10 +1377,10 @@ public sealed class McpServer
         updatedAt = item.UpdatedAt,
     };
 
-    private static object MapWorkChange(WorkItemChange change) =>
+    private object MapWorkChange(WorkItemChange change) =>
         MapWorkChange(change.Item, change.DependsOn, change.Transitions);
 
-    private static object MapWorkChange(WorkItem item, IReadOnlyList<WorkItemId> dependsOn,
+    private object MapWorkChange(WorkItem item, IReadOnlyList<WorkItemId> dependsOn,
         IReadOnlyList<WorkItemTransition> transitions) => new
     {
         item = MapWorkItem(item, dependsOn),

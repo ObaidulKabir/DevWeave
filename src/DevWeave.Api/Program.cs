@@ -28,6 +28,19 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 // Register application use cases.
 builder.Services.AddApplication();
 
+// How long claimed work may sit without progress before another agent takes it over, and before it goes to a
+// person. Minutes may be fractional. An agent's own upper-bound estimate is its deadline: it is overdue at the
+// deadline, taken over after OverdueGraceMinutes (15), and sent to a person after EscalateGraceMinutes (60) or two
+// takeovers. StaleAfter/EscalateAfter (60 / 240) only apply to work claimed without an estimate.
+var workClaims = builder.Configuration.GetSection("WorkClaims");
+builder.Services.AddSingleton(new DevWeave.Application.Lifecycle.WorkClaimPolicy(
+    TimeSpan.FromMinutes(workClaims.GetValue("StaleAfterMinutes", DevWeave.Application.Lifecycle.WorkClaimPolicy.Default.StaleAfter.TotalMinutes)),
+    TimeSpan.FromMinutes(workClaims.GetValue("EscalateAfterMinutes", DevWeave.Application.Lifecycle.WorkClaimPolicy.Default.EscalateAfter.TotalMinutes)),
+    workClaims.GetValue("MaxReclaims", DevWeave.Application.Lifecycle.WorkClaimPolicy.Default.MaxReclaims),
+    TimeSpan.FromMinutes(workClaims.GetValue("OverdueGraceMinutes", 15d)),
+    TimeSpan.FromMinutes(workClaims.GetValue("EscalateGraceMinutes", 60d)),
+    TimeSpan.FromMinutes(workClaims.GetValue("MaxEstimateMinutes", 480d))));
+
 // Register infrastructure layer (EF Core DbContext, adapters)
 builder.Services.AddInfrastructure();
 builder.Services.AddScoped<McpServer>();

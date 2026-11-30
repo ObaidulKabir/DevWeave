@@ -24,6 +24,7 @@ public static class WorkPlanningEndpoints
         group.MapGet("/work-items", ListWorkItemsAsync);
         group.MapPatch("/work-items/{itemId:guid}/planned-state", ChangePlannedStateAsync);
         group.MapPost("/work-items/{itemId:guid}/report", ReportWorkAsync);
+        group.MapPost("/work-items/{itemId:guid}/release", ReleaseWorkAsync);
         group.MapPost("/work-items/{itemId:guid}/verify", VerifyWorkAsync);
         group.MapPost("/work-items/{itemId:guid}/approve", ApproveWorkAsync);
         group.MapPost("/work-items/{itemId:guid}/reject-approval", RejectApprovalAsync);
@@ -108,7 +109,7 @@ public static class WorkPlanningEndpoints
                 request.DueAt, request.Priority, actor,
                 request.DependsOn.Select(id => new WorkItemId(id)).ToArray(), ct);
             return Results.Created($"/tenants/{tenantId}/projects/{projectId}/work-items/{item.Id}",
-                Map(item, request.DependsOn));
+                Map(item, request.DependsOn, http.RequestServices.GetRequiredService<WorkClaimPolicy>()));
         }
         catch (NotFoundException) { return Results.NotFound(); }
         catch (ConflictException) { return Results.Conflict(); }
@@ -123,8 +124,9 @@ public static class WorkPlanningEndpoints
         try
         {
             var items = await useCase.ExecuteAsync(new TenantId(tenantId), new ProjectId(projectId), actor, ct);
+            var policy = http.RequestServices.GetRequiredService<WorkClaimPolicy>();
             return Results.Ok(items.Select(detail => Map(detail.Item,
-                detail.DependsOn.Select(id => id.Value))).ToArray());
+                detail.DependsOn.Select(id => id.Value), policy)).ToArray());
         }
         catch (NotFoundException) { return Results.NotFound(); }
     }
@@ -139,6 +141,16 @@ public static class WorkPlanningEndpoints
         ReportWorkRequest request, HttpContext http, TransitionWorkItem useCase, CancellationToken ct) =>
         ExecuteTransitionAsync(http, tenantId, () => useCase.ReportAsync(
             new TenantId(tenantId), new ProjectId(projectId), new WorkItemId(itemId), request.State,
+            Actor(http.User), request.Reason, request.ExpectedVersion, ct));
+
+    /// <summary>
+    /// Gives claimed work back to the pool. A person with review authority can release anyone's claim, which is how
+    /// work that stopped moving is freed; the holder can release its own.
+    /// </summary>
+    private static Task<IResult> ReleaseWorkAsync(Guid tenantId, Guid projectId, Guid itemId,
+        ReviewWorkRequest request, HttpContext http, TransitionWorkItem useCase, CancellationToken ct) =>
+        ExecuteTransitionAsync(http, tenantId, () => useCase.ReleaseAsync(
+            new TenantId(tenantId), new ProjectId(projectId), new WorkItemId(itemId),
             Actor(http.User), request.Reason, request.ExpectedVersion, ct));
 
     private static Task<IResult> VerifyWorkAsync(Guid tenantId, Guid projectId, Guid itemId,
@@ -169,7 +181,8 @@ public static class WorkPlanningEndpoints
             var change = await execute();
             return Results.Ok(new
             {
-                item = Map(change.Item, change.DependsOn.Select(id => id.Value)),
+                item = Map(change.Item, change.DependsOn.Select(id => id.Value),
+                    http.RequestServices.GetRequiredService<WorkClaimPolicy>()),
                 transitions = change.Transitions.Select(Map).ToArray(),
             });
         }
@@ -218,11 +231,18 @@ public static class WorkPlanningEndpoints
         new(transition.Id.Value, transition.MilestoneId.Value, transition.FromState, transition.ToState,
             transition.ActorId.Value, transition.Reason, transition.Version, transition.RecordedAt);
 
-    private static WorkItemResponse Map(WorkItem item, IEnumerable<Guid> dependencies) =>
-        new(item.Id.Value, item.TenantId.Value, item.ProjectId.Value, item.Key, item.Title, item.Description,
+    private static WorkItemResponse Map(WorkItem item, IEnumerable<Guid> dependencies, WorkClaimPolicy policy)
+    {
+        var claim = WorkClaims.Describe(item, policy, DateTimeOffset.UtcNow);
+        return new(item.Id.Value, item.TenantId.Value, item.ProjectId.Value, item.Key, item.Title, item.Description,
             item.MilestoneId?.Value, item.OwnerId?.Value, item.DueAt, item.Priority, item.PlannedState,
             item.ReportedState, item.VerificationState, item.ApprovalState, item.Version,
-            dependencies.ToArray(), item.CreatedAt, item.UpdatedAt);
+            dependencies.ToArray(), item.CreatedAt, item.UpdatedAt,
+            new WorkClaimResponse(claim.State.ToString(), claim.HolderId,
+                claim.Idle is null ? null : (int)claim.Idle.Value.TotalMinutes,
+                claim.OverdueBy is null ? null : (int)claim.OverdueBy.Value.TotalMinutes,
+                claim.FinishFrom, claim.FinishBy, claim.ReclaimCount));
+    }
 
     private static WorkItemTransitionResponse Map(WorkItemTransition transition) =>
         new(transition.Id.Value, transition.WorkItemId.Value, transition.Dimension, transition.FromState,

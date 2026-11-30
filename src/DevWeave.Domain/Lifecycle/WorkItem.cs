@@ -24,6 +24,12 @@ public sealed class WorkItem
     public WorkVerificationState VerificationState { get; private set; }
     public WorkApprovalState ApprovalState { get; private set; }
     public PrincipalId? ReportedBy { get; private set; }
+    /// <summary>How many times work that went quiet was taken over from its holder. Resets when the item is released.</summary>
+    public int ReclaimCount { get; private set; }
+    /// <summary>The earliest the holder expects to finish: the lower bound of the estimate it reported when it took the work.</summary>
+    public DateTimeOffset? EstimatedFinishFrom { get; private set; }
+    /// <summary>The latest the holder expects to finish: its upper bound, and the deadline its claim is judged against.</summary>
+    public DateTimeOffset? EstimatedFinishBy { get; private set; }
     public PrincipalId? VerifiedBy { get; private set; }
     public PrincipalId? ApprovedBy { get; private set; }
     public int Version { get; private set; }
@@ -139,6 +145,9 @@ public sealed class WorkItem
         var previous = ReportedState;
         ReportedState = target;
         ReportedBy = actor;
+        // An estimate belongs to one claim. A plain report never carries one, so it starts without a window.
+        EstimatedFinishFrom = null;
+        EstimatedFinishBy = null;
         transitions.Add(Changed(WorkItemTransitionDimension.Reported, previous, target, actor, reason));
 
         if (target != ReportedExecutionState.Completed)
@@ -167,6 +176,106 @@ public sealed class WorkItem
         }
 
         return transitions;
+    }
+
+    /// <summary>
+    /// Takes the work and commits to an estimate: the earliest and latest time the holder expects to finish. The
+    /// upper bound is the deadline the claim is judged against, so escalation follows the holder's own promise
+    /// instead of a fixed timer.
+    /// </summary>
+    public IReadOnlyList<WorkItemTransition> StartWork(PrincipalId actor, string reason, int expectedVersion,
+        DateTimeOffset finishFrom, DateTimeOffset finishBy)
+    {
+        EnsureWindow(finishFrom, finishBy);
+        var transitions = Report(ReportedExecutionState.InProgress, actor, reason, expectedVersion);
+        EstimatedFinishFrom = finishFrom;
+        EstimatedFinishBy = finishBy;
+        return transitions;
+    }
+
+    private static void EnsureWindow(DateTimeOffset from, DateTimeOffset by)
+    {
+        if (by < from)
+            throw new ArgumentException("The latest finish time cannot be before the earliest.");
+        if (by <= DateTimeOffset.UtcNow)
+            throw new ArgumentException("The latest finish time must be in the future.");
+    }
+
+    /// <summary>
+    /// Shows the holder is still working: records a progress note and refreshes the item's idle clock, so
+    /// work that is merely long is not mistaken for abandoned. Only the agent holding the claim may do this.
+    /// </summary>
+    public WorkItemTransition Touch(PrincipalId actor, string note, int expectedVersion,
+        DateTimeOffset? finishFrom = null, DateTimeOffset? finishBy = null)
+    {
+        EnsureVersion(expectedVersion);
+        EnsureReason(note);
+        if (ReportedState != ReportedExecutionState.InProgress)
+            throw new InvalidOperationException("Only work that is in progress can record a heartbeat.");
+        if (actor != ReportedBy)
+            throw new InvalidOperationException("This work is held by another agent, so only the holder can record progress.");
+
+        // A heartbeat only extends the deadline when the holder says how much longer it needs; a bare note
+        // records progress but leaves the promise as it was.
+        if (finishBy is { } by)
+        {
+            // Keep the earlier lower bound unless a new one is given; it can never sit after the new deadline.
+            var from = finishFrom ?? EstimatedFinishFrom ?? by;
+            if (finishFrom is null && from > by)
+                from = by;
+            EnsureWindow(from, by);
+            EstimatedFinishFrom = from;
+            EstimatedFinishBy = by;
+        }
+
+        return Changed(WorkItemTransitionDimension.Reported, ReportedState, ReportedState, actor, note);
+    }
+
+    /// <summary>
+    /// Hands work that went quiet to another agent. The takeover is recorded with the reason and counted, so
+    /// repeated takeovers can escalate to a person. The caller decides whether the work is stale; the domain
+    /// only requires that it is in progress and held by someone else.
+    /// </summary>
+    public WorkItemTransition Reclaim(PrincipalId actor, string reason, int expectedVersion,
+        DateTimeOffset? finishFrom = null, DateTimeOffset? finishBy = null)
+    {
+        EnsureVersion(expectedVersion);
+        if (finishBy is { } newBy)
+            EnsureWindow(finishFrom ?? newBy, newBy);
+        EnsureReason(reason);
+        if (ReportedState != ReportedExecutionState.InProgress)
+            throw new InvalidOperationException("Only work that is in progress can be taken over.");
+        if (actor == ReportedBy)
+            throw new InvalidOperationException("The agent already holds this work.");
+
+        ReportedBy = actor;
+        ReclaimCount++;
+        EstimatedFinishFrom = finishBy is { } ? finishFrom ?? finishBy : null;
+        EstimatedFinishBy = finishBy;
+        return Changed(WorkItemTransitionDimension.Reported, ReportedState, ReportedState, actor, reason);
+    }
+
+    /// <summary>
+    /// Gives work back to the pool so any agent can claim it. The holder can release its own claim; a person with
+    /// review authority can release anyone's (<paramref name="mayReleaseAny"/>). Execution is back to NotStarted
+    /// and the reclaim count starts over.
+    /// </summary>
+    public WorkItemTransition Release(PrincipalId actor, string reason, int expectedVersion, bool mayReleaseAny)
+    {
+        EnsureVersion(expectedVersion);
+        EnsureReason(reason);
+        if (ReportedState != ReportedExecutionState.InProgress)
+            throw new InvalidOperationException("Only work that is in progress can be released.");
+        if (!mayReleaseAny && actor != ReportedBy)
+            throw new InvalidOperationException("Only the agent holding this work, or a person with review authority, can release it.");
+
+        var previous = ReportedState;
+        ReportedState = ReportedExecutionState.NotStarted;
+        ReportedBy = null;
+        ReclaimCount = 0;
+        EstimatedFinishFrom = null;
+        EstimatedFinishBy = null;
+        return Changed(WorkItemTransitionDimension.Reported, previous, ReportedState, actor, reason);
     }
 
     public WorkItemTransition Verify(PrincipalId actor, string reason, int expectedVersion)

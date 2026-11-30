@@ -663,6 +663,369 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
             .ToHashSet();
     }
 
+    [Fact]
+    public async Task Claim_next_ready_work_item_follows_the_dependency_graph_priority_and_filters()
+    {
+        var seed = await SeedAsync();
+        var key = Guid.NewGuid().ToString("N")[..6];
+        Guid milestoneId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            var milestone = Milestone.Create(seed.Tenant.Id, seed.Project.Id, $"m1-{key}", "First release", null, seed.Owner.Id);
+            WorkItem Item(string name, WorkPriority priority, MilestoneId? m) =>
+                WorkItem.Create(seed.Tenant.Id, seed.Project.Id, $"{name}-{key}", $"Work {name}", "Do it", m, null, null, priority, seed.Owner.Id);
+            var a = Item("A", WorkPriority.Normal, milestone.Id);
+            var b = Item("B", WorkPriority.Critical, milestone.Id); // depends on A, so not ready first
+            var c = Item("C", WorkPriority.High, null);
+            var d = Item("D", WorkPriority.Low, milestone.Id);
+            db.AddRange(milestone, a, b, c, d);
+            db.Add(WorkItemDependency.Create(seed.Tenant.Id, seed.Project.Id, b.Id, a.Id, seed.Owner.Id));
+            await db.SaveChangesAsync();
+            milestoneId = milestone.Id.Value;
+        }
+
+        var url = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc";
+        using var executor = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        using var executorB = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.ExecutorB.Id.Value);
+        using var planner = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var id = 1;
+
+        async Task<JsonElement> ClaimAsync(HttpClient client, object args) =>
+            McpJson.Payload(await CallAsync(client, url, id++, McpMethods.CallTool,
+                new { name = "claim_next_ready_work_item", arguments = WithEstimate(args) }));
+
+        // B has the highest priority but is waiting on A, so the highest-priority READY item is C.
+        var first = await ClaimAsync(executor, new { });
+        Assert.True(first.GetProperty("claimed").GetBoolean());
+        Assert.Equal($"C-{key}", first.GetProperty("workItem").GetProperty("key").GetString());
+        Assert.Equal("InProgress", first.GetProperty("workItem").GetProperty("reportedState").GetString());
+        Assert.Equal(2, first.GetProperty("remainingReady").GetInt32());
+        Assert.Empty(first.GetProperty("dependsOn").EnumerateArray());
+
+        // The next agent is handed a different item, and told what completing it unblocks.
+        var second = await ClaimAsync(executorB, new { });
+        Assert.Equal($"A-{key}", second.GetProperty("workItem").GetProperty("key").GetString());
+        var unblocks = Assert.Single(second.GetProperty("dependents").EnumerateArray());
+        Assert.Equal($"B-{key}", unblocks.GetProperty("key").GetString());
+        Assert.Equal(1, second.GetProperty("summary").GetProperty("waitingOnDependencies").GetInt32());
+
+        // Filters narrow the choice. Only D is left and it is Low, so a High minimum finds nothing ready; the
+        // refusal explains itself and shows what this agent already holds.
+        var none = await ClaimAsync(executor, new { minPriority = "High" });
+        Assert.False(none.GetProperty("claimed").GetBoolean());
+        Assert.Equal("no-ready-work", none.GetProperty("reason").GetString());
+        Assert.Equal(new[] { $"C-{key}" }, none.GetProperty("alreadyHeld").EnumerateArray().Select(e => e.GetString()).ToArray());
+
+        var third = await ClaimAsync(executor, new { milestoneKey = $"m1-{key}", minPriority = "low" });
+        Assert.Equal($"D-{key}", third.GetProperty("workItem").GetProperty("key").GetString());
+        var empty = await ClaimAsync(executor, new { milestoneId });
+        Assert.False(empty.GetProperty("claimed").GetBoolean());
+        Assert.Contains("waiting on dependencies", empty.GetProperty("hint").GetString(), StringComparison.Ordinal);
+
+        // Finishing A makes B ready; the claim carries A as a completed dependency.
+        _ = McpJson.Payload(await CallAsync(planner, url, id++, McpMethods.CallTool, new
+        {
+            name = "report_work_item",
+            arguments = new { key = $"A-{key}", state = "done", reason = "Finished" },
+        }));
+        var afterwards = await ClaimAsync(executorB, new { });
+        Assert.Equal($"B-{key}", afterwards.GetProperty("workItem").GetProperty("key").GetString());
+        var dependency = Assert.Single(afterwards.GetProperty("dependsOn").EnumerateArray());
+        Assert.Equal($"A-{key}", dependency.GetProperty("key").GetString());
+        Assert.Equal("Completed", dependency.GetProperty("reportedState").GetString());
+
+        // Bad input is refused with the usual codes rather than guessed at.
+        var badPriority = await CallAsync(executor, url, id++, McpMethods.CallTool,
+            new { name = "claim_next_ready_work_item", arguments = WithEstimate(new { minPriority = "urgent" }) });
+        Assert.Equal(-32602, badPriority.GetProperty("error").GetProperty("code").GetInt32());
+        var badMilestone = await CallAsync(executor, url, id++, McpMethods.CallTool,
+            new { name = "claim_next_ready_work_item", arguments = WithEstimate(new { milestoneKey = "nope" }) });
+        Assert.Equal(-32004, badMilestone.GetProperty("error").GetProperty("code").GetInt32());
+    }
+
+    [Fact]
+    public async Task Agents_asking_at_the_same_moment_are_never_handed_the_same_work_item()
+    {
+        var seed = await SeedAsync();
+        var key = Guid.NewGuid().ToString("N")[..6];
+        const int perAgent = 4;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            for (var i = 0; i < perAgent * 3; i++)
+                db.Add(WorkItem.Create(seed.Tenant.Id, seed.Project.Id, $"W{i:00}-{key}", $"Work {i}", "Do it",
+                    null, null, null, WorkPriority.Normal, seed.Owner.Id));
+            await db.SaveChangesAsync();
+        }
+
+        var url = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc";
+        var agents = new[] { seed.Executor.Id, seed.ExecutorB.Id, seed.Planner.Id };
+
+        // Three agents each take four items, all asking at once. The planner may claim too: either role can.
+        var claims = await Task.WhenAll(agents.Select(async agentId =>
+        {
+            using var client = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, agentId.Value);
+            var taken = new List<string>();
+            for (var n = 0; n < perAgent; n++)
+            {
+                var payload = McpJson.Payload(await CallAsync(client, url, n + 1, McpMethods.CallTool,
+                    new { name = "claim_next_ready_work_item", arguments = WithEstimate(new { }) }));
+                Assert.True(payload.GetProperty("claimed").GetBoolean(), "Every ask should be answered with an item.");
+                taken.Add(payload.GetProperty("workItem").GetProperty("key").GetString()!);
+            }
+
+            return taken;
+        }));
+
+        var all = claims.SelectMany(c => c).ToList();
+        Assert.Equal(perAgent * 3, all.Count);
+        Assert.Equal(all.Count, all.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    /// <summary>Adds the estimate every claim must carry unless the test sets its own.</summary>
+    private static System.Text.Json.Nodes.JsonObject WithEstimate(object args, int min = 5, int max = 30)
+    {
+        var node = JsonSerializer.SerializeToNode(args)!.AsObject();
+        if (!node.ContainsKey("estimateMinMinutes"))
+            node["estimateMinMinutes"] = min;
+        if (!node.ContainsKey("estimateMaxMinutes"))
+            node["estimateMaxMinutes"] = max;
+        return node;
+    }
+
+    private async Task<Guid> SeedSingleWorkItemAsync(Seed seed, string key)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        var item = WorkItem.Create(seed.Tenant.Id, seed.Project.Id, key, "Work", "Do it", null, null, null,
+            WorkPriority.Normal, seed.Owner.Id);
+        db.Add(item);
+        await db.SaveChangesAsync();
+        return item.Id.Value;
+    }
+
+    /// <summary>Moves a claim's deadline, standing in for the clock moving on, without waiting minutes in a test.</summary>
+    private async Task SetDeadlineAsync(string key, DateTimeOffset by)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        await db.WorkItems.Where(i => i.Key == key).ExecuteUpdateAsync(
+            set => set.SetProperty(i => i.EstimatedFinishBy, (DateTimeOffset?)by));
+    }
+
+    [Fact]
+    public async Task A_claim_must_carry_an_estimate_and_everyone_can_see_the_promised_window()
+    {
+        var seed = await SeedAsync();
+        var key = "E-" + Guid.NewGuid().ToString("N")[..6];
+        await SeedSingleWorkItemAsync(seed, key);
+        var url = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc";
+        using var executor = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        using var planner = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var id = 1;
+
+        async Task<JsonElement> RefusedAsync(object arguments)
+        {
+            var envelope = await CallAsync(executor, url, id++, McpMethods.CallTool,
+                new { name = "claim_next_ready_work_item", arguments });
+            Assert.Equal(-32602, envelope.GetProperty("error").GetProperty("code").GetInt32());
+            return envelope.GetProperty("error");
+        }
+
+        // No estimate, an upper bound below the lower, and one over the policy cap are all refused.
+        Assert.Contains("estimate", (await RefusedAsync(new { })).GetProperty("message").GetString(), StringComparison.OrdinalIgnoreCase);
+        await RefusedAsync(new { estimateMinMinutes = 30, estimateMaxMinutes = 10 });
+        Assert.Contains("cannot exceed", (await RefusedAsync(new { estimateMinMinutes = 1, estimateMaxMinutes = 100000 }))
+            .GetProperty("message").GetString(), StringComparison.Ordinal);
+
+        var claimed = McpJson.Payload(await CallAsync(executor, url, id++, McpMethods.CallTool, new
+        {
+            name = "claim_next_ready_work_item",
+            arguments = new { estimateMinMinutes = 10, estimateMaxMinutes = 45 },
+        }));
+        Assert.True(claimed.GetProperty("claimed").GetBoolean());
+        var claim = claimed.GetProperty("workItem").GetProperty("claim");
+        Assert.Equal("Held", claim.GetProperty("state").GetString());
+        var from = claim.GetProperty("expectedFinishFrom").GetDateTimeOffset();
+        var by = claim.GetProperty("expectedFinishBy").GetDateTimeOffset();
+        Assert.InRange((by - from).TotalMinutes, 34, 36);
+        Assert.InRange((by - DateTimeOffset.UtcNow).TotalMinutes, 44, 46);
+
+        // Another agent sees who holds it and the window they promised.
+        var listed = McpJson.Payload(await CallAsync(planner, url, id++, McpMethods.CallTool,
+            new { name = "list_work_items", arguments = new { } }));
+        var seen = listed.GetProperty("workItems").EnumerateArray().Single(w => w.GetProperty("key").GetString() == key);
+        Assert.Equal(seed.Executor.Id.Value, seen.GetProperty("claim").GetProperty("holderId").GetGuid());
+        Assert.Equal(by, seen.GetProperty("claim").GetProperty("expectedFinishBy").GetDateTimeOffset(), TimeSpan.FromMilliseconds(1));
+    }
+
+    [Fact]
+    public async Task Heartbeats_extend_the_deadline_and_release_returns_work_to_the_pool()
+    {
+        var seed = await SeedAsync();
+        var key = "H-" + Guid.NewGuid().ToString("N")[..6];
+        await SeedSingleWorkItemAsync(seed, key);
+        var url = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc";
+        using var executor = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        using var executorB = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.ExecutorB.Id.Value);
+        var id = 1;
+
+        Task<JsonElement> Call(HttpClient client, string tool, object arguments) =>
+            CallAsync(client, url, id++, McpMethods.CallTool, new { name = tool, arguments });
+
+        var first = McpJson.Payload(await Call(executor, "claim_next_ready_work_item", new { estimateMinMinutes = 5, estimateMaxMinutes = 20 }));
+        var originalBy = first.GetProperty("workItem").GetProperty("claim").GetProperty("expectedFinishBy").GetDateTimeOffset();
+
+        // A bare note records progress and leaves the promised deadline alone.
+        var note = McpJson.Payload(await Call(executor, "heartbeat_work_item", new { key, note = "Schema done" }));
+        Assert.Equal(originalBy, note.GetProperty("item").GetProperty("claim").GetProperty("expectedFinishBy").GetDateTimeOffset(), TimeSpan.FromMilliseconds(1));
+
+        // A new estimate moves the deadline out.
+        var extended = McpJson.Payload(await Call(executor, "heartbeat_work_item",
+            new { key, note = "Harder than expected", remainingMinMinutes = 20, remainingMaxMinutes = 90 }));
+        Assert.True(extended.GetProperty("item").GetProperty("claim").GetProperty("expectedFinishBy").GetDateTimeOffset() > originalBy.AddMinutes(60));
+
+        // Only the holder can send progress or give the work up; the other agent is told it is not theirs.
+        var foreignBeat = await Call(executorB, "heartbeat_work_item", new { key, note = "not mine" });
+        Assert.Equal(-32009, foreignBeat.GetProperty("error").GetProperty("code").GetInt32());
+        var foreignRelease = await Call(executorB, "release_work_item", new { key, reason = "not mine" });
+        Assert.Equal(-32009, foreignRelease.GetProperty("error").GetProperty("code").GetInt32());
+
+        // Releasing returns it to the pool with no holder or window, and another agent can now take it.
+        var released = McpJson.Payload(await Call(executor, "release_work_item", new { key, reason = "Cannot finish this" }));
+        Assert.Equal("NotStarted", released.GetProperty("item").GetProperty("reportedState").GetString());
+        Assert.Equal("None", released.GetProperty("item").GetProperty("claim").GetProperty("state").GetString());
+
+        var retaken = McpJson.Payload(await Call(executorB, "claim_next_ready_work_item", new { estimateMinMinutes = 5, estimateMaxMinutes = 30 }));
+        Assert.True(retaken.GetProperty("claimed").GetBoolean());
+        Assert.False(retaken.GetProperty("reclaimed").GetBoolean());
+        Assert.Equal(key, retaken.GetProperty("workItem").GetProperty("key").GetString());
+    }
+
+    [Fact]
+    public async Task Work_past_its_deadline_is_warned_then_taken_over_then_handed_to_a_person()
+    {
+        var seed = await SeedAsync();
+        var key = "X-" + Guid.NewGuid().ToString("N")[..6];
+        var itemId = await SeedSingleWorkItemAsync(seed, key);
+        var url = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc";
+        using var executor = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        using var executorB = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.ExecutorB.Id.Value);
+        var id = 1;
+
+        Task<JsonElement> Call(HttpClient client, string tool, object arguments) =>
+            CallAsync(client, url, id++, McpMethods.CallTool, new { name = tool, arguments });
+        async Task<JsonElement> ClaimAsync(HttpClient client) =>
+            McpJson.Payload(await Call(client, "claim_next_ready_work_item", new { estimateMinMinutes = 1, estimateMaxMinutes = 10 }));
+        async Task<string> StateAsync(HttpClient client) =>
+            McpJson.Payload(await Call(client, "list_work_items", new { })).GetProperty("workItems").EnumerateArray()
+                .Single(w => w.GetProperty("key").GetString() == key).GetProperty("claim").GetProperty("state").GetString()!;
+
+        // The holder takes it with a 10-minute deadline.
+        Assert.True((await ClaimAsync(executor)).GetProperty("claimed").GetBoolean());
+        Assert.Equal("Held", await StateAsync(executorB));
+
+        // Just past the deadline it is only overdue: a warning, and nobody may take it yet.
+        await SetDeadlineAsync(key, DateTimeOffset.UtcNow.AddMinutes(-5));
+        Assert.Equal("Overdue", await StateAsync(executorB));
+        var tooSoon = await ClaimAsync(executorB);
+        Assert.False(tooSoon.GetProperty("claimed").GetBoolean());
+
+        // Well past it the work is stale, and the next agent that asks takes it over and gives its own estimate.
+        await SetDeadlineAsync(key, DateTimeOffset.UtcNow.AddMinutes(-20));
+        Assert.Equal("Stale", await StateAsync(executorB));
+        var takeover = await ClaimAsync(executorB);
+        Assert.True(takeover.GetProperty("claimed").GetBoolean());
+        Assert.True(takeover.GetProperty("reclaimed").GetBoolean());
+        Assert.Equal(seed.Executor.Id.Value, takeover.GetProperty("previousHolder").GetGuid());
+        Assert.Equal(1, takeover.GetProperty("workItem").GetProperty("claim").GetProperty("reclaimCount").GetInt32());
+
+        // The agent that lost the work is told so when it next reports progress, and stops.
+        var lost = await Call(executor, "heartbeat_work_item", new { key, note = "still here?" });
+        Assert.Equal(-32009, lost.GetProperty("error").GetProperty("code").GetInt32());
+
+        // It goes quiet again and is taken back once more; the second takeover is the last the policy allows.
+        await SetDeadlineAsync(key, DateTimeOffset.UtcNow.AddMinutes(-20));
+        var second = await ClaimAsync(executor);
+        Assert.True(second.GetProperty("reclaimed").GetBoolean());
+        Assert.Equal(2, second.GetProperty("workItem").GetProperty("claim").GetProperty("reclaimCount").GetInt32());
+
+        // Quiet a third time: no agent may take it. It is reported for a person, and the hint says so.
+        await SetDeadlineAsync(key, DateTimeOffset.UtcNow.AddMinutes(-20));
+        Assert.Equal("NeedsAttention", await StateAsync(executorB));
+        var stuck = await ClaimAsync(executorB);
+        Assert.False(stuck.GetProperty("claimed").GetBoolean());
+        Assert.Equal(new[] { key }, stuck.GetProperty("needsAttention").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Contains("waiting on a person", stuck.GetProperty("hint").GetString(), StringComparison.Ordinal);
+
+        // The owner releases it, and it is ordinary ready work again with the takeover count reset.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var transition = scope.ServiceProvider.GetRequiredService<DevWeave.Application.Lifecycle.TransitionWorkItem>();
+            var item = (await scope.ServiceProvider.GetRequiredService<DevWeave.Application.Lifecycle.ListWorkItems>()
+                .ExecuteAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id)).Single(d => d.Item.Key == key).Item;
+            var change = await transition.ReleaseAsync(seed.Tenant.Id, seed.Project.Id, item.Id, seed.Owner.Id,
+                "Agents stopped responding; returning to the pool", item.Version);
+            Assert.Equal(0, change.Item.ReclaimCount);
+            Assert.Null(change.Item.ReportedBy);
+        }
+
+        var fresh = await ClaimAsync(executorB);
+        Assert.True(fresh.GetProperty("claimed").GetBoolean());
+        Assert.False(fresh.GetProperty("reclaimed").GetBoolean());
+        Assert.Equal(itemId, fresh.GetProperty("workItem").GetProperty("id").GetGuid());
+    }
+
+    [Fact]
+    public async Task An_owner_sees_every_claim_in_the_work_list_and_can_release_stuck_work()
+    {
+        var seed = await SeedAsync();
+        var key = "R-" + Guid.NewGuid().ToString("N")[..6];
+        await SeedSingleWorkItemAsync(seed, key);
+        var mcpUrl = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc";
+        var workPath = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/work-items";
+        using var executor = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+
+        McpJson.Payload(await CallAsync(executor, mcpUrl, 1, McpMethods.CallTool, new
+        {
+            name = "claim_next_ready_work_item",
+            arguments = new { estimateMinMinutes = 1, estimateMaxMinutes = 10 },
+        }));
+
+        async Task<JsonElement> ListedAsync()
+        {
+            using var response = await owner.GetAsync(workPath);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var doc = await response.Content.ReadFromJsonAsync<JsonDocument>();
+            return doc!.RootElement.EnumerateArray().Single(w => w.GetProperty("key").GetString() == key).Clone();
+        }
+
+        // The work list the owner already uses shows who holds the work and when they promised to finish.
+        var held = await ListedAsync();
+        Assert.Equal("Held", held.GetProperty("claim").GetProperty("state").GetString());
+        Assert.Equal(seed.Executor.Id.Value, held.GetProperty("claim").GetProperty("holderId").GetGuid());
+        Assert.True(held.GetProperty("claim").TryGetProperty("expectedFinishBy", out _));
+
+        // Far past the deadline the owner sees it flagged, and can release it to the pool.
+        await SetDeadlineAsync(key, DateTimeOffset.UtcNow.AddHours(-3));
+        var stuck = await ListedAsync();
+        Assert.Equal("NeedsAttention", stuck.GetProperty("claim").GetProperty("state").GetString());
+
+        using var released = await owner.PostAsJsonAsync($"{workPath}/{stuck.GetProperty("id").GetGuid()}/release",
+            new { reason = "Agent stopped responding", expectedVersion = stuck.GetProperty("version").GetInt32() });
+        Assert.Equal(HttpStatusCode.OK, released.StatusCode);
+        var after = await ListedAsync();
+        Assert.Equal("NotStarted", after.GetProperty("reportedState").GetString());
+        Assert.Equal("None", after.GetProperty("claim").GetProperty("state").GetString());
+
+        // Releasing work nobody holds is refused rather than silently succeeding.
+        using var again = await owner.PostAsJsonAsync($"{workPath}/{after.GetProperty("id").GetGuid()}/release",
+            new { reason = "again", expectedVersion = after.GetProperty("version").GetInt32() });
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+    }
+
     private async Task<Seed> SeedAsync()
     {
         using var scope = _factory.Services.CreateScope();

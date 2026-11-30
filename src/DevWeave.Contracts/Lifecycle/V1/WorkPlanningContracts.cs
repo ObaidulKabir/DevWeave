@@ -63,7 +63,21 @@ public sealed record WorkItemResponse(
     int Version,
     IReadOnlyList<Guid> DependsOn,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    WorkClaimResponse? Claim = null);
+
+/// <summary>
+/// Who is working on an item and whether the claim is healthy. State is None, Held, Overdue (past the holder's own
+/// deadline), Stale (another agent may take it over) or NeedsAttention (a person must decide).
+/// </summary>
+public sealed record WorkClaimResponse(
+    string State,
+    Guid? HolderId,
+    int? IdleMinutes,
+    int? OverdueMinutes,
+    DateTimeOffset? ExpectedFinishFrom,
+    DateTimeOffset? ExpectedFinishBy,
+    int ReclaimCount);
 
 public sealed record UpdatePlannedStateRequest(
     PlannedWorkState State,

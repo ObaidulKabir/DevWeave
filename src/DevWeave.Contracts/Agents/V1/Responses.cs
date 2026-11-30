@@ -110,6 +110,19 @@ public sealed record AccessTokenResponse(
     string AccessToken,
     string TokenType,
     int ExpiresInSeconds);
+/// <summary>
+/// An agent connected to a project: the agent, whether it was created, the one-time key, the grants now in force,
+/// and the paths to exchange the key and to call MCP (relative to the API origin).
+/// </summary>
+public sealed record AgentConnectedResponse(
+    AgentResponse Agent,
+    bool AgentCreated,
+    string Preset,
+    AgentCredentialIssuedResponse Credential,
+    IReadOnlyList<AgentGrantResponse> Grants,
+    string ExchangePath,
+    string McpPath);
+
 /// <summary>One stage of an owner-side key test. Status is passed, failed or skipped.</summary>
 public sealed record KeyTestStageResponse(string Name, string Status, string Detail);
 

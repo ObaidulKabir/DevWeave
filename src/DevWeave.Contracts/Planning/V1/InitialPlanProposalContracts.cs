@@ -93,7 +93,8 @@ public sealed record InitialPlanProposalDetailResponse(
     string? DecisionNote,
     InitialPlanProposalV1 Payload,
     IReadOnlyDictionary<string, Guid>? ResultMapping,
-    IReadOnlyList<string>? DeclinedRefs = null);
+    IReadOnlyList<string>? DeclinedRefs = null,
+    PlanBreakdown? Breakdown = null);
 
 /// <summary>
 /// Owner decision on a plan proposal. When none of the ref lists is supplied, approval applies the whole

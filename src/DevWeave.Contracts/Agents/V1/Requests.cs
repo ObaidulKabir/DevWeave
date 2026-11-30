@@ -14,6 +14,9 @@ public sealed record AuthenticateAgentRequest(Guid CredentialId, string Secret);
 /// <summary>Credential-only exchange: the credential id is in the route, so only the secret is sent.</summary>
 public sealed record ExchangeCredentialRequest(string Secret);
 
+/// <summary>Owner-side check that an agent is set up to reach a project; needs no key secret.</summary>
+public sealed record CheckAgentConnectionRequest(Guid ProjectId);
+
 /// <summary>Owner-side key test; ProjectId enables the MCP initialize and grant checks.</summary>
 public sealed record TestAgentCredentialRequest(string Secret, Guid? ProjectId);
 

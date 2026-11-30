@@ -2,6 +2,7 @@ import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { ConnectionCheck } from '../components/ConnectionCheck';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { ApiError, apiFetch, publicApiOrigin } from '../lib/api';
@@ -960,6 +961,13 @@ export function AgentsPage() {
                   API keys
                 </SectionTitle>
                 {issued && issued.agentId === selected.agent.id ? issuedSecretPanel : null}
+                <ConnectionCheck
+                  tenantId={tenantId}
+                  agentId={selected.agent.id}
+                  projectId={project?.id}
+                  projectName={project?.name}
+                  live={live}
+                />
                 {selected.credentials.length === 0 ? (
                   <p className="text-sm text-[var(--muted)]">No keys. Issue one so a runtime can exchange it for a bearer token.</p>
                 ) : (

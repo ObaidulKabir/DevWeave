@@ -6,6 +6,7 @@ import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
 import { formatWhen, shortId } from '../lib/format';
+import { countCreated, countSelection, describeCounts, toggleKnowledge, toggleWork } from '../lib/planSelection';
 import { PLAN_IMPORTS_CHANGED } from '../lib/usePendingPlanImports';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
@@ -47,7 +48,15 @@ type PlanImportDetail = PlanImportSummary & {
     outline: Array<{ itemRef: string; parentRef?: string | null; position: number }>;
     relations: Array<{ sourceRef: string; targetRef: string; relationTypeCode: string }>;
     milestones: Array<{ ref: string; key: string; title: string }>;
-    workItems: Array<{ ref: string; key: string; title: string; description: string; priority: string }>;
+    workItems: Array<{
+      ref: string;
+      key: string;
+      title: string;
+      description: string;
+      priority: string;
+      milestoneRef?: string | null;
+      dependsOnRefs?: string[] | null;
+    }>;
     workLinks?: Array<{ workItemRef: string; knowledgeRef: string }> | null;
     codebaseTargets?: Array<{
       ref: string;
@@ -59,20 +68,27 @@ type PlanImportDetail = PlanImportSummary & {
     }> | null;
   };
   resultMapping?: Record<string, string> | null;
+  /** Refs such as knowledge:adr or work:w2 that an approved proposal did not create. */
+  declinedRefs?: string[] | null;
 };
 
-/** "5 knowledge items, 2 outline entries, 3 relations and 5 work items" from a proposal's counts. */
-function describeCreated(p: PlanImportSummary): string {
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  const parts = [
-    plural(p.knowledgeCount, 'knowledge item', 'knowledge items'),
-    plural(p.outlineCount, 'outline entry', 'outline entries'),
-    plural(p.relationCount, 'relation', 'relations'),
-    plural(p.milestoneCount, 'milestone', 'milestones'),
-    plural(p.workItemCount, 'work item', 'work items'),
-  ];
-  if ((p.codebaseTargetCount ?? 0) > 0) parts.push(plural(p.codebaseTargetCount ?? 0, 'git target', 'git targets'));
-  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+/** Human label for a declined ref such as knowledge:adr, work:w2 or codebase:repo. */
+function declinedLabel(detail: PlanImportDetail, key: string): string {
+  const [kind, ...rest] = key.split(':');
+  const ref = rest.join(':');
+  if (kind === 'knowledge') {
+    const item = detail.payload.knowledge.find((k) => k.ref === ref);
+    return item ? `Knowledge: ${item.title} (${item.key})` : key;
+  }
+  if (kind === 'work') {
+    const item = detail.payload.workItems.find((w) => w.ref === ref);
+    return item ? `Work item: ${item.title} (${item.key})` : key;
+  }
+  if (kind === 'codebase') {
+    const target = (detail.payload.codebaseTargets ?? []).find((t) => t.ref === ref);
+    return target ? `Git pointer: ${target.provider}:${target.repositoryId}` : key;
+  }
+  return key;
 }
 
 export function PlanImportPage() {
@@ -83,6 +99,10 @@ export function PlanImportPage() {
   const [detail, setDetail] = useState<PlanImportDetail | null>(null);
   const [note, setNote] = useState('');
   const [message, setMessage] = useState('');
+  // Items the owner has ticked for approval. Everything starts ticked; unticked items are declined.
+  const [selK, setSelK] = useState<Set<string>>(new Set());
+  const [selW, setSelW] = useState<Set<string>>(new Set());
+  const [selT, setSelT] = useState<Set<string>>(new Set());
 
   const base = tenantId && project ? `/tenants/${tenantId}/projects/${project.id}/plan-import-proposals` : null;
 
@@ -117,17 +137,49 @@ export function PlanImportPage() {
     });
   }, [base, live, selectedId, run]);
 
+  useEffect(() => {
+    if (!detail) return;
+    setSelK(new Set(detail.payload.knowledge.map((k) => k.ref)));
+    setSelW(new Set(detail.payload.workItems.map((w) => w.ref)));
+    setSelT(new Set((detail.payload.codebaseTargets ?? []).map((t) => t.ref)));
+    // Reset only when a different proposal is opened or its status changes, not on every refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail?.id, detail?.status]);
+
+  const everythingSelected = detail
+    ? selK.size === detail.payload.knowledge.length &&
+      selW.size === detail.payload.workItems.length &&
+      selT.size === (detail.payload.codebaseTargets ?? []).length
+    : true;
+  const selectedCounts = detail ? countSelection(detail.payload, selK, selW, selT) : null;
+  const createdCounts = detail
+    ? countCreated(detail.payload, detail.resultMapping)
+    : { knowledge: 0, outline: 0, relations: 0, milestones: 0, workItems: 0, codebaseTargets: 0 };
+
   async function decide(action: 'approve' | 'reject') {
     if (!base || !selectedId) return;
     setMessage('');
+    const partial = action === 'approve' && !everythingSelected;
     await run(async () => {
       const updated = await apiFetch<PlanImportDetail>(`${base}/${selectedId}/${action}`, {
         method: 'POST',
-        body: JSON.stringify({ note: note.trim() || null }),
+        body: JSON.stringify({
+          note: note.trim() || null,
+          // Omitted for a full approval so the whole bundle is applied exactly as before.
+          ...(partial
+            ? { knowledgeRefs: [...selK], workItemRefs: [...selW], codebaseTargetRefs: [...selT] }
+            : {}),
+        }),
       });
       setDetail(updated);
       setNote('');
-      setMessage(action === 'approve' ? 'Plan proposal approved and materialized.' : 'Plan proposal rejected.');
+      setMessage(
+        action === 'reject'
+          ? 'Plan proposal rejected.'
+          : partial
+            ? `Plan proposal approved in part: ${(updated.declinedRefs ?? []).length} item(s) declined.`
+            : 'Plan proposal approved and materialized.',
+      );
       await load();
       await refresh();
       window.dispatchEvent(new Event(PLAN_IMPORTS_CHANGED));
@@ -217,20 +269,73 @@ export function PlanImportPage() {
                 </div>
               </dl>
 
+              {detail.status === 'Proposed' ? (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--mist)]/40 px-4 py-3 text-sm">
+                  <p className="min-w-0 flex-1 text-[var(--ink-soft)]">
+                    Tick what you want to approve. Anything unticked is declined when you decide.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-ghost px-2 py-1 text-xs"
+                    disabled={busy}
+                    onClick={() => {
+                      setSelK(new Set(detail.payload.knowledge.map((k) => k.ref)));
+                      setSelW(new Set(detail.payload.workItems.map((w) => w.ref)));
+                      setSelT(new Set((detail.payload.codebaseTargets ?? []).map((t) => t.ref)));
+                    }}
+                  >
+                    Select all
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost px-2 py-1 text-xs"
+                    disabled={busy}
+                    onClick={() => {
+                      setSelK(new Set());
+                      setSelW(new Set());
+                      setSelT(new Set());
+                    }}
+                  >
+                    Select none
+                  </button>
+                </div>
+              ) : null}
+
               <section>
                 <h3 className="font-display text-lg font-bold">Knowledge</h3>
                 <ul className="mt-3 space-y-3">
                   {detail.payload.knowledge.map((item) => (
-                    <li key={item.ref} className="rounded-xl border border-[var(--line)] bg-white px-4 py-3">
-                      <p className="text-sm font-semibold">
-                        {item.title} <span className="font-mono text-[11px] text-[var(--muted)]">({item.key})</span>
-                      </p>
-                      <p className="mt-1 text-[11px] text-[var(--muted)]">
-                        {item.typeId}@{item.schemaVersion} · {item.classification} · {item.representationKind}
-                      </p>
-                      <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-[var(--mist)]/50 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap">
-                        {item.content}
-                      </pre>
+                    <li
+                      key={item.ref}
+                      className={`rounded-xl border border-[var(--line)] bg-white px-4 py-3 ${
+                        detail.status === 'Proposed' && !selK.has(item.ref) ? 'opacity-60' : ''
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        {detail.status === 'Proposed' ? (
+                          <input
+                            type="checkbox"
+                            className="mt-1"
+                            aria-label={`Approve ${item.title}`}
+                            checked={selK.has(item.ref)}
+                            disabled={busy}
+                            onChange={(event) =>
+                              setSelK(toggleKnowledge(detail.payload, selK, item.ref, event.target.checked))
+                            }
+                          />
+                        ) : null}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold">
+                            {item.title} <span className="font-mono text-[11px] text-[var(--muted)]">({item.key})</span>
+                          </p>
+                          <p className="mt-1 text-[11px] text-[var(--muted)]">
+                            {item.typeId}@{item.schemaVersion} · {item.classification} · {item.representationKind}
+                          </p>
+                          <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-[var(--mist)]/50 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap">
+                            {item.content}
+                          </pre>
+                        </div>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -258,17 +363,56 @@ export function PlanImportPage() {
                 {(detail.payload.codebaseTargets ?? []).length > 0 ? (
                   <ul className="mt-2 space-y-1 font-mono text-xs text-[var(--muted)]">
                     {(detail.payload.codebaseTargets ?? []).map((target) => (
-                      <li key={target.ref}>
-                        {target.provider}:{target.repositoryId} @ {target.targetBranch} #{target.baseCommitSha.slice(0, 12)}
+                      <li key={target.ref} className="flex items-center gap-2">
+                        {detail.status === 'Proposed' ? (
+                          <input
+                            type="checkbox"
+                            aria-label={`Approve git pointer ${target.repositoryId}`}
+                            checked={selT.has(target.ref)}
+                            disabled={busy}
+                            onChange={(event) => {
+                              const next = new Set(selT);
+                              if (event.target.checked) next.add(target.ref);
+                              else next.delete(target.ref);
+                              setSelT(next);
+                            }}
+                          />
+                        ) : null}
+                        <span>
+                          {target.provider}:{target.repositoryId} @ {target.targetBranch} #{target.baseCommitSha.slice(0, 12)}
+                        </span>
                       </li>
                     ))}
                   </ul>
                 ) : null}
                 <ul className="mt-2 space-y-1 text-sm">
                   {detail.payload.workItems.map((item) => (
-                    <li key={item.ref}>
-                      <span className="font-semibold">{item.title}</span>{' '}
-                      <span className="font-mono text-[11px] text-[var(--muted)]">{item.key}</span>
+                    <li
+                      key={item.ref}
+                      className={`flex items-center gap-2 ${
+                        detail.status === 'Proposed' && !selW.has(item.ref) ? 'opacity-60' : ''
+                      }`}
+                    >
+                      {detail.status === 'Proposed' ? (
+                        <input
+                          type="checkbox"
+                          aria-label={`Approve work item ${item.title}`}
+                          checked={selW.has(item.ref)}
+                          disabled={busy}
+                          onChange={(event) =>
+                            setSelW(toggleWork(detail.payload, selW, item.ref, event.target.checked))
+                          }
+                        />
+                      ) : null}
+                      <span>
+                        <span className="font-semibold">{item.title}</span>{' '}
+                        <span className="font-mono text-[11px] text-[var(--muted)]">{item.key}</span>
+                        {(item.dependsOnRefs ?? []).length > 0 ? (
+                          <span className="ml-2 text-[11px] text-[var(--muted)]">
+                            needs {(item.dependsOnRefs ?? []).join(', ')}
+                          </span>
+                        ) : null}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -288,11 +432,20 @@ export function PlanImportPage() {
                     />
                   </label>
                   <p className="text-sm text-[var(--ink-soft)]" data-testid="approve-summary">
-                    Approving creates {describeCreated(detail)}. Rejecting creates nothing.
+                    Approving creates {selectedCounts ? describeCounts(selectedCounts) : 'nothing'}
+                    {everythingSelected ? '' : '; the unticked items are declined'}. Rejecting creates nothing.
                   </p>
+                  {selK.size === 0 ? (
+                    <p className="text-xs text-amber-800">Tick at least one knowledge item to approve, or reject the proposal.</p>
+                  ) : null}
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void decide('approve')}>
-                      Approve and materialize
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || selK.size === 0}
+                      onClick={() => void decide('approve')}
+                    >
+                      {everythingSelected ? 'Approve and materialize' : 'Approve selected'}
                     </button>
                     <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void decide('reject')}>
                       Reject
@@ -301,15 +454,27 @@ export function PlanImportPage() {
                 </div>
               ) : detail.status === 'Approved' ? (
                 <section className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4" role="status">
-                  <h3 className="font-display text-lg font-bold text-emerald-900">Approved: {describeCreated(detail)} created</h3>
+                  <h3 className="font-display text-lg font-bold text-emerald-900">
+                    Approved: {describeCounts(createdCounts)} created
+                  </h3>
+                  {(detail.declinedRefs ?? []).length > 0 ? (
+                    <div className="text-sm text-emerald-950">
+                      <p className="font-semibold">Declined and not created:</p>
+                      <ul className="mt-1 list-disc pl-5">
+                        {(detail.declinedRefs ?? []).map((key) => (
+                          <li key={key}>{declinedLabel(detail, key)}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
                   <p className="text-sm text-emerald-950">Open the result:</p>
                   <div className="flex flex-wrap gap-2">
                     <Link className="btn btn-primary" to="/plan-outline">View plan outline</Link>
-                    {detail.workItemCount > 0 ? (
+                    {createdCounts.workItems > 0 ? (
                       <Link className="btn btn-ghost" to="/work">View work items</Link>
                     ) : null}
                     <Link className="btn btn-ghost" to="/knowledge">View knowledge</Link>
-                    {detail.relationCount > 0 ? (
+                    {createdCounts.relations > 0 ? (
                       <Link className="btn btn-ghost" to="/relations">View relations</Link>
                     ) : null}
                   </div>

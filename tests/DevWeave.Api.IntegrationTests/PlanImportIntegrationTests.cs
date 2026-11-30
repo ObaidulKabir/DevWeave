@@ -510,6 +510,99 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
     }
 
     [Fact]
+    public async Task Owner_approves_only_selected_items_and_the_rest_are_declined()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var due = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        using var proposed = await CallToolAsync(agent, McpUrl(seed), 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = DesignGraph(suffix, due, """{"context":"Checkout","decision":"Use the ledger"}""", """{"description":"Checkout","acceptanceCriteria":[{"id":"AC-1","statement":"The buyer can pay"}]}"""),
+        });
+        var proposalId = McpJson.Payload(proposed.RootElement).GetProperty("id").GetGuid();
+
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var path = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan-import-proposals/{proposalId}";
+
+        // Approve the root decision and the first work item only. The child requirement, the dependent work
+        // item, the relation between the two knowledge items and the work link are not selected.
+        using var approve = await owner.PostAsJsonAsync($"{path}/approve", new DecideInitialPlanProposalRequest(
+            "Only the decision and the first work item",
+            KnowledgeRefs: new[] { "adr" },
+            WorkItemRefs: new[] { "w1" }));
+        Assert.Equal(HttpStatusCode.OK, approve.StatusCode);
+        using var detail = await approve.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.Equal("Approved", detail!.RootElement.GetProperty("status").GetString());
+        var declined = detail.RootElement.GetProperty("declinedRefs").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Equal(new[] { "knowledge:req", "work:w2" }, declined.OrderBy(r => r, StringComparer.Ordinal).ToArray());
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        var items = await db.KnowledgeItems.Where(i => i.ProjectId == seed.Project.Id).ToListAsync();
+        Assert.Equal($"ADR-{suffix}", Assert.Single(items).Key);
+        Assert.Equal(1, await db.PlanOutlineNodes.CountAsync(n => n.ProjectId == seed.Project.Id));
+        Assert.Equal(0, await db.Relationships.CountAsync(r => r.ProjectId == seed.Project.Id));
+        Assert.Equal(1, await db.Milestones.CountAsync(m => m.ProjectId == seed.Project.Id));
+        var work = await db.WorkItems.Where(w => w.ProjectId == seed.Project.Id).ToListAsync();
+        Assert.Equal($"W1-{suffix}", Assert.Single(work).Key);
+        Assert.Equal(0, await db.WorkItemDependencies.CountAsync(d => d.ProjectId == seed.Project.Id));
+
+        // The proposal is decided once; the declined items are not left pending.
+        using var again = await owner.PostAsJsonAsync($"{path}/approve", new DecideInitialPlanProposalRequest(null));
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+    }
+
+    [Fact]
+    public async Task Partial_approval_refuses_inconsistent_selections_and_leaves_the_proposal_open()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var due = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        using var proposed = await CallToolAsync(agent, McpUrl(seed), 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = DesignGraph(suffix, due, """{"context":"Checkout","decision":"Use the ledger"}""", """{"description":"Checkout","acceptanceCriteria":[{"id":"AC-1","statement":"The buyer can pay"}]}"""),
+        });
+        var proposalId = McpJson.Payload(proposed.RootElement).GetProperty("id").GetGuid();
+
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var path = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan-import-proposals/{proposalId}";
+
+        async Task<string> RefusedAsync(DecideInitialPlanProposalRequest request)
+        {
+            using var response = await owner.PostAsJsonAsync($"{path}/approve", request);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            return await response.Content.ReadAsStringAsync();
+        }
+
+        // A child without its outline parent, a work item without its dependency, nothing selected, and an
+        // unknown ref are all refused with a message naming the problem.
+        Assert.Contains("select the parent too", await RefusedAsync(
+            new DecideInitialPlanProposalRequest(null, KnowledgeRefs: new[] { "req" })), StringComparison.Ordinal);
+        Assert.Contains("select it too", await RefusedAsync(
+            new DecideInitialPlanProposalRequest(null, KnowledgeRefs: new[] { "adr" }, WorkItemRefs: new[] { "w2" })), StringComparison.Ordinal);
+        Assert.Contains("at least one knowledge item", await RefusedAsync(
+            new DecideInitialPlanProposalRequest(null, KnowledgeRefs: Array.Empty<string>())), StringComparison.Ordinal);
+        Assert.Contains("Unknown knowledge ref", await RefusedAsync(
+            new DecideInitialPlanProposalRequest(null, KnowledgeRefs: new[] { "nope" })), StringComparison.Ordinal);
+
+        // Nothing was created and the proposal is still open, so the whole bundle can still be approved.
+        using (var check = _factory.Services.CreateScope())
+        {
+            var db = check.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            Assert.Equal(0, await db.KnowledgeItems.CountAsync(i => i.ProjectId == seed.Project.Id));
+        }
+
+        using var all = await owner.PostAsJsonAsync($"{path}/approve", new DecideInitialPlanProposalRequest("Everything"));
+        Assert.Equal(HttpStatusCode.OK, all.StatusCode);
+        using var detail = await all.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.Empty(detail!.RootElement.GetProperty("declinedRefs").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Propose_initial_plan_refuses_invalid_design_bundles()
     {
         var seed = await SeedAsync(planning: true, execution: false);

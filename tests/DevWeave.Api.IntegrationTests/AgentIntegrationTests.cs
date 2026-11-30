@@ -195,6 +195,68 @@ public sealed class AgentIntegrationTests : IClassFixture<IdentityTestFactory>
     }
 
     [Fact]
+    public async Task Connection_check_needs_no_secret_and_reports_what_is_missing_for_an_agent()
+    {
+        var tenant = await CreateTenantAsync("Alpha Corp");
+        var owner = await CreateOwnerAsync(tenant.Id, "owner@alphacorp.com");
+        var profile = await CreateLifecycleProfileAsync(tenant.Id, "agile", "Agile", "1.0");
+        var project = await CreateProjectAsync(tenant.Id, "shop-api", profile.Id, owner.Id);
+        var agent = await RegisterAgentAsync(tenant.Id, "agent-1@alphacorp.com");
+
+        async Task<KeyTestResponse> CheckAsync(Guid agentId)
+        {
+            using var response = await _client.PostAsJsonAsync(
+                $"/tenants/{tenant.Id}/agents/{agentId}/connection-check",
+                new CheckAgentConnectionRequest(project.Id),
+                JsonOptions);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<KeyTestResponse>(JsonOptions))!;
+        }
+
+        static string Status(KeyTestResponse r, string stage) => r.Stages.Single(s => s.Name == stage).Status;
+
+        // An id that is not an agent fails at the first stage and skips the rest.
+        var unknown = await CheckAsync(Guid.NewGuid());
+        Assert.False(unknown.Ok);
+        Assert.Equal("failed", Status(unknown, "agent"));
+        Assert.Equal("skipped", Status(unknown, "grants"));
+
+        // A fresh agent has no key, no project membership and no grant: each is reported separately.
+        var bare = await CheckAsync(agent.Id);
+        Assert.False(bare.Ok);
+        Assert.Equal("passed", Status(bare, "agent"));
+        Assert.Equal("failed", Status(bare, "credential"));
+        Assert.Equal("failed", Status(bare, "project-membership"));
+        Assert.Equal("failed", Status(bare, "grants"));
+        // The secret is never checked; this is advice, and the stage order puts it last.
+        Assert.Equal("skipped", Status(bare, "secret"));
+        Assert.Equal("secret", bare.Stages[^1].Name);
+
+        // A proposed grant is told apart from no grant at all.
+        var credential = await IssueCredentialAsync(tenant.Id, agent.Id, "solo-key");
+        await AddProjectMembershipAsync(tenant.Id, project.Id, agent.Id, ProjectRole.Member);
+        var read = await GrantCapabilityAsync(tenant.Id, agent.Id, project.Id, AgentCapability.ReadKnowledge);
+        var proposed = await CheckAsync(agent.Id);
+        Assert.False(proposed.Ok);
+        Assert.Equal("passed", Status(proposed, "credential"));
+        Assert.Equal("passed", Status(proposed, "project-membership"));
+        Assert.Contains("proposed but not approved", proposed.Stages.Single(s => s.Name == "grants").Detail, StringComparison.Ordinal);
+
+        // Once approved the agent is ready, with no secret involved.
+        await ApproveGrantAsync(tenant.Id, read.Id, owner.Id);
+        var ready = await CheckAsync(agent.Id);
+        Assert.True(ready.Ok);
+        Assert.Equal("passed", Status(ready, "grants"));
+        Assert.Equal("passed", Status(ready, "mcp-initialize"));
+
+        // Revoking the only key breaks it again, and the reason names the key state.
+        await RevokeCredentialAsync(tenant.Id, agent.Id, credential.Id, owner.Id);
+        var revoked = await CheckAsync(agent.Id);
+        Assert.False(revoked.Ok);
+        Assert.Contains("1 revoked", revoked.Stages.Single(s => s.Name == "credential").Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Owner_key_test_reports_the_failing_stage_without_changing_the_anonymous_error()
     {
         var tenant = await CreateTenantAsync("Alpha Corp");

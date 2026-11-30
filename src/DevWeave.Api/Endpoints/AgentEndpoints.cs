@@ -36,6 +36,7 @@ public static class AgentEndpoints
         group.MapPost("/agents/{agentId:guid}/credentials/{credentialId:guid}/rotate", RotateCredentialAsync);
         group.MapGet("/agents/{agentId:guid}/grants", ListGrantsAsync);
         group.MapPost("/agent-credentials/{credentialId:guid}/test", TestCredentialAsync);
+        group.MapPost("/agents/{agentId:guid}/connection-check", CheckConnectionAsync);
         group.MapPost("/agent-grants", GrantCapabilityAsync);
         group.MapPost("/agent-grants/{grantId:guid}/approve", ApproveGrantAsync);
         group.MapPost("/agent-grants/{grantId:guid}/revoke", RevokeGrantAsync);
@@ -128,6 +129,41 @@ public static class AgentEndpoints
             : new("grants", "failed", "This agent has no active grants for the project. Approve a Planning or Execution preset first."));
 
         return Results.Ok(new KeyTestResponse(initialized && active.Count > 0, agent.Id.Value, stages));
+    }
+
+    /// <summary>
+    /// Owner-side connection check that needs no secret: is the agent active, does it have a usable key, is it
+    /// a member of the project and does it hold an approved grant, and does MCP answer for it. Works for keys
+    /// issued long ago, which Test this key cannot check because the secret is gone.
+    /// </summary>
+    private static async Task<IResult> CheckConnectionAsync(
+        Guid tenantId,
+        Guid agentId,
+        CheckAgentConnectionRequest request,
+        CheckAgentConnection check,
+        McpServer mcp,
+        HttpContext http,
+        CancellationToken ct)
+    {
+        var tenant = new TenantId(tenantId);
+        var projectId = new ProjectId(request.ProjectId);
+        var result = await check.ExecuteAsync(tenant, new PrincipalId(agentId), projectId, ct);
+        var stages = result.Stages.Select(s => new KeyTestStageResponse(s.Name, s.Status, s.Detail)).ToList();
+
+        if (result.Agent is not null)
+        {
+            var scope = new AuthorizedScope(tenant, result.Agent.Id, projectId, "MCP connection check", http.TraceIdentifier);
+            var response = await mcp.HandleRequestAsync(scope, Guid.Empty, new JsonRpcRequest("2.0", 1, McpMethods.Initialize, null), ct);
+            var mcpStage = response.Error is null
+                ? new KeyTestStageResponse("mcp-initialize", "passed", "The MCP server answered initialize for this agent.")
+                : new KeyTestStageResponse("mcp-initialize", "failed", $"MCP initialize was refused: {response.Error.Message}");
+            // Keep the secret note last: it is advice, not a check.
+            var secretAt = stages.FindIndex(s => s.Name == "secret");
+            stages.Insert(secretAt >= 0 ? secretAt : stages.Count, mcpStage);
+        }
+
+        var ok = result.Passed && stages.All(s => s.Status != "failed");
+        return Results.Ok(new KeyTestResponse(ok, result.Agent?.Id.Value, stages));
     }
 
     private static async Task<IResult> ListAgentsAsync(

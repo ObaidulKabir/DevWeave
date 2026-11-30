@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { ConnectionCheck } from '../components/ConnectionCheck';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import {
@@ -625,6 +626,18 @@ export function AccessPage() {
                   </ul>
                 </div>
               ) : null}
+            </div>
+          ) : null}
+
+          {selectedAgent ? (
+            <div className="border-b border-[var(--line)] px-5 py-4">
+              <ConnectionCheck
+                tenantId={tenantId ?? undefined}
+                agentId={selectedAgent.id}
+                projectId={project?.id}
+                projectName={project?.name}
+                live={live}
+              />
             </div>
           ) : null}
 

@@ -75,12 +75,60 @@ public static class McpToolAuthorization
             throw new InvalidOperationException($"Unknown tool: {toolName}");
 
         var now = DateTimeOffset.UtcNow;
-        var active = (await grants.ListForAgentAsync(tenant, agent, ct))
-            .Where(g => g.IsActive(now) && g.CoversProject(project) && required.Contains(g.Capability))
-            .Any();
-        if (!active)
-            throw new UnauthorizedTenantException(
-                $"Tool '{toolName}' requires an active {string.Join(" or ", required)} grant for this project.");
+        var all = await grants.ListForAgentAsync(tenant, agent, ct);
+        var allowed = all.Any(g => g.IsActive(now) && g.CoversProject(project) && required.Contains(g.Capability));
+        if (allowed)
+            return;
+
+        throw DescribeMissingGrant(toolName, required, all, project, now);
+    }
+
+    /// <summary>
+    /// Works out why no grant allows the tool, so the refusal says what to fix instead of only that access
+    /// is denied. Only the calling agent's own grants are described, which it can already discover.
+    /// </summary>
+    private static McpMissingGrantException DescribeMissingGrant(
+        string toolName,
+        AgentCapability[] required,
+        IReadOnlyList<AgentGrant> all,
+        ProjectId project,
+        DateTimeOffset now)
+    {
+        var needed = string.Join(" or ", required);
+        var forTool = all.Where(g => required.Contains(g.Capability)).ToList();
+        var forProject = forTool.Where(g => g.CoversProject(project)).ToList();
+
+        var (reason, hint) = forProject switch
+        {
+            _ when forProject.Any(g => g.Status == AgentGrantStatus.Proposed) =>
+                ("pending-approval",
+                    $"A {needed} grant is proposed but not approved yet. Ask a tenant Owner or Admin to approve it."),
+            _ when forProject.Any(g => g.Status == AgentGrantStatus.Approved && g.ExpiresAt is not null && g.ExpiresAt <= now) =>
+                ("expired",
+                    $"Your {needed} grant has expired. Ask a tenant Owner or Admin to grant it again."),
+            _ when forProject.Any(g => g.Status == AgentGrantStatus.Revoked) =>
+                ("revoked",
+                    $"Your {needed} grant was revoked. Ask a tenant Owner or Admin to propose and approve a new one."),
+            _ when forTool.Count > 0 =>
+                ("other-project",
+                    $"You hold {needed} on a different project only. Ask a tenant Owner or Admin to grant it for this project."),
+            _ => ("not-granted",
+                    $"Ask a tenant Owner or Admin to grant and approve {needed} for this project."),
+        };
+
+        var active = all
+            .Where(g => g.IsActive(now) && g.CoversProject(project))
+            .Select(g => g.Capability.ToString())
+            .Distinct()
+            .OrderBy(c => c, StringComparer.Ordinal)
+            .ToList();
+
+        return new McpMissingGrantException(
+            $"Tool '{toolName}' requires an active {needed} grant for this project. {hint}",
+            reason,
+            required.Select(c => c.ToString()).ToList(),
+            active,
+            hint);
     }
 
     public static async Task<HashSet<AgentCapability>> LoadActiveCapabilitiesAsync(

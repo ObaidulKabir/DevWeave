@@ -135,6 +135,57 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         var error = refused.GetProperty("error");
         Assert.Equal(-32003, error.GetProperty("code").GetInt32());
         Assert.Equal("forbidden", error.GetProperty("data").GetProperty("kind").GetString());
+
+        // The refusal says what is missing and what the agent does hold, so it can tell an owner exactly what to fix.
+        var data = error.GetProperty("data");
+        Assert.Equal("not-granted", data.GetProperty("reason").GetString());
+        Assert.Contains("ReadKnowledge", data.GetProperty("requiredCapabilities").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(new[] { "ExecuteWorkflow" }, data.GetProperty("activeCapabilities").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Contains("Owner or Admin", data.GetProperty("hint").GetString(), StringComparison.Ordinal);
+        Assert.Contains("ReadKnowledge", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Refusal_tells_a_proposed_revoked_or_expired_grant_apart_from_a_missing_one()
+    {
+        var seed = await SeedAsync();
+        var past = DateTimeOffset.UtcNow.AddHours(-1);
+        var agents = new Dictionary<string, PrincipalId>();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            foreach (var reason in new[] { "pending-approval", "revoked", "expired" })
+            {
+                var agent = Principal.Create(seed.Tenant.Id, $"{reason}-{Guid.NewGuid():N}@example.test", PrincipalType.AiAgent);
+                db.Add(agent);
+                db.Add(ProjectMembership.Grant(seed.Tenant.Id, seed.Project.Id, agent.Id, ProjectRole.Member));
+                db.Add(AgentCredential.Issue(seed.Tenant.Id, agent.Id, "test", $"hashed-{reason}", null));
+
+                var grant = AgentGrant.Propose(
+                    seed.Tenant.Id, seed.Project.Id, agent.Id, AgentCapability.ReadKnowledge,
+                    reason == "expired" ? past : null, Classification.Internal);
+                if (reason != "pending-approval")
+                    grant.Approve(seed.Owner.Id);
+                if (reason == "revoked")
+                    grant.Revoke(seed.Owner.Id);
+                db.Add(grant);
+                agents[reason] = agent.Id;
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        var url = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc";
+        var id = 1;
+        foreach (var (reason, agentId) in agents)
+        {
+            using var client = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, agentId.Value);
+            var refused = await CallAsync(client, url, id++, McpMethods.CallTool, new { name = "get_project_metrics", arguments = new { } });
+            var error = refused.GetProperty("error");
+            Assert.Equal(-32003, error.GetProperty("code").GetInt32());
+            Assert.Equal(reason, error.GetProperty("data").GetProperty("reason").GetString());
+            Assert.Empty(error.GetProperty("data").GetProperty("activeCapabilities").EnumerateArray());
+        }
     }
 
     [Fact]

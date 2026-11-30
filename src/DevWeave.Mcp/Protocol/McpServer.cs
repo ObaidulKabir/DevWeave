@@ -1013,6 +1013,14 @@ public sealed class McpServer
         NotFoundException => new JsonRpcError(-32004, ex.Message, new { kind = "not-found" }),
         ConflictException => new JsonRpcError(-32009, ex.Message, new { kind = "conflict" }),
         WorkItemConcurrencyException => new JsonRpcError(-32009, ex.Message, new { kind = "conflict" }),
+        McpMissingGrantException missing => new JsonRpcError(-32003, ex.Message, new
+        {
+            kind = "forbidden",
+            reason = missing.Reason,
+            requiredCapabilities = missing.RequiredCapabilities,
+            activeCapabilities = missing.ActiveCapabilities,
+            hint = missing.Hint,
+        }),
         UnauthorizedTenantException => new JsonRpcError(-32003, ex.Message, new { kind = "forbidden" }),
         SpecDecisionRejectedException rejected => new JsonRpcError(-32602, ex.Message,
             new { kind = "invalid", issues = rejected.Issues.Select(i => new { i.Path, i.Message }) }),

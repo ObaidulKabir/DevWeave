@@ -2427,6 +2427,10 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("DecisionNote")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
                     b.Property<string>("Key")
                         .IsRequired()
                         .HasMaxLength(100)

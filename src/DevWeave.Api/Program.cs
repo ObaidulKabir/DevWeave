@@ -285,6 +285,7 @@ app.MapMcpEndpoints();
 
 // Credential-to-token exchange and verified-identity surface (SRS TEN-007).
 app.MapAuthenticationEndpoints();
+app.MapVersionEndpoints();
 
 // Tenant registration provisions an Owner immediately. Email verification is not part of this step.
 app.MapRegistrationEndpoints();

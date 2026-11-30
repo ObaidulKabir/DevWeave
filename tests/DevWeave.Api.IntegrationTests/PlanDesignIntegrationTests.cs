@@ -144,6 +144,54 @@ public sealed class PlanDesignIntegrationTests : IClassFixture<IdentityTestFacto
     }
 
     [Fact]
+    public async Task Rejecting_an_expansion_proposal_keeps_the_reviewers_reason_on_the_proposal()
+    {
+        var seed = await SeedAsync();
+        Guid withNote;
+        Guid withoutNote;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var design = scope.ServiceProvider.GetRequiredService<PlanDesignService>();
+            await design.AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Root.Id, null, 0);
+            withNote = (await design.ProposeAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id,
+                seed.Root.Id, "first-" + Guid.NewGuid().ToString("N")[..8], "First", "doc.note", "Split the module")).Id.Value;
+            withoutNote = (await design.ProposeAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id,
+                seed.Root.Id, "second-" + Guid.NewGuid().ToString("N")[..8], "Second", "doc.note", "Another split")).Id.Value;
+        }
+
+        using var reviewer = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Reviewer.Id.Value);
+        var planPath = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan";
+
+        using var rejectedWithNote = await reviewer.PostAsJsonAsync($"{planPath}/proposals/{withNote}/decide",
+            new { acceptedItemId = (Guid?)null, note = "  Out of scope for this release.  " });
+        Assert.Equal(HttpStatusCode.OK, rejectedWithNote.StatusCode);
+        using var rejectedPlain = await reviewer.PostAsJsonAsync($"{planPath}/proposals/{withoutNote}/decide",
+            new { acceptedItemId = (Guid?)null });
+        Assert.Equal(HttpStatusCode.OK, rejectedPlain.StatusCode);
+
+        // The reason is returned by the decision and stays on the proposal when the outline is read later.
+        using var outline = await reviewer.GetAsync($"{planPath}/");
+        using var doc = await outline.Content.ReadFromJsonAsync<JsonDocument>();
+        var proposals = doc!.RootElement.GetProperty("proposals").EnumerateArray().ToList();
+        var first = proposals.Single(p => p.GetProperty("id").GetGuid() == withNote);
+        Assert.Equal("Rejected", first.GetProperty("status").GetString());
+        Assert.Equal("Out of scope for this release.", first.GetProperty("decisionNote").GetString());
+        var second = proposals.Single(p => p.GetProperty("id").GetGuid() == withoutNote);
+        Assert.Equal(JsonValueKind.Null, second.GetProperty("decisionNote").ValueKind);
+
+        // A note that is too long is refused and the proposal stays open.
+        var tooLong = new string('x', 2001);
+        await Assert.ThrowsAsync<ArgumentException>(async () =>
+        {
+            using var scope = _factory.Services.CreateScope();
+            var design = scope.ServiceProvider.GetRequiredService<PlanDesignService>();
+            var open = await design.ProposeAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id,
+                seed.Root.Id, "third-" + Guid.NewGuid().ToString("N")[..8], "Third", "doc.note", "Yet another");
+            await design.DecideAsync(seed.Tenant.Id, seed.Project.Id, seed.Reviewer.Id, open.Id, null, tooLong);
+        });
+    }
+
+    [Fact]
     public async Task Agent_without_grant_cannot_read_propose_or_attach_and_database_rows_are_tenant_scoped()
     {
         var seed = await SeedAsync();

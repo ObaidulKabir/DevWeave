@@ -108,6 +108,8 @@ export interface PlanExpansionProposal {
   proposedBy: string;
   status: string;
   resolvedItemId: string | null;
+  /** Why the reviewer accepted or rejected the proposal, when they said. */
+  decisionNote?: string | null;
 }
 
 export interface PlanImportProposalSummary {

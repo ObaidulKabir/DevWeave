@@ -25,6 +25,7 @@ internal sealed class PlanExpansionProposalConfiguration : IEntityTypeConfigurat
         builder.Property(p => p.Title).HasMaxLength(200);
         builder.Property(p => p.TypeId).HasMaxLength(100);
         builder.Property(p => p.Rationale).HasMaxLength(2000);
+        builder.Property(p => p.DecisionNote).HasMaxLength(2000);
         builder.HasIndex(p => new { p.TenantId, p.ProjectId, p.Status });
         builder.HasOne<KnowledgeItem>().WithMany()
             .HasForeignKey(p => new { p.ParentItemId, p.TenantId, p.ProjectId })

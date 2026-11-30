@@ -16,6 +16,7 @@ export function PlanOutlinePage() {
   const [proposalType, setProposalType] = useState('');
   const [rationale, setRationale] = useState('');
   const [acceptedItems, setAcceptedItems] = useState<Record<string, string>>({});
+  const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
   const [moveItemId, setMoveItemId] = useState('');
   const [moveParentId, setMoveParentId] = useState('');
@@ -190,26 +191,63 @@ export function PlanOutlinePage() {
           <button className="rounded-lg bg-[var(--signal)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={!live || outlineError || busy || !tree.length}>Propose child</button>
         </form>
         <ul className="mt-5 space-y-3">
-          {outline.proposals.map((proposal) => (
-            <li key={proposal.id} className="rounded-lg border border-[var(--line)] bg-white p-3 text-sm">
-              <p className="font-semibold">{proposal.key} · {proposal.title} <span className="text-xs text-[var(--muted)]">({proposal.status})</span></p>
-              <p className="mt-1 text-xs text-[var(--muted)]">{proposal.rationale}</p>
-              {proposal.status === 'Proposed' && (
-                <div className="mt-3 flex flex-wrap items-end gap-2">
-                  <label className="text-xs font-semibold">Matching reviewed item
-                    <select className="field mt-1 block" value={acceptedItems[proposal.id] ?? ''} onChange={(event) => setAcceptedItems({ ...acceptedItems, [proposal.id]: event.target.value })}>
-                      <option value="">Select for acceptance</option>
-                      {candidates.filter((item) => item.reviewState === 'Reviewed' && item.key === proposal.key &&
-                        item.title === proposal.title && item.typeId === proposal.typeId).map((item) =>
-                        <option key={item.id} value={item.id}>{item.key}</option>)}
-                    </select>
-                  </label>
-                  <button className="rounded-lg border border-teal-700 px-3 py-2 text-xs font-semibold text-teal-800 disabled:opacity-50" disabled={!live || outlineError || busy || !acceptedItems[proposal.id]} onClick={(event) => submit(event, `/proposals/${proposal.id}/decide`, { acceptedItemId: acceptedItems[proposal.id] }, 'Proposal accepted.')}>Accept</button>
-                  <button className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold disabled:opacity-50" disabled={!live || outlineError || busy} onClick={(event) => submit(event, `/proposals/${proposal.id}/decide`, { acceptedItemId: null }, 'Proposal rejected.')}>Reject</button>
-                </div>
-              )}
-            </li>
-          ))}
+          {outline.proposals.map((proposal) => {
+            const matching = candidates.filter((item) => item.reviewState === 'Reviewed' && item.key === proposal.key &&
+              item.title === proposal.title && item.typeId === proposal.typeId);
+            const chosen = acceptedItems[proposal.id];
+            // One plain sentence for why a decision button is disabled, so a grey button is never a mystery.
+            const generalBlock = !live
+              ? 'Connect a live project to decide proposals.'
+              : outlineError
+                ? 'The outline could not be loaded, so decisions are paused. Check the API and your project access.'
+                : busy
+                  ? 'Another change is still being saved.'
+                  : null;
+            const acceptBlock = generalBlock
+              ?? (matching.length === 0
+                ? `No reviewed Knowledge item matches key ${proposal.key}, title "${proposal.title}" and type ${proposal.typeId} yet. Create it on the Knowledge page and get its revision reviewed first.`
+                : !chosen
+                  ? 'Select the matching reviewed item to accept.'
+                  : null);
+            const note = decisionNotes[proposal.id] ?? '';
+            const blockId = `proposal-block-${proposal.id}`;
+            return (
+              <li key={proposal.id} className="rounded-lg border border-[var(--line)] bg-white p-3 text-sm">
+                <p className="font-semibold">{proposal.key} · {proposal.title} <span className="text-xs text-[var(--muted)]">({proposal.status})</span></p>
+                <p className="mt-1 text-xs text-[var(--muted)]">{proposal.rationale}</p>
+                {proposal.status === 'Proposed' ? (
+                  <div className="mt-3 space-y-2">
+                    <div className="flex flex-wrap items-end gap-2">
+                      <label className="text-xs font-semibold">Matching reviewed item
+                        <select className="field mt-1 block" value={chosen ?? ''} onChange={(event) => setAcceptedItems({ ...acceptedItems, [proposal.id]: event.target.value })}>
+                          <option value="">Select for acceptance</option>
+                          {matching.map((item) => <option key={item.id} value={item.id}>{item.key}</option>)}
+                        </select>
+                      </label>
+                      <button aria-describedby={acceptBlock ? blockId : undefined} className="rounded-lg border border-teal-700 px-3 py-2 text-xs font-semibold text-teal-800 disabled:opacity-50" disabled={acceptBlock !== null} onClick={(event) => submit(event, `/proposals/${proposal.id}/decide`, { acceptedItemId: chosen, note: note.trim() || null }, 'Proposal accepted.')}>Accept</button>
+                      <button aria-describedby={generalBlock ? blockId : undefined} className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold disabled:opacity-50" disabled={generalBlock !== null} onClick={(event) => submit(event, `/proposals/${proposal.id}/decide`, { acceptedItemId: null, note: note.trim() || null }, 'Proposal rejected.')}>Reject</button>
+                    </div>
+                    <label className="block text-xs font-semibold">Reason (optional, kept on the proposal)
+                      <input className="field mt-1 w-full" value={note} maxLength={2000} onChange={(event) => setDecisionNotes({ ...decisionNotes, [proposal.id]: event.target.value })} placeholder="Why you accept or reject it" />
+                    </label>
+                    {acceptBlock ? (
+                      <p id={blockId} className="text-xs text-amber-800">
+                        {generalBlock ? 'Accept and Reject are unavailable: ' : 'Accept is unavailable: '}{acceptBlock}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs text-[var(--ink-soft)]">
+                    {proposal.decisionNote
+                      ? <><span className="font-semibold">Reviewer’s reason:</span> {proposal.decisionNote}</>
+                      : proposal.status === 'Rejected'
+                        ? 'Rejected. No reason was recorded.'
+                        : null}
+                  </p>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </section>
 

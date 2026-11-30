@@ -309,7 +309,7 @@ public sealed class PlanDesignService(
     }
 
     public async Task<PlanExpansionProposal> DecideAsync(TenantId tenant, ProjectId project, PrincipalId actor,
-        PlanExpansionProposalId proposalId, KnowledgeItemId? acceptedItem, CancellationToken ct = default)
+        PlanExpansionProposalId proposalId, KnowledgeItemId? acceptedItem, string? note = null, CancellationToken ct = default)
     {
         await AuthorizeAsync(tenant, project, actor, write: true, review: true, ct);
         var proposal = await plans.GetProposalAsync(tenant, project, proposalId, ct)
@@ -332,7 +332,7 @@ public sealed class PlanDesignService(
             await plans.AddNodeAsync(PlanOutlineNode.Create(tenant, project, acceptedItem,
                 parent.RootItemId, parent.ItemId, (await plans.ListNodesAsync(tenant, project, ct)).Count, actor), ct);
         }
-        proposal.Decide(actor, acceptedItem);
+        proposal.Decide(actor, acceptedItem, note);
         await uow.SaveChangesAsync(ct);
         return proposal;
     }

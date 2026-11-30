@@ -603,6 +603,70 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
     }
 
     [Fact]
+    public async Task A_proposal_comes_back_with_a_breakdown_the_agent_and_the_owner_can_both_see()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var due = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        const string decision = """{"context":"Checkout","decision":"Use the ledger"}""";
+        const string requirement = """{"description":"Checkout","acceptanceCriteria":[{"id":"AC-1","statement":"The buyer can pay"}]}""";
+
+        using var proposed = await CallToolAsync(agent, McpUrl(seed), 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = DesignGraph(suffix, due, decision, requirement),
+        });
+        var response = McpJson.Payload(proposed.RootElement);
+        var proposalId = response.GetProperty("id").GetGuid();
+
+        // The planner gets the shape of its own graph straight away: w2 depends on w1, and only w1 is linked to a requirement.
+        var breakdown = response.GetProperty("breakdown");
+        var metrics = breakdown.GetProperty("metrics");
+        Assert.Equal(2, metrics.GetProperty("workItems").GetInt32());
+        Assert.Equal(1, metrics.GetProperty("dependencyEdges").GetInt32());
+        Assert.Equal(1, metrics.GetProperty("readyAtStart").GetInt32());
+        Assert.Equal(2, metrics.GetProperty("longestChain").GetInt32());
+        Assert.Equal(1, metrics.GetProperty("requirements").GetInt32());
+        Assert.Equal(1, metrics.GetProperty("requirementsCovered").GetInt32());
+        Assert.Equal(new[] { "w1", "w2" }, breakdown.GetProperty("criticalPath").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Equal(1, breakdown.GetProperty("levels").GetProperty("w2").GetInt32());
+
+        var warnings = breakdown.GetProperty("warnings").EnumerateArray().ToList();
+        var unlinked = Assert.Single(warnings, w => w.GetProperty("code").GetString() == "work-without-requirement");
+        Assert.Equal(new[] { "w2" }, unlinked.GetProperty("refs").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Contains("propose it again", response.GetProperty("advice").GetString(), StringComparison.Ordinal);
+
+        // The owner reviewing the proposal sees the same breakdown next to the payload.
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        using var detail = await owner.GetAsync(
+            $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan-import-proposals/{proposalId}");
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        using var doc = await detail.Content.ReadFromJsonAsync<JsonDocument>();
+        var seen = doc!.RootElement.GetProperty("breakdown");
+        Assert.Equal(2, seen.GetProperty("metrics").GetProperty("workItems").GetInt32());
+        Assert.Contains(seen.GetProperty("warnings").EnumerateArray(), w => w.GetProperty("code").GetString() == "work-without-requirement");
+    }
+
+    [Fact]
+    public async Task The_propose_tool_tells_planners_how_to_break_requirements_into_a_dependency_graph()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var tools = await agent.PostAsJsonAsync(McpUrl(seed), new JsonRpcRequest("2.0", 1, McpMethods.ListTools, null));
+        using var doc = await tools.Content.ReadFromJsonAsync<JsonDocument>();
+        var description = doc!.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Single(t => t.GetProperty("name").GetString() == "propose_initial_plan")
+            .GetProperty("description").GetString()!;
+
+        Assert.Contains("dependsOnRefs", description, StringComparison.Ordinal);
+        Assert.Contains("claim_next_ready_work_item", description, StringComparison.Ordinal);
+        Assert.Contains("in parallel", description, StringComparison.Ordinal);
+        Assert.Contains("workLink from every work item", description, StringComparison.Ordinal);
+        Assert.Contains("breakdown", description, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Propose_initial_plan_refuses_invalid_design_bundles()
     {
         var seed = await SeedAsync(planning: true, execution: false);

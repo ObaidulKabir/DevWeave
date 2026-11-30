@@ -112,6 +112,32 @@ export interface PlanExpansionProposal {
   decisionNote?: string | null;
 }
 
+/** One thing that looks weak in a plan's breakdown. Advisory: it never blocks a proposal. */
+export interface PlanBreakdownWarning {
+  code: string;
+  message: string;
+  refs: string[];
+}
+
+export interface PlanBreakdownMetrics {
+  knowledgeItems: number;
+  requirements: number;
+  requirementsCovered: number;
+  workItems: number;
+  dependencyEdges: number;
+  readyAtStart: number;
+  longestChain: number;
+  maxParallel: number;
+}
+
+/** How a plan proposal breaks requirements into interdependent work. Levels are each work ref's depth (0 = no dependencies). */
+export interface PlanBreakdown {
+  metrics: PlanBreakdownMetrics;
+  levels: Record<string, number>;
+  criticalPath: string[];
+  warnings: PlanBreakdownWarning[];
+}
+
 export interface PlanImportProposalSummary {
   id: string;
   idempotencyKey: string;

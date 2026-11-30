@@ -207,7 +207,8 @@ public sealed class PlanImportService(
             proposal.DecisionNote,
             payload,
             mapping,
-            declined);
+            declined,
+            PlanBreakdownAnalyzer.Analyze(payload));
     }
 
     /// <summary>

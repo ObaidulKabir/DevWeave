@@ -395,6 +395,7 @@ public sealed class McpServer
         NamedTool("propose_initial_plan",
             "Publish a Knowledge/outline/Relations/Work bundle for Owner approval. This is the only MCP path that can populate those Studio tabs. send_project_message never creates plan records. " +
             "Procedure: call read_plan_outline (empty tree => import here, including an existing git product DevWeave has not recorded); call list_schemas and copy typeId/schemaVersion (if schemas is empty, stop — the Owner must publish schemas); call list_relation_types for relationTypeCode if you include relations (endpoints must be knowledge refs, not file paths); call this tool; then tell the Owner to open Studio → Plan import → Approve and materialize. An empty outline can still hide an existing knowledge key; that key is refused. Success returns id with status Proposed. You cannot approve your own proposal. Proposal status is Proposed, Approved, or Rejected — there is no Done. Default requireEmptyProject is true. A project has one outline root, so false does not add another tree or edit an existing requirement. A changed requirement is a new human revision; this tool has no revision field, and work links stay on the previous revision. Work items have no status field; they materialize as Planned / NotStarted. After approval, record how much of an existing build is finished with report_work_item (done, InProgress, or NotStarted) and read work.completion_estimate from get_project_metrics. That estimate is not verification. " +
+            "Break the requirements down properly before you propose, because agents will later take the work with claim_next_ready_work_item in dependency order: one work item per piece an agent can finish and check in a sitting (aim for 1-4 hours, never above the 8-hour claim limit); a description that says what is delivered and how it is verified; dependsOnRefs wherever one item truly needs another finished first, and none where it does not, so independent items can run in parallel; a workLink from every work item to the requirement it delivers; and work for every requirement. The response includes a breakdown (items ready at the start, longest chain, critical path, requirement coverage) with advisory warnings: fix what you can and propose again under a new idempotencyKey. " +
             "Each knowledge item needs ref, key, title, typeId, schemaVersion, classification (Public|Internal|Confidential|Restricted within your ceiling), representationKind (Text|StructuredData|Diagram|Chart|Document|Media|ExternalReference; never SourceCode), content, and reason. Outline needs exactly one root with parentRef null; every itemRef is a knowledge ref. Work priority is Low|Normal|High|Critical. workLinks.knowledgeRef must be in the outline. Optional codebaseTargets[] record git-host identity only (provider, repositoryId, targetBranch, baseCommitSha). Requires WriteKnowledge on a Planning agent.",
             new
             {
@@ -791,6 +792,7 @@ public sealed class McpServer
             CodebaseTargets = payload.CodebaseTargets ?? Array.Empty<PlanImportCodebaseTargetDraftV1>(),
         };
         var proposal = await _planImport.ProposeAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, payload, ct);
+        var breakdown = PlanBreakdownAnalyzer.Analyze(payload);
         return new
         {
             id = proposal.Id.Value,
@@ -799,6 +801,10 @@ public sealed class McpServer
             status = proposal.Status.ToString(),
             proposal.RequireEmptyProject,
             proposedAt = proposal.ProposedAt,
+            breakdown,
+            advice = breakdown.Warnings.Count == 0
+                ? "The breakdown looks sound. Ask the Owner to review it in Studio under Plan review."
+                : "The breakdown has warnings. If you can improve the plan, propose it again under a new idempotencyKey and ask the Owner to reject this one; otherwise the Owner reviews it as it is.",
         };
     }
 

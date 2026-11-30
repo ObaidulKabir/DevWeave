@@ -285,6 +285,19 @@ export interface AgentCredentialIssued extends AgentCredential {
   plainTextSecret: string;
 }
 
+/** One stage of an owner-side key test (POST /agent-credentials/{id}/test). */
+export interface KeyTestStage {
+  name: string;
+  status: 'passed' | 'failed' | 'skipped';
+  detail: string;
+}
+
+export interface KeyTestResult {
+  ok: boolean;
+  agentId?: string | null;
+  stages: KeyTestStage[];
+}
+
 export interface LifecycleProfile {
   id: string;
   tenantId: string;

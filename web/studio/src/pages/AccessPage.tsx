@@ -13,14 +13,25 @@ import type {
   AgentCredential,
   AgentCredentialIssued,
   AgentPrincipal,
+  KeyTestResult,
   WhoAmI,
 } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
+const PLANNING_CAPABILITIES = ['ReadKnowledge', 'WriteKnowledge', 'TraverseRelations'] as const;
+const EXECUTION_CAPABILITIES = ['ReadKnowledge', 'AssembleContext', 'ExecuteWorkflow'] as const;
 const AGENT_PRESETS = {
-  Planning: ['ReadKnowledge', 'WriteKnowledge', 'TraverseRelations'] as const,
-  Execution: ['ReadKnowledge', 'AssembleContext', 'ExecuteWorkflow'] as const,
-} as const;
+  Planning: PLANNING_CAPABILITIES as readonly string[],
+  Execution: EXECUTION_CAPABILITIES as readonly string[],
+  // Solo / pilot: one key carries both roles. Use separate Planning and Execution agents once more
+  // than one agent acts on the same project.
+  Combined: [...new Set<string>([...PLANNING_CAPABILITIES, ...EXECUTION_CAPABILITIES])] as readonly string[],
+};
+const PRESET_LABELS: Record<keyof typeof AGENT_PRESETS, string> = {
+  Planning: 'mcp-planning',
+  Execution: 'mcp-execution',
+  Combined: 'mcp-solo',
+};
 
 type AgentPreset = keyof typeof AGENT_PRESETS;
 
@@ -74,14 +85,21 @@ export function AccessPage() {
   const [credentials, setCredentials] = useState<AgentCredential[]>([]);
   const [appForm, setAppForm] = useState({ name: '', key: '', description: '' });
   const [agentEmail, setAgentEmail] = useState('');
+  const [agentMode, setAgentMode] = useState<'existing' | 'new'>('existing');
+  const [confirmNewAgent, setConfirmNewAgent] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<KeyTestResult | null>(null);
   const [keyLabel, setKeyLabel] = useState('mcp-planning');
   const [agentPreset, setAgentPreset] = useState<AgentPreset>('Planning');
   const [issued, setIssued] = useState<AgentCredentialIssued | null>(null);
   const [copied, setCopied] = useState(false);
   const [localNote, setLocalNote] = useState<string | null>(null);
 
+  // An explicit selection that is not in the list yet (for example a just-created agent whose list is
+  // still loading) resolves to nothing. It must never fall back to another agent, or the panel would
+  // show one agent's details next to a key issued for a different one.
   const selectedAgent = useMemo(
-    () => agents.find((agent) => agent.id === selectedAgentId) ?? agents[0],
+    () => (selectedAgentId ? agents.find((agent) => agent.id === selectedAgentId) : agents[0]),
     [agents, selectedAgentId],
   );
 
@@ -90,9 +108,21 @@ export function AccessPage() {
     ? `/tenants/${tenantId}/projects/${project.id}/mcp/rpc`
     : '/tenants/{tenantId}/projects/{projectId}/mcp/rpc';
   const mcpUrl = `${apiOrigin}${mcpPath}`;
-  const authPath = tenantId && selectedAgent
-    ? `/tenants/${tenantId}/agents/${selectedAgent.id}/authenticate`
-    : '/tenants/{tenantId}/agents/{agentId}/authenticate';
+  // Credential-only exchange: the credential id identifies its agent, so there is no second id to keep in sync.
+  const authPath = (credentialId?: string) =>
+    `/tenants/${tenantId ?? '{tenantId}'}/agent-credentials/${credentialId ?? '{credentialId}'}/authenticate`;
+  const exchangeCurl = (credentialId: string, secret: string) =>
+    [
+      `curl -s -X POST ${apiOrigin}${authPath(credentialId)} \\`,
+      `  -H "Content-Type: application/json" \\`,
+      `  -d '{"secret":"${secret}"}'`,
+    ].join('\n');
+  const initializeCurl = [
+    `curl -s -X POST ${mcpUrl} \\`,
+    `  -H "Authorization: Bearer <accessToken from the exchange>" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -d '{"jsonrpc":"2.0","id":1,"method":"initialize"}'`,
+  ].join('\n');
 
   const loadAgents = useCallback(async () => {
     if (!tenantId || !live) {
@@ -116,6 +146,10 @@ export function AccessPage() {
     const next = await apiFetch<AgentCredential[]>(`/tenants/${tenantId}/agents/${agentId}/credentials`);
     setCredentials(Array.isArray(next) ? next : []);
   }, [tenantId, live]);
+
+  useEffect(() => {
+    if (agents.length === 0) setAgentMode('new');
+  }, [agents.length]);
 
   useEffect(() => {
     if (!live) return;
@@ -177,15 +211,20 @@ export function AccessPage() {
       if (!who) throw new Error('Could not resolve your Owner principal. Remint the pilot token.');
       setActorId(who);
 
-      const email = agentEmail.trim();
-      let agent = !email ? selectedAgent : undefined;
-      if (!agent) {
+      // A new agent is created only when the owner explicitly chose and confirmed it; a filled email
+      // field never silently swaps the agent the key is issued for.
+      let agent: AgentPrincipal | undefined;
+      if (agentMode === 'new') {
+        if (!confirmNewAgent) throw new Error('Confirm that you want to create a new agent.');
         agent = await apiFetch<AgentPrincipal>(`/tenants/${tenantId}/agents`, {
           method: 'POST',
           body: JSON.stringify({
-            email: email || `mcp-${slugifyKey(project.key) || 'agent'}@agents.devweave.local`,
+            email: agentEmail.trim() || `mcp-${slugifyKey(project.key) || 'agent'}@agents.devweave.local`,
           }),
         });
+      } else {
+        agent = selectedAgent;
+        if (!agent) throw new Error('Select an existing agent, or choose to create a new one.');
       }
 
       await ensureTenantMembership(tenantId, agent.id);
@@ -199,7 +238,7 @@ export function AccessPage() {
         }
       }
 
-      const defaultLabel = agentPreset === 'Planning' ? 'mcp-planning' : 'mcp-execution';
+      const defaultLabel = PRESET_LABELS[agentPreset];
       const credential = await apiFetch<AgentCredentialIssued>(
         `/tenants/${tenantId}/agents/${agent.id}/credentials`,
         {
@@ -213,10 +252,14 @@ export function AccessPage() {
 
     if (!result) return;
     setAgentEmail('');
-    setKeyLabel(result.preset === 'Planning' ? 'mcp-planning' : 'mcp-execution');
+    setConfirmNewAgent(false);
+    setAgentMode('existing');
+    setTestResult(null);
+    setKeyLabel(PRESET_LABELS[result.preset]);
+    // Refresh the list first so the new agent exists before it is selected.
+    await loadAgents();
     setSelectedAgentId(result.agent.id);
     setIssued(result.credential);
-    await loadAgents();
     await loadCredentials(result.agent.id);
     await refresh();
     setLocalNote(
@@ -238,6 +281,32 @@ export function AccessPage() {
     if (updated) {
       await loadCredentials(selectedAgent.id);
       if (issued?.id === credentialId) setIssued(null);
+    }
+  }
+
+  async function testKey() {
+    if (!tenantId || !issued) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const result = await apiFetch<KeyTestResult>(`/tenants/${tenantId}/agent-credentials/${issued.id}/test`, {
+        method: 'POST',
+        body: JSON.stringify({ secret: issued.plainTextSecret, projectId: project?.id ?? null }),
+      });
+      setTestResult(result);
+    } catch (err) {
+      setLocalNote(err instanceof Error ? err.message : 'Key test failed.');
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function copyText(text: string, what: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setLocalNote(`${what} copied.`);
+    } catch {
+      setLocalNote('Clipboard blocked — select and copy it manually.');
     }
   }
 
@@ -363,55 +432,81 @@ export function AccessPage() {
                 <span className="ml-2 font-mono text-[10px] text-[var(--muted)]">{project.key}</span>
               ) : null}
             </p>
-            {agents.length > 0 ? (
-              <div>
-                <label htmlFor="agent-select" className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
-                  Existing agent
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Agent</legend>
+              {agents.length > 0 ? (
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="agent-mode"
+                    className="mt-1"
+                    checked={agentMode === 'existing'}
+                    disabled={!live || busy}
+                    onChange={() => {
+                      setAgentMode('existing');
+                      setConfirmNewAgent(false);
+                    }}
+                  />
+                  <span className="flex-1">
+                    Use an existing agent
+                    <select
+                      id="agent-select"
+                      aria-label="Existing agent"
+                      className="field mt-1"
+                      disabled={!live || busy || agentMode !== 'existing'}
+                      value={selectedAgent?.id ?? ''}
+                      onChange={(event) => setSelectedAgentId(event.target.value)}
+                    >
+                      {agents.map((agent) => (
+                        <option key={agent.id} value={agent.id}>
+                          {agent.email} ({shortId(agent.id)})
+                        </option>
+                      ))}
+                    </select>
+                  </span>
                 </label>
-                <select
-                  id="agent-select"
-                  className="field mt-1"
-                  disabled={!live || busy}
-                  value={selectedAgent?.id ?? ''}
-                  onChange={(event) => setSelectedAgentId(event.target.value)}
-                >
-                  {agents.map((agent) => (
-                    <option key={agent.id} value={agent.id}>
-                      {agent.email} ({shortId(agent.id)})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              <div>
-                <label htmlFor="agent-email" className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
-                  New agent email
-                </label>
+              ) : null}
+              <label className="flex items-start gap-2 text-sm">
                 <input
-                  id="agent-email"
-                  className="field mt-1 font-mono text-sm"
+                  type="radio"
+                  name="agent-mode"
+                  className="mt-1"
+                  checked={agentMode === 'new'}
                   disabled={!live || busy}
-                  value={agentEmail}
-                  onChange={(event) => setAgentEmail(event.target.value)}
-                  placeholder="mcp-runtime@agents.devweave.local"
+                  onChange={() => setAgentMode('new')}
                 />
-              </div>
-            )}
-            {agents.length > 0 ? (
-              <div>
-                <label htmlFor="agent-email-alt" className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
-                  Or register another agent email
-                </label>
-                <input
-                  id="agent-email-alt"
-                  className="field mt-1 font-mono text-sm"
-                  disabled={!live || busy}
-                  value={agentEmail}
-                  onChange={(event) => setAgentEmail(event.target.value)}
-                  placeholder="Leave blank to reuse the selected agent"
-                />
-              </div>
-            ) : null}
+                <span className="flex-1">
+                  Create a new agent
+                  {agentMode === 'new' ? (
+                    <>
+                      <input
+                        id="agent-email"
+                        aria-label="New agent email"
+                        className="field mt-1 font-mono text-sm"
+                        disabled={!live || busy}
+                        value={agentEmail}
+                        onChange={(event) => setAgentEmail(event.target.value)}
+                        placeholder="mcp-runtime@agents.devweave.local"
+                      />
+                      <span className="mt-2 flex items-start gap-2 text-xs text-[var(--muted)]">
+                        <input
+                          id="confirm-new-agent"
+                          type="checkbox"
+                          className="mt-0.5"
+                          checked={confirmNewAgent}
+                          disabled={!live || busy}
+                          onChange={(event) => setConfirmNewAgent(event.target.checked)}
+                        />
+                        <label htmlFor="confirm-new-agent">
+                          Yes, register a <strong>new</strong> agent principal. This key will belong to it, not to
+                          any existing agent.
+                        </label>
+                      </span>
+                    </>
+                  ) : null}
+                </span>
+              </label>
+            </fieldset>
             <div>
               <label htmlFor="agent-preset" className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
                 Agent preset
@@ -424,9 +519,10 @@ export function AccessPage() {
                 onChange={(event) => {
                   const next = event.target.value as AgentPreset;
                   setAgentPreset(next);
-                  setKeyLabel(next === 'Planning' ? 'mcp-planning' : 'mcp-execution');
+                  setKeyLabel(PRESET_LABELS[next]);
                 }}
               >
+                <option value="Combined">Solo / pilot — one key for planning and execution</option>
                 <option value="Planning">Planning — design / propose_initial_plan</option>
                 <option value="Execution">Execution — leases / change sets</option>
               </select>
@@ -444,14 +540,20 @@ export function AccessPage() {
                 onChange={(event) => setKeyLabel(event.target.value)}
               />
             </div>
-            <button type="submit" className="btn btn-primary" disabled={!live || busy || !project}>
-              {agents.length === 0 || agentEmail.trim()
-                ? `Register ${agentPreset.toLowerCase()} agent + create API key`
-                : `Create ${agentPreset.toLowerCase()} API key`}
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={!live || busy || !project || (agentMode === 'new' ? !confirmNewAgent : !selectedAgent)}
+            >
+              {agentMode === 'new'
+                ? `Register new agent + create ${agentPreset.toLowerCase()} API key`
+                : `Create ${agentPreset.toLowerCase()} API key for ${selectedAgent?.email ?? 'agent'}`}
             </button>
             <p className="text-[11px] leading-relaxed text-[var(--muted)]">
               Grants project membership and approves only the {agentPreset} preset:{' '}
-              {AGENT_PRESETS[agentPreset].join(', ')}. Use separate agents for planning vs coding.
+              {AGENT_PRESETS[agentPreset].join(', ')}. {agentPreset === 'Combined'
+                ? 'One key carries both roles, fine for a solo or pilot agent. Split into separate Planning and Execution agents when several agents work in parallel.'
+                : 'Use separate agents for planning vs coding.'}
             </p>
           </form>
 
@@ -462,17 +564,67 @@ export function AccessPage() {
                 Label <span className="font-semibold">{issued.label}</span> · credential{' '}
                 <span className="font-mono text-xs">{issued.id}</span>
               </p>
+              <p className="mt-1 text-xs text-amber-950">
+                Agent <span className="font-mono">{issued.agentId}</span> · tenant{' '}
+                <span className="font-mono">{tenantId}</span>
+              </p>
               <pre className="mt-3 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-xs text-[var(--ink)]">
                 {issued.plainTextSecret}
+              </pre>
+              <p className="mt-3 text-xs font-semibold uppercase tracking-[0.12em] text-amber-900">
+                1 · Exchange the key for a bearer token
+              </p>
+              <pre className="mt-1 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-[11px] text-[var(--ink)]">
+                {exchangeCurl(issued.id, issued.plainTextSecret)}
+              </pre>
+              <p className="mt-3 text-xs font-semibold uppercase tracking-[0.12em] text-amber-900">
+                2 · Call MCP initialize
+              </p>
+              <pre className="mt-1 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-[11px] text-[var(--ink)]">
+                {initializeCurl}
               </pre>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" className="btn btn-ghost" onClick={() => void copySecret()}>
                   {copied ? 'Copied' : 'Copy secret'}
                 </button>
-                <button type="button" className="btn btn-ghost" onClick={() => setIssued(null)}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => void copyText(exchangeCurl(issued.id, issued.plainTextSecret), 'Exchange command')}
+                >
+                  Copy exchange command
+                </button>
+                <button type="button" className="btn btn-ghost" disabled={testing || !live} onClick={() => void testKey()}>
+                  {testing ? 'Testing…' : 'Test this key'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    setIssued(null);
+                    setTestResult(null);
+                  }}
+                >
                   Dismiss
                 </button>
               </div>
+              {testResult ? (
+                <div className="mt-3 rounded-lg border border-amber-200 bg-white px-3 py-2" role="status">
+                  <p className="text-xs font-semibold text-[var(--ink)]">
+                    {testResult.ok ? 'Key works end to end.' : 'Key test failed.'}
+                  </p>
+                  <ul className="mt-1 space-y-1 text-xs">
+                    {testResult.stages.map((stage) => (
+                      <li key={stage.name}>
+                        <span className="font-mono">
+                          {stage.status === 'passed' ? '✓' : stage.status === 'failed' ? '✗' : '–'} {stage.name}
+                        </span>{' '}
+                        <span className="text-[var(--muted)]">{stage.detail}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -535,8 +687,8 @@ export function AccessPage() {
                 1. Exchange the API key secret for a short-lived agent bearer token:
               </p>
               <pre className="overflow-x-auto rounded-lg border border-[var(--line)] bg-white px-3 py-2 font-mono text-[11px] text-[var(--ink)]">
-{`POST ${apiOrigin}${authPath}
-{ "credentialId": "<credential id>", "secret": "<plainTextSecret>" }`}
+{`POST ${apiOrigin}${authPath()}
+{ "secret": "<plainTextSecret>" }`}
               </pre>
               <p>
                 2. Call MCP with{' '}

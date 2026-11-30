@@ -146,6 +146,119 @@ public sealed class AgentIntegrationTests : IClassFixture<IdentityTestFactory>
     }
 
     [Fact]
+    public async Task Credential_only_exchange_resolves_the_agent_and_keeps_the_opaque_401()
+    {
+        var tenant = await CreateTenantAsync("Alpha Corp");
+        var agent = await RegisterAgentAsync(tenant.Id, "agent-1@alphacorp.com");
+        var credential = await IssueCredentialAsync(tenant.Id, agent.Id, "solo-key");
+
+        // No agent id in the URL: the credential identifies its owner.
+        using var ok = await _client.PostAsJsonAsync(
+            $"/tenants/{tenant.Id}/agent-credentials/{credential.Id}/authenticate",
+            new ExchangeCredentialRequest(credential.PlainTextSecret),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        var token = (await ok.Content.ReadFromJsonAsync<AccessTokenResponse>(JsonOptions))!;
+        Assert.False(string.IsNullOrWhiteSpace(token.AccessToken));
+
+        // Every failure stays the identical opaque 401 for outside callers.
+        using var wrongSecret = await _client.PostAsJsonAsync(
+            $"/tenants/{tenant.Id}/agent-credentials/{credential.Id}/authenticate",
+            new ExchangeCredentialRequest("wrong-secret"),
+            JsonOptions);
+        using var unknown = await _client.PostAsJsonAsync(
+            $"/tenants/{tenant.Id}/agent-credentials/{Guid.NewGuid()}/authenticate",
+            new ExchangeCredentialRequest(credential.PlainTextSecret),
+            JsonOptions);
+        using var blank = await _client.PostAsJsonAsync(
+            $"/tenants/{tenant.Id}/agent-credentials/{credential.Id}/authenticate",
+            new ExchangeCredentialRequest(string.Empty),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Unauthorized, wrongSecret.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, unknown.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, blank.StatusCode);
+        Assert.Equal(
+            await wrongSecret.Content.ReadAsStringAsync(),
+            await unknown.Content.ReadAsStringAsync());
+
+        // Another tenant cannot exchange this credential.
+        var other = await CreateTenantAsync("Beta Corp");
+        using var crossTenant = await _client.PostAsJsonAsync(
+            $"/tenants/{other.Id}/agent-credentials/{credential.Id}/authenticate",
+            new ExchangeCredentialRequest(credential.PlainTextSecret),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Unauthorized, crossTenant.StatusCode);
+
+        // The legacy agent-id route still works.
+        var legacy = await AuthenticateAsync(tenant.Id, agent.Id, credential.Id, credential.PlainTextSecret);
+        Assert.Equal("Bearer", legacy.TokenType);
+    }
+
+    [Fact]
+    public async Task Owner_key_test_reports_the_failing_stage_without_changing_the_anonymous_error()
+    {
+        var tenant = await CreateTenantAsync("Alpha Corp");
+        var owner = await CreateOwnerAsync(tenant.Id, "owner@alphacorp.com");
+        var profile = await CreateLifecycleProfileAsync(tenant.Id, "agile", "Agile", "1.0");
+        var project = await CreateProjectAsync(tenant.Id, "shop-api", profile.Id, owner.Id);
+        var agent = await RegisterAgentAsync(tenant.Id, "agent-1@alphacorp.com");
+        var credential = await IssueCredentialAsync(tenant.Id, agent.Id, "solo-key");
+
+        async Task<KeyTestResponse> TestAsync(Guid credentialId, string secret, Guid? projectId)
+        {
+            using var response = await _client.PostAsJsonAsync(
+                $"/tenants/{tenant.Id}/agent-credentials/{credentialId}/test",
+                new TestAgentCredentialRequest(secret, projectId),
+                JsonOptions);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<KeyTestResponse>(JsonOptions))!;
+        }
+
+        static string FailedStage(KeyTestResponse r) => r.Stages.Single(s => s.Status == "failed").Name;
+
+        // Unknown credential id, wrong secret and no grants each name their own stage.
+        Assert.Equal("credential", FailedStage(await TestAsync(Guid.NewGuid(), credential.PlainTextSecret, project.Id)));
+        Assert.Equal("secret", FailedStage(await TestAsync(credential.Id, "wrong-secret", project.Id)));
+        var noGrants = await TestAsync(credential.Id, credential.PlainTextSecret, project.Id);
+        Assert.False(noGrants.Ok);
+        Assert.Equal("grants", FailedStage(noGrants));
+        Assert.Contains(noGrants.Stages, s => s.Name == "mcp-initialize" && s.Status == "passed");
+
+        // A combined Planning + Execution credential passes once its grants are approved.
+        foreach (var capability in new[]
+        {
+            AgentCapability.ReadKnowledge, AgentCapability.WriteKnowledge, AgentCapability.TraverseRelations,
+            AgentCapability.AssembleContext, AgentCapability.ExecuteWorkflow,
+        })
+        {
+            var grant = await GrantCapabilityAsync(tenant.Id, agent.Id, project.Id, capability);
+            await ApproveGrantAsync(tenant.Id, grant.Id, owner.Id);
+        }
+
+        var ready = await TestAsync(credential.Id, credential.PlainTextSecret, project.Id);
+        Assert.True(ready.Ok);
+        Assert.All(ready.Stages, s => Assert.Equal("passed", s.Status));
+
+        // Without a project the MCP and grant stages are skipped, not failed.
+        var noProject = await TestAsync(credential.Id, credential.PlainTextSecret, null);
+        Assert.True(noProject.Ok);
+        Assert.Contains(noProject.Stages, s => s.Name == "mcp-initialize" && s.Status == "skipped");
+
+        // Revoked and expired keys are told apart for the owner, but not for outside callers.
+        await RevokeCredentialAsync(tenant.Id, agent.Id, credential.Id, owner.Id);
+        var revoked = await TestAsync(credential.Id, credential.PlainTextSecret, project.Id);
+        Assert.Equal("status", FailedStage(revoked));
+        Assert.Contains("revoked", revoked.Stages.Single(s => s.Name == "status").Detail);
+
+        using var anonymous = await _factory.CreateClient().PostAsJsonAsync(
+            $"/tenants/{tenant.Id}/agent-credentials/{credential.Id}/authenticate",
+            new ExchangeCredentialRequest(credential.PlainTextSecret),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        Assert.DoesNotContain("revoked", await anonymous.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task AGT_004_010_context_assembly_is_authorized_excludes_source_code_and_is_idempotent()
     {
         var tenant = await CreateTenantAsync("Alpha Corp");

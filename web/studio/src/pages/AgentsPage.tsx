@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -129,6 +129,12 @@ export function AgentsPage() {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [issued, setIssued] = useState<AgentCredentialIssued | null>(null);
   const [copied, setCopied] = useState(false);
+  const secretRef = useRef<HTMLElement>(null);
+
+  // The Issue key form sits far down the agent panel; bring the one-time secret into view when it appears.
+  useEffect(() => {
+    if (issued) secretRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [issued]);
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -525,6 +531,56 @@ export function AgentsPage() {
     }
   }
 
+  async function copyExchange() {
+    if (!issued) return;
+    try {
+      await navigator.clipboard.writeText(exchangeCurl);
+      setNote('Exchange command copied.');
+    } catch {
+      setNote('Clipboard blocked: select the command and copy it manually.');
+    }
+  }
+
+  const exchangeCurl = issued
+    ? [
+        `curl -s -X POST ${publicApiOrigin()}/tenants/${tenantId}/agent-credentials/${issued.id}/authenticate \\`,
+        `  -H "Content-Type: application/json" \\`,
+        `  -d '{"secret":"${issued.plainTextSecret}"}'`,
+      ].join('\n')
+    : '';
+
+  const issuedSecretPanel = issued ? (
+    <section
+      ref={secretRef}
+      className="panel rounded-2xl border-amber-300 bg-amber-50/80 px-5 py-4"
+      aria-live="polite"
+    >
+      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-900">Secret shown once</p>
+      <p className="mt-2 text-sm text-amber-950">
+        Key <span className="font-semibold">{issued.label}</span> · credential id{' '}
+        <span className="font-mono text-xs">{issued.id}</span>
+      </p>
+      <pre className="mt-3 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-xs text-[var(--ink)]">
+        {issued.plainTextSecret}
+      </pre>
+      <p className="mt-3 text-xs font-semibold uppercase tracking-[0.12em] text-amber-900">Exchange it for a bearer token</p>
+      <pre className="mt-1 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-[11px] text-[var(--ink)]">
+        {exchangeCurl}
+      </pre>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className="btn btn-primary" onClick={() => void copySecret()}>
+          {copied ? 'Copied' : 'Copy secret'}
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={() => void copyExchange()}>
+          Copy exchange command
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={() => setIssued(null)}>
+          I have stored it
+        </button>
+      </div>
+    </section>
+  ) : null;
+
   const projectName = (id?: string | null) => (id ? projects.find((p) => p.id === id)?.name ?? shortId(id) : 'All projects');
   const disabled = !live || working;
 
@@ -590,26 +646,9 @@ export function AgentsPage() {
         />
       </div>
 
-      {issued ? (
-        <section className="panel rounded-2xl border-amber-300 bg-amber-50/80 px-5 py-4" aria-live="polite">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-900">Secret shown once</p>
-          <p className="mt-2 text-sm text-amber-950">
-            Key <span className="font-semibold">{issued.label}</span> · credential id{' '}
-            <span className="font-mono text-xs">{issued.id}</span>
-          </p>
-          <pre className="mt-3 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-xs text-[var(--ink)]">
-            {issued.plainTextSecret}
-          </pre>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" className="btn btn-primary" onClick={() => void copySecret()}>
-              {copied ? 'Copied' : 'Copy secret'}
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={() => setIssued(null)}>
-              I have stored it
-            </button>
-          </div>
-        </section>
-      ) : null}
+      {/* The secret normally shows inside the key list it belongs to; fall back to the top of the page
+          when a different agent is selected so it can never be missed. */}
+      {issued && issued.agentId !== selected?.agent.id ? issuedSecretPanel : null}
 
       {pendingGrants.length > 0 ? (
         <Panel title="Needs your approval" subtitle="Proposed grants have no effect until a tenant Owner approves them.">
@@ -920,6 +959,7 @@ export function AgentsPage() {
                 <SectionTitle aside={<span className="text-xs text-[var(--muted)]">{selected.credentials.length} total</span>}>
                   API keys
                 </SectionTitle>
+                {issued && issued.agentId === selected.agent.id ? issuedSecretPanel : null}
                 {selected.credentials.length === 0 ? (
                   <p className="text-sm text-[var(--muted)]">No keys. Issue one so a runtime can exchange it for a bearer token.</p>
                 ) : (

@@ -95,8 +95,11 @@ export function AccessPage() {
   const [copied, setCopied] = useState(false);
   const [localNote, setLocalNote] = useState<string | null>(null);
 
+  // An explicit selection that is not in the list yet (for example a just-created agent whose list is
+  // still loading) resolves to nothing. It must never fall back to another agent, or the panel would
+  // show one agent's details next to a key issued for a different one.
   const selectedAgent = useMemo(
-    () => agents.find((agent) => agent.id === selectedAgentId) ?? agents[0],
+    () => (selectedAgentId ? agents.find((agent) => agent.id === selectedAgentId) : agents[0]),
     [agents, selectedAgentId],
   );
 
@@ -253,9 +256,10 @@ export function AccessPage() {
     setAgentMode('existing');
     setTestResult(null);
     setKeyLabel(PRESET_LABELS[result.preset]);
+    // Refresh the list first so the new agent exists before it is selected.
+    await loadAgents();
     setSelectedAgentId(result.agent.id);
     setIssued(result.credential);
-    await loadAgents();
     await loadCredentials(result.agent.id);
     await refresh();
     setLocalNote(

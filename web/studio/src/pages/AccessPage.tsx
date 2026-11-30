@@ -2,15 +2,11 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { ConnectionCheck } from '../components/ConnectionCheck';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
-import {
-  createTenantApplication,
-  ensureProjectMembership,
-  ensureTenantMembership,
-  slugifyKey,
-} from '../lib/apps';
+import { createTenantApplication, slugifyKey } from '../lib/apps';
 import { apiFetch, publicApiOrigin } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import type {
+  AgentConnected,
   AgentCredential,
   AgentCredentialIssued,
   AgentPrincipal,
@@ -39,29 +35,6 @@ type AgentPreset = keyof typeof AGENT_PRESETS;
 function maskSecret(id: string): string {
   const compact = id.replace(/-/g, '');
   return `••••${compact.slice(-4) || '----'}`;
-}
-
-async function grantAndApprove(
-  tenantId: string,
-  projectId: string,
-  agentId: string,
-  actorId: string,
-  capability: string,
-): Promise<void> {
-  const grant = await apiFetch<{ id: string }>(`/tenants/${tenantId}/agent-grants`, {
-    method: 'POST',
-    body: JSON.stringify({
-      agentId,
-      projectId,
-      capability,
-      expiresAt: null,
-      classificationCeiling: 'Internal',
-    }),
-  });
-  await apiFetch(`/tenants/${tenantId}/agent-grants/${grant.id}/approve`, {
-    method: 'POST',
-    body: JSON.stringify({ approver: actorId }),
-  });
 }
 
 export function AccessPage() {
@@ -207,48 +180,28 @@ export function AccessPage() {
     setLocalNote(null);
     setCopied(false);
 
+    // One all-or-nothing call: the server creates the agent when asked, adds it to the tenant and project, approves
+    // the preset's grants and issues the key, so a failure part way leaves nothing half set up.
     const result = await run(async () => {
-      const who = actorId ?? (await apiFetch<WhoAmI>('/auth/whoami')).principalId;
-      if (!who) throw new Error('Could not resolve your Owner principal. Remint the pilot token.');
-      setActorId(who);
-
       // A new agent is created only when the owner explicitly chose and confirmed it; a filled email
       // field never silently swaps the agent the key is issued for.
-      let agent: AgentPrincipal | undefined;
-      if (agentMode === 'new') {
-        if (!confirmNewAgent) throw new Error('Confirm that you want to create a new agent.');
-        agent = await apiFetch<AgentPrincipal>(`/tenants/${tenantId}/agents`, {
-          method: 'POST',
-          body: JSON.stringify({
-            email: agentEmail.trim() || `mcp-${slugifyKey(project.key) || 'agent'}@agents.devweave.local`,
-          }),
-        });
-      } else {
-        agent = selectedAgent;
-        if (!agent) throw new Error('Select an existing agent, or choose to create a new one.');
-      }
+      if (agentMode === 'new' && !confirmNewAgent) throw new Error('Confirm that you want to create a new agent.');
+      if (agentMode === 'existing' && !selectedAgent) throw new Error('Select an existing agent, or choose to create a new one.');
 
-      await ensureTenantMembership(tenantId, agent.id);
-      await ensureProjectMembership(tenantId, project.id, agent.id);
-
-      for (const capability of AGENT_PRESETS[agentPreset]) {
-        try {
-          await grantAndApprove(tenantId, project.id, agent.id, who, capability);
-        } catch {
-          // Duplicate grants are fine; agent may already be provisioned for this project.
-        }
-      }
-
-      const defaultLabel = PRESET_LABELS[agentPreset];
-      const credential = await apiFetch<AgentCredentialIssued>(
-        `/tenants/${tenantId}/agents/${agent.id}/credentials`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ label: keyLabel.trim() || defaultLabel, expiresAt: null }),
-        },
-      );
-
-      return { agent, credential, preset: agentPreset };
+      const connected = await apiFetch<AgentConnected>(`/tenants/${tenantId}/agents/connect`, {
+        method: 'POST',
+        body: JSON.stringify({
+          agentId: agentMode === 'existing' ? selectedAgent?.id : null,
+          newAgentEmail:
+            agentMode === 'new'
+              ? agentEmail.trim() || `mcp-${slugifyKey(project.key) || 'agent'}@agents.devweave.local`
+              : null,
+          projectId: project.id,
+          preset: agentPreset,
+          label: keyLabel.trim() || null,
+        }),
+      });
+      return { agent: connected.agent, credential: connected.credential, preset: agentPreset };
     });
 
     if (!result) return;

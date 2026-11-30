@@ -323,6 +323,20 @@ export interface AgentGrant {
   revokedAt?: string | null;
 }
 
+/**
+ * Result of connecting an agent to a project in one step (POST /agents/connect): the agent, whether it was created,
+ * the one-time key, the grants now in force, and the paths to exchange the key and call MCP.
+ */
+export interface AgentConnected {
+  agent: AgentPrincipal;
+  agentCreated: boolean;
+  preset: string;
+  credential: AgentCredentialIssued;
+  grants: AgentGrant[];
+  exchangePath: string;
+  mcpPath: string;
+}
+
 /** Returned once when a credential is issued or rotated. */
 export interface AgentCredentialIssued extends AgentCredential {
   plainTextSecret: string;

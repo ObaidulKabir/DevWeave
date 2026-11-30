@@ -14,6 +14,19 @@ public sealed record AuthenticateAgentRequest(Guid CredentialId, string Secret);
 /// <summary>Credential-only exchange: the credential id is in the route, so only the secret is sent.</summary>
 public sealed record ExchangeCredentialRequest(string Secret);
 
+/// <summary>
+/// Connects an agent to a project in one step. Give AgentId to reuse an agent, or NewAgentEmail to create one, never
+/// both and never neither. Preset is Planning, Execution or Combined (one agent that does both).
+/// </summary>
+public sealed record ConnectAgentRequest(
+    Guid? AgentId,
+    string? NewAgentEmail,
+    Guid ProjectId,
+    string Preset,
+    string? Label = null,
+    DateTimeOffset? ExpiresAt = null,
+    Classification ClassificationCeiling = Classification.Internal);
+
 /// <summary>Owner-side check that an agent is set up to reach a project; needs no key secret.</summary>
 public sealed record CheckAgentConnectionRequest(Guid ProjectId);
 

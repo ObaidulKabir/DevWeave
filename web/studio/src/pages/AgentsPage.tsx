@@ -3,8 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ConnectCommands } from '../components/ConnectCommands';
+import { ConnectionCheck } from '../components/ConnectionCheck';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
+import { slugifyKey } from '../lib/apps';
 import { ApiError, apiFetch, publicApiOrigin } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import type {

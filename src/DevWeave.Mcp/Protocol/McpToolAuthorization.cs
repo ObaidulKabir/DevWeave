@@ -14,6 +14,7 @@ public static class McpToolAuthorization
     {
         ["read_plan_outline"] = [AgentCapability.ReadKnowledge],
         ["propose_plan_expansion"] = [AgentCapability.WriteKnowledge],
+        ["propose_work_item"] = [AgentCapability.WriteKnowledge],
         ["propose_initial_plan"] = [AgentCapability.WriteKnowledge],
         ["list_codebase_targets"] = [AgentCapability.ReadKnowledge, AgentCapability.ExecuteWorkflow],
         ["register_codebase_target"] = [AgentCapability.WriteKnowledge],

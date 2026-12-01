@@ -60,4 +60,17 @@ internal sealed class PlanDesignRepository(DevWeaveDbContext db) : IPlanDesignRe
         db.PlanExpansionProposals.Add(proposal);
         return Task.CompletedTask;
     }
+
+    public Task<WorkItemProposal?> GetWorkProposalAsync(TenantId tenant, ProjectId project, WorkItemProposalId id, CancellationToken ct) =>
+        db.WorkItemProposals.SingleOrDefaultAsync(p => p.TenantId == tenant && p.ProjectId == project && p.Id == id, ct);
+
+    public async Task<IReadOnlyList<WorkItemProposal>> ListWorkProposalsAsync(TenantId tenant, ProjectId project, CancellationToken ct) =>
+        await db.WorkItemProposals.AsNoTracking().Where(p => p.TenantId == tenant && p.ProjectId == project)
+            .OrderBy(p => p.ProposedAt).ToListAsync(ct);
+
+    public Task AddWorkProposalAsync(WorkItemProposal proposal, CancellationToken ct)
+    {
+        db.WorkItemProposals.Add(proposal);
+        return Task.CompletedTask;
+    }
 }

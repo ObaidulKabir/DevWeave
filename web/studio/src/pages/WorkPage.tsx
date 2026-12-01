@@ -2,6 +2,7 @@ import { FormEvent, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { DesignChangeGate } from '../components/DesignChangeGate';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { MetaLine } from '../components/MetaLine';
@@ -151,6 +152,7 @@ export function WorkPage() {
             ))}
           </div>
         )}
+<DesignChangeGate title="Change the design yourself: add a milestone" summary="Agents plan the milestones and push them with the plan. Open this only to add one you decide on.">
         <form onSubmit={createMilestone} className="space-y-3 border-t border-[var(--line)] p-5">
           <h3 className="text-sm font-semibold">Create a milestone</h3>
           <label className="block space-y-1 text-xs font-semibold" htmlFor="milestone-key">
@@ -163,6 +165,7 @@ export function WorkPage() {
           </label>
           <button className="btn btn-primary" disabled={!live || busy}>Create milestone</button>
         </form>
+</DesignChangeGate>
       </Panel>
 
       <Panel title="Work board" subtitle="Each badge describes a different question: planned, reported, verified and approved.">
@@ -205,6 +208,7 @@ export function WorkPage() {
             ))}
           </div>
         )}
+<DesignChangeGate title="Change the design yourself: add a work item" summary="Agents break the requirements into work and push it with the plan. Open this only to add an item you decide on.">
         <form onSubmit={createWork} className="space-y-3 border-t border-[var(--line)] p-5">
           <h3 className="text-sm font-semibold">Create a work item</h3>
           <label className="block space-y-1 text-xs font-semibold" htmlFor="work-key">
@@ -239,6 +243,7 @@ export function WorkPage() {
           </p>
           <button className="btn btn-primary" disabled={!live || busy}>Create work item</button>
         </form>
+</DesignChangeGate>
       </Panel>
       </div>
 

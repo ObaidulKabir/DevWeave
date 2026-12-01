@@ -399,8 +399,11 @@ export function KnowledgePage() {
             )}
           </section>
 
-          <details className="panel rounded-2xl" open={knowledge.length === 0}>
-            <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">New knowledge item</summary>
+          <details className="panel rounded-2xl">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">
+              Change the design yourself: add a knowledge item
+              <span className="mt-0.5 block text-xs font-normal text-[var(--muted)]">Agents design and push knowledge. Open this only to add an item you decide on.</span>
+            </summary>
             <form onSubmit={createItem} className="space-y-3 border-t border-[var(--line)] p-4">
               <label className="block space-y-1 text-xs font-semibold" htmlFor="knowledge-key">
                 <span>Key <span className="font-normal text-[var(--muted)]">(unique in this project)</span></span>

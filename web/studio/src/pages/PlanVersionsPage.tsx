@@ -11,6 +11,23 @@ import { useWorkspace } from '../workspace/WorkspaceContext';
 
 const DEFAULT_CRITERIA = 'PR green\nNo source in DevWeave';
 
+/** "A, B, C and 2 more": a short list of keys for a sentence. */
+function shortList(keys: string[]): string {
+  return keys.length <= 3 ? keys.join(', ') : `${keys.slice(0, 3).join(', ')} and ${keys.length - 3} more`;
+}
+
+/** A goal worded from what actually changed since the last lock, so the owner confirms rather than composes it. */
+function suggestGoal(preview: PlanLockPreview): string {
+  const added = preview.drift?.addedKeys ?? [];
+  const changed = preview.drift?.changedKeys ?? [];
+  const parts = [
+    added.length > 0 ? `adds ${shortList(added)}` : '',
+    changed.length > 0 ? `updates ${shortList(changed)}` : '',
+  ].filter(Boolean);
+  const label = `Plan version ${preview.nextPlanVersion}`;
+  return parts.length > 0 ? `${label}: ${parts.join('; ')}` : `${label}: ${preview.items.length} approved item${preview.items.length === 1 ? '' : 's'}`;
+}
+
 function DriftRow({ label, items, tone = 'text-[var(--muted)]' }: { label: string; items: string[]; tone?: string }) {
   if (items.length === 0) return null;
   return (
@@ -105,6 +122,8 @@ export function PlanVersionsPage() {
   const [baselines, setBaselines] = useState<PlanBaselineSummary[]>([]);
   const [planStatus, setPlanStatus] = useState<PlanStatus | null>(null);
   const [goal, setGoal] = useState('');
+  // The goal is suggested from the preview; it only becomes the owner's text once they edit it.
+  const [goalEdited, setGoalEdited] = useState(false);
   const [criteria, setCriteria] = useState(DEFAULT_CRITERIA);
   const [confirmLock, setConfirmLock] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -149,6 +168,7 @@ export function PlanVersionsPage() {
 
   const offCurrentPlan = campaignsStillOnOlderPlan(planStatus?.campaigns);
   const drift = lockPreview?.drift;
+  const effectiveGoal = goalEdited ? goal : lockPreview ? suggestGoal(lockPreview) : '';
 
   async function lockVersion() {
     if (!base || !lockPreview?.canLock) return;
@@ -157,7 +177,7 @@ export function PlanVersionsPage() {
       await apiFetch(`${base}/baselines`, {
         method: 'POST',
         body: JSON.stringify({
-          goal,
+          goal: effectiveGoal,
           approvedRevisions: lockPreview.items.map((item) => ({ id: item.itemId, revisionId: item.revisionId })),
           dependencies: [],
           acceptanceCriteria: list.length ? list : DEFAULT_CRITERIA.split('\n'),
@@ -165,6 +185,7 @@ export function PlanVersionsPage() {
         }),
       });
       setGoal('');
+      setGoalEdited(false);
       setMessage(`Plan version ${lockPreview.nextPlanVersion} locked.`);
       await Promise.all([load(), refresh()]);
     });
@@ -286,14 +307,21 @@ export function PlanVersionsPage() {
               <form onSubmit={onSubmitLock} className="space-y-3 border-t border-[var(--line)] pt-4">
                 <label className="block text-sm font-semibold" htmlFor="lock-goal">
                   Goal for this version
-                  <input id="lock-goal" required className="field mt-1" placeholder="What this version delivers"
-                    value={goal} onChange={(e) => setGoal(e.target.value)} />
+                  <input id="lock-goal" required className="field mt-1"
+                    value={effectiveGoal} onChange={(e) => { setGoalEdited(true); setGoal(e.target.value); }} />
+                  <span className="mt-1 block text-xs font-normal text-[var(--muted)]">Suggested from what changed. Change it only if you want different wording.</span>
                 </label>
-                <label className="block text-sm font-semibold" htmlFor="lock-criteria">
-                  Acceptance criteria <span className="text-xs font-normal text-[var(--muted)]">one per line</span>
-                  <textarea id="lock-criteria" className="field mt-1 min-h-20 font-mono text-xs"
-                    value={criteria} onChange={(e) => setCriteria(e.target.value)} />
-                </label>
+                <details className="rounded-lg border border-[var(--line)] px-3 py-2">
+                  <summary className="cursor-pointer text-sm font-semibold">
+                    Acceptance criteria
+                    <span className="ml-2 text-xs font-normal text-[var(--muted)]">the standard criteria apply; open to change them</span>
+                  </summary>
+                  <label className="mt-2 block text-sm font-semibold" htmlFor="lock-criteria">
+                    One per line
+                    <textarea id="lock-criteria" className="field mt-1 min-h-20 font-mono text-xs"
+                      value={criteria} onChange={(e) => setCriteria(e.target.value)} />
+                  </label>
+                </details>
                 <button className="btn btn-primary" disabled={!live || busy || !lockPreview.canLock}>
                   Lock version {lockPreview.nextPlanVersion}
                 </button>

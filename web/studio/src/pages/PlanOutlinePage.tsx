@@ -1,5 +1,6 @@
 import { FormEvent, ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { DesignChangeGate } from '../components/DesignChangeGate';
 import { ItemPicker, type PickerItem } from '../components/ItemPicker';
 import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
@@ -131,6 +132,7 @@ export function PlanOutlinePage() {
             All items must be approved before the plan can be locked for agents.
           </p>
         ) : null}
+<DesignChangeGate title="Change the outline yourself" summary="Agents attach and arrange the outline as they design. Open this only to reshape it by hand: attach, move or detach an item.">
         <form className="mt-5 grid gap-3 sm:grid-cols-3" onSubmit={(event) => submit(event, '/outline', {
           itemId, parentItemId: parentId || null, position: outline.nodes.length,
         }, 'Knowledge attached to the outline.')}>
@@ -174,12 +176,14 @@ export function PlanOutlinePage() {
           <ItemPicker className="sm:col-span-2" label="Detach leaf" items={detachableItems} value={detachItemId} onChange={setDetachItemId} required placeholder="Search by key or title" />
           <button className="self-end rounded-lg border border-rose-200 px-4 py-2 text-sm font-semibold text-rose-800 disabled:opacity-50" disabled={!live || outlineError || busy || !detachable.length}>Detach</button>
         </form>
+</DesignChangeGate>
         <Link to="/knowledge" className="mt-3 inline-block text-sm font-semibold text-[var(--signal)] hover:underline">Create or revise Knowledge</Link>
       </section>
 
       <section className="panel rounded-2xl p-5">
         <h3 className="font-display text-lg font-bold">Expansion proposals</h3>
         <p className="mt-1 text-xs text-[var(--muted)]">A proposed child does not become part of the governed outline automatically. Acceptance requires a matching Knowledge item with a human-reviewed revision.</p>
+<DesignChangeGate title="Propose a child yourself" summary="Agents propose expansions as they design. Open this only to propose one of your own.">
         <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={(event) => submit(event, '/proposals', {
           parentItemId: proposalParent, key: proposalKey, title: proposalTitle, typeId: proposalType, rationale,
         }, 'Expansion submitted for review.')}>
@@ -199,6 +203,7 @@ export function PlanOutlinePage() {
           <label className="text-xs font-semibold sm:col-span-2">Rationale<textarea className="field mt-1 w-full" value={rationale} onChange={(event) => setRationale(event.target.value)} maxLength={2000} required /></label>
           <button className="rounded-lg bg-[var(--signal)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={!live || outlineError || busy || !tree.length}>Propose child</button>
         </form>
+</DesignChangeGate>
         <ul className="mt-5 space-y-3">
           {outline.proposals.map((proposal) => {
             const matching = candidates.filter((item) => item.reviewState === 'Reviewed' && item.key === proposal.key &&

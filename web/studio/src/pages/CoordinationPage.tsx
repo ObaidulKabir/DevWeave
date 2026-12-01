@@ -43,6 +43,10 @@ export function CoordinationPage() {
     existingTargetId: '',
   });
   const [confirmStart, setConfirmStart] = useState(false);
+  // The objective is suggested from the chosen plan version; it only becomes the owner's text once they edit it.
+  const [objectiveEdited, setObjectiveEdited] = useState(false);
+  // Typing a repository is the exception: agents register the pointers, so entering one is opt-in.
+  const [manualPointer, setManualPointer] = useState(false);
   const [baselines, setBaselines] = useState<PlanBaselineSummary[]>([]);
   const [planStatus, setPlanStatus] = useState<PlanStatus | null>(null);
   const [channels, setChannels] = useState<CoordinationChannel[]>([]);
@@ -124,6 +128,11 @@ export function CoordinationPage() {
   }, [base, selectedChannelId]);
 
   const chosenBaseline = baselines.find((b) => b.id === form.baselineId);
+  const suggestedObjective = chosenBaseline ? `Deliver plan version ${chosenBaseline.planVersion}: ${chosenBaseline.goal}` : '';
+  const objective = objectiveEdited ? form.objective : suggestedObjective;
+  const enteringPointer = !form.existingTargetId && (codebaseTargets.length > 0 || manualPointer);
+  const pointerReady = form.existingTargetId !== ''
+    || (enteringPointer && form.repositoryId.trim() !== '' && form.commitSha.trim() !== '');
   const offCurrentPlan = campaignsStillOnOlderPlan(planStatus?.campaigns);
 
   async function startCampaign() {
@@ -147,7 +156,7 @@ export function CoordinationPage() {
         body: JSON.stringify({
           baselineId: form.baselineId,
           codebaseTargetIds: [targetId],
-          objective: form.objective,
+          objective,
           executionMode: 'Mediated',
           idempotencyKey: `studio-${Date.now()}`,
         }),
@@ -164,6 +173,7 @@ export function CoordinationPage() {
       const next = await apiFetch<Campaign[]>(`${base}/campaigns`);
       setCampaigns(next);
       setForm((current) => ({ ...current, objective: '' }));
+      setObjectiveEdited(false);
       await refresh();
     });
     setConfirmStart(false);
@@ -235,7 +245,19 @@ export function CoordinationPage() {
               Plan versions page first.
             </p>
           ) : null}
-          <input required className="field" placeholder="Campaign objective" value={form.objective} onChange={(e) => setForm({ ...form, objective: e.target.value })} />
+          <label className="block text-xs font-semibold">
+            Campaign objective
+            <input
+              required
+              className="field mt-1"
+              value={objective}
+              onChange={(e) => {
+                setObjectiveEdited(true);
+                setForm({ ...form, objective: e.target.value });
+              }}
+            />
+            <span className="mt-1 block font-normal text-[var(--muted)]">Suggested from the plan version. Change it only if you want different wording.</span>
+          </label>
           {codebaseTargets.length > 0 ? (
             <label className="block text-xs font-semibold">
               Linked git repository
@@ -244,7 +266,7 @@ export function CoordinationPage() {
                 value={form.existingTargetId}
                 onChange={(e) => setForm({ ...form, existingTargetId: e.target.value })}
               >
-                <option value="">Register a new pointer…</option>
+                <option value="">Enter a different repository myself…</option>
                 {codebaseTargets.map((target) => (
                   <option key={target.id} value={target.id}>
                     {target.provider}:{target.repositoryId} @ {target.targetBranch} ({target.baseCommitSha.slice(0, 7)})
@@ -253,11 +275,19 @@ export function CoordinationPage() {
               </select>
             </label>
           ) : (
-            <p className="text-xs text-[var(--muted)]">
-              No git pointers yet. Enter owner/name, branch, and SHA (references only — no clone).
-            </p>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <p>
+                No repository pointer yet. An agent registers one with <code className="font-mono">register_codebase_target</code> when it
+                connects; it will appear here to select.
+              </p>
+              {!manualPointer ? (
+                <button type="button" className="mt-2 font-semibold underline" onClick={() => setManualPointer(true)}>
+                  Enter one myself instead
+                </button>
+              ) : null}
+            </div>
           )}
-          {!form.existingTargetId ? (
+          {enteringPointer ? (
             <>
               <input required className="field" placeholder="github owner/repo or https://github.com/owner/name" value={form.repositoryId} onChange={(e) => setForm({ ...form, repositoryId: e.target.value })} />
               <div className="grid grid-cols-2 gap-3">
@@ -266,7 +296,10 @@ export function CoordinationPage() {
               </div>
             </>
           ) : null}
-          <button className="btn btn-primary" disabled={!live || busy || !form.baselineId}>Start campaign</button>
+          <button className="btn btn-primary" disabled={!live || busy || !form.baselineId || !pointerReady}>Start campaign</button>
+          {!pointerReady ? (
+            <p className="text-xs text-[var(--muted)]">Select a repository pointer to start. It becomes available once an agent registers one.</p>
+          ) : null}
         </form>
       </Panel>
 

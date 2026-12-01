@@ -1,5 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { GettingStarted } from '../components/GettingStarted';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { createTenantApplication, slugifyKey } from '../lib/apps';
@@ -22,6 +23,8 @@ export function TenantAppsPage() {
 
   const [form, setForm] = useState({ name: '', key: '', description: '' });
   const [note, setNote] = useState<string | null>(null);
+  // Set right after creating an application, to show the obvious next step.
+  const [justCreated, setJustCreated] = useState<string | null>(null);
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
@@ -40,7 +43,8 @@ export function TenantAppsPage() {
     setForm({ name: '', key: '', description: '' });
     await refreshProjects();
     setProjectId(created.id);
-    setNote(`Application “${created.name}” is ready. Open Manage Agents to wire MCP runtimes.`);
+    setNote(`Application “${created.name}” is ready.`);
+    setJustCreated(created.name);
     await refresh();
   }
 
@@ -67,13 +71,22 @@ export function TenantAppsPage() {
           <p className="mt-4 text-sm text-amber-800">Sign in to load live applications for this tenant.</p>
         ) : null}
         {note ? (
-          <p className="mt-4 text-sm text-[var(--ink)]" role="status">
-            {note}
-          </p>
+          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3" role="status">
+            <p className="text-sm font-semibold text-emerald-900">{note}</p>
+            {justCreated ? (
+              <p className="mt-1 text-sm text-emerald-950">
+                Next, connect an agent so it can design the plan.{' '}
+                <Link className="font-semibold underline" to="/agents">Connect an agent →</Link>
+              </p>
+            ) : null}
+          </div>
         ) : null}
       </section>
 
+      <GettingStarted />
+
       <div className="grid gap-6 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+        <div className="order-2 xl:order-1">
         <Panel title="New application" subtitle="Creates a project under your tenant.">
           <form className="space-y-3 px-5 py-4" onSubmit={onCreate}>
             <label className="block space-y-1">
@@ -122,7 +135,9 @@ export function TenantAppsPage() {
             </button>
           </form>
         </Panel>
+        </div>
 
+        <div className="order-1 xl:order-2">
         <Panel
           title="Working applications"
           subtitle={
@@ -185,6 +200,7 @@ export function TenantAppsPage() {
             </ul>
           )}
         </Panel>
+        </div>
       </div>
     </div>
   );

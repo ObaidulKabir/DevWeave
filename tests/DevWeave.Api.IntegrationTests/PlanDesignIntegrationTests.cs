@@ -4,6 +4,7 @@ using System.Text.Json;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Contracts.Planned.V1;
+using DevWeave.Application.Knowledge;
 using DevWeave.Application.Planning;
 using DevWeave.Domain.Agents;
 using DevWeave.Domain.Coordination;
@@ -12,6 +13,7 @@ using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.Schema;
 using DevWeave.Infrastructure.Persistence;
 using DevWeave.Mcp.Protocol;
 using Microsoft.EntityFrameworkCore;
@@ -136,10 +138,13 @@ public sealed class PlanDesignIntegrationTests : IClassFixture<IdentityTestFacto
             (await db.KnowledgeItems.SingleAsync(i => i.Id == seed.Child.Id)).Approve();
             await db.SaveChangesAsync();
         }
-        var accepted = await design.DecideAsync(seed.Tenant.Id, seed.Project.Id, seed.Reviewer.Id,
+        // The reviewer decides in a fresh scope, as a real request would: this one loaded the item before it was approved.
+        using var deciding = _factory.Services.CreateScope();
+        var reviewerDesign = deciding.ServiceProvider.GetRequiredService<PlanDesignService>();
+        var accepted = await reviewerDesign.DecideAsync(seed.Tenant.Id, seed.Project.Id, seed.Reviewer.Id,
             proposal.Id, seed.Child.Id);
         Assert.Equal(PlanProposalStatus.Accepted, accepted.Status);
-        Assert.Equal(seed.Root.Id, (await design.ReadAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id))
+        Assert.Equal(seed.Root.Id, (await reviewerDesign.ReadAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id))
             .Nodes.Single(n => n.ItemId == seed.Child.Id).ParentItemId);
     }
 
@@ -189,6 +194,132 @@ public sealed class PlanDesignIntegrationTests : IClassFixture<IdentityTestFacto
                 seed.Root.Id, "third-" + Guid.NewGuid().ToString("N")[..8], "Third", "doc.note", "Yet another");
             await design.DecideAsync(seed.Tenant.Id, seed.Project.Id, seed.Reviewer.Id, open.Id, null, tooLong);
         });
+    }
+
+    [Fact]
+    public async Task Proposing_an_expansion_creates_the_matching_draft_which_is_then_reviewed_and_accepted()
+    {
+        var seed = await SeedAsync();
+        var key = "orders-" + Guid.NewGuid().ToString("N")[..6];
+        Guid itemId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var design = scope.ServiceProvider.GetRequiredService<PlanDesignService>();
+            await design.AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Root.Id, null, 0);
+            var result = await design.ProposeWithDraftAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id,
+                seed.Root.Id, key, "Order history", "doc.note", "Let buyers see past orders");
+
+            // One call made both the proposal and an unreviewed draft with the same key, title and type.
+            Assert.True(result.Draft.Created);
+            Assert.True(result.Draft.HasContent);
+            Assert.Equal(key, result.Draft.Item.Key);
+            Assert.Equal("Order history", result.Draft.Item.Title);
+            Assert.Equal("doc.note", result.Draft.Item.TypeId);
+            Assert.Equal(InfoState.Proposed, result.Draft.Item.State);
+            Assert.NotEqual(ReviewState.Reviewed, result.Draft.Item.ReviewState);
+            itemId = result.Draft.Item.Id.Value;
+
+            // It cannot be accepted until a person has reviewed it.
+            await Assert.ThrowsAsync<ConflictException>(() => design.DecideAsync(
+                seed.Tenant.Id, seed.Project.Id, seed.Reviewer.Id, result.Proposal.Id, result.Draft.Item.Id));
+        }
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            var item = await db.KnowledgeItems.SingleAsync(i => i.Id == new KnowledgeItemId(itemId));
+            var revision = await db.KnowledgeRevisions.SingleAsync(r => r.KnowledgeItemId == item.Id);
+            Assert.Equal("{}", revision.Content);
+            item.Approve(revision.Id);
+            await db.SaveChangesAsync();
+
+            var design = scope.ServiceProvider.GetRequiredService<PlanDesignService>();
+            var proposal = (await design.ReadAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id)).Proposals.Single(p => p.Key == key);
+            var accepted = await design.DecideAsync(seed.Tenant.Id, seed.Project.Id, seed.Reviewer.Id, proposal.Id, item.Id);
+            Assert.Equal(PlanProposalStatus.Accepted, accepted.Status);
+        }
+    }
+
+    [Fact]
+    public async Task A_matching_item_is_reused_while_a_clashing_key_or_unknown_type_is_refused_before_anything_is_created()
+    {
+        var seed = await SeedAsync();
+        using var scope = _factory.Services.CreateScope();
+        var design = scope.ServiceProvider.GetRequiredService<PlanDesignService>();
+        await design.AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Root.Id, null, 0);
+
+        // An item that already matches key, title and type is reused: nothing new is created.
+        var reused = await design.ProposeWithDraftAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id,
+            seed.Root.Id, seed.Child.Key, seed.Child.Title, seed.Child.TypeId, "Split the module");
+        Assert.False(reused.Draft.Created);
+        Assert.Equal(seed.Child.Id, reused.Draft.Item.Id);
+
+        // The same key with a different title could never be accepted, so the proposal is refused and left no trace.
+        await Assert.ThrowsAsync<ConflictException>(() => design.ProposeWithDraftAsync(
+            seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Root.Id, seed.Root.Key, "A different title", "doc.note", "Clash"));
+
+        // A type with no active schema cannot be turned into a draft.
+        await Assert.ThrowsAsync<NotFoundException>(() => design.ProposeWithDraftAsync(
+            seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Root.Id, "ghost-" + Guid.NewGuid().ToString("N")[..6],
+            "Ghost", "no.such-type", "Not registered"));
+
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        Assert.Equal(1, await db.PlanExpansionProposals.CountAsync(p => p.ProjectId == seed.Project.Id));
+        Assert.Equal(0, await db.KnowledgeItems.CountAsync(i => i.ProjectId == seed.Project.Id && i.Key.StartsWith("ghost-")));
+    }
+
+    [Fact]
+    public async Task The_draft_is_seeded_from_the_rationale_for_a_type_with_required_fields()
+    {
+        var seed = await SeedAsync();
+        const string typeId = "requirements.functional";
+        using (var prep = _factory.Services.CreateScope())
+        {
+            var db = prep.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            if (!await db.SchemaDefinitions.AnyAsync(x => x.Namespace == typeId && x.Version == "1.0"))
+            {
+                var schema = SchemaDefinition.Create(typeId, "1.0", "platform", "Functional requirement",
+                    CanonicalKnowledgeCatalogue.SchemaDocuments[typeId]);
+                schema.Publish();
+                db.Add(schema);
+                await db.SaveChangesAsync();
+            }
+        }
+
+        using var scope = _factory.Services.CreateScope();
+        var design = scope.ServiceProvider.GetRequiredService<PlanDesignService>();
+        await design.AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Root.Id, null, 0);
+        var result = await design.ProposeWithDraftAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id,
+            seed.Root.Id, "fr-" + Guid.NewGuid().ToString("N")[..6], "Reorder", typeId, "Buyers can reorder a past order in one click");
+
+        // The schema needs a description and at least one acceptance criterion; the seed supplies both from the rationale.
+        Assert.True(result.Draft.HasContent);
+        var db2 = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        var revision = await db2.KnowledgeRevisions.SingleAsync(r => r.KnowledgeItemId == result.Draft.Item.Id);
+        using var content = JsonDocument.Parse(revision.Content);
+        Assert.Equal("Buyers can reorder a past order in one click", content.RootElement.GetProperty("description").GetString());
+        var criterion = Assert.Single(content.RootElement.GetProperty("acceptanceCriteria").EnumerateArray());
+        Assert.Equal("DRAFT-1", criterion.GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task Seed_content_for_every_canonical_schema_is_either_valid_or_withheld()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var validator = scope.ServiceProvider.GetRequiredService<IPayloadValidator>();
+        var seeded = 0;
+
+        foreach (var (typeId, document) in CanonicalKnowledgeCatalogue.SchemaDocuments)
+        {
+            var content = SchemaSeedContent.TryBuild(document, "Buyers can reorder a past order in one click");
+            if (content is null)
+                continue;
+            seeded++;
+            Assert.True(validator.Validate(content, document).Count == 0, $"Seed content for {typeId} did not satisfy its schema: {content}");
+        }
+
+        // Most canonical types are simple enough to seed; the rest are left empty for a person, never seeded wrongly.
+        Assert.True(seeded >= CanonicalKnowledgeCatalogue.SchemaDocuments.Count / 2, $"Only {seeded} schemas could be seeded.");
     }
 
     [Fact]
@@ -627,6 +758,12 @@ public sealed class PlanDesignIntegrationTests : IClassFixture<IdentityTestFacto
             WorkPriority.Normal, owner.Id);
         db.AddRange(root, child, outside, work);
         db.AddRange(revisions);
+        if (!await db.SchemaDefinitions.AnyAsync(schema => schema.Namespace == "doc.note" && schema.Version == "1.0"))
+        {
+            var note = SchemaDefinition.Create("doc.note", "1.0", "platform", "Note", "{\"type\":\"object\"}");
+            note.Publish();
+            db.Add(note);
+        }
         await db.SaveChangesAsync();
         return new(tenant, project, owner, editor, reviewer, root, child, outside, work);
     }

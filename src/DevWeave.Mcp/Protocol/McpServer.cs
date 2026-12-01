@@ -389,7 +389,7 @@ public sealed class McpServer
             new[] { "baselineId" }),
         NamedTool("read_plan_outline", "Read the published project outline, revision-pinned Work links, and your own proposals within your ReadKnowledge grant and classification ceiling. Items above the ceiling are omitted (not errored). A newer requirement revision does not move a work link; the link stays on the previous revision until a human re-pins it. If the outline is empty, submit design with propose_initial_plan — do not post it on Coordination.",
             new { }, Array.Empty<string>()),
-        NamedTool("propose_plan_expansion", "Submit a child Knowledge idea under an already published parent for human review on Plan outline. Does not create or approve an item, and does not revise the parent. Refused while the parent's current revision is not human-reviewed. Use propose_initial_plan instead when the project outline is empty. Requires WriteKnowledge grant within your classification ceiling",
+        NamedTool("propose_plan_expansion", "Submit a child Knowledge idea under an already published parent for human review on Plan outline. The call also creates the matching Knowledge item as an unreviewed draft (same key, title and typeId, with content seeded from your rationale where the type's schema allows), so a person can review it straight away on the Knowledge page and then accept the proposal against it; the response's draft says where it is and what is missing. Nothing is approved, and the parent is not revised. The typeId must be an active schema from list_schemas, and the key must not already belong to an item with a different title or type. Refused while the parent's current revision is not human-reviewed. Use propose_initial_plan instead when the project outline is empty. Requires WriteKnowledge grant within your classification ceiling",
             new { parentItemId = UuidProp(), key = StringProp(), title = StringProp(), typeId = StringProp(), rationale = StringProp() },
             new[] { "parentItemId", "key", "title", "typeId", "rationale" }),
         NamedTool("propose_initial_plan",
@@ -640,8 +640,8 @@ public sealed class McpServer
             "get_plan_baseline" => await DescribeBaselineFromArgsAsync(scope, args, ct),
             "read_plan_outline" => PlanDesignProjection.Outline(
                 await _planning.ReadAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, ct)),
-            "propose_plan_expansion" => PlanDesignProjection.Proposal(
-                await _planning.ProposeAsync(scope.TenantId, scope.ProjectId!,
+            "propose_plan_expansion" => PlanDesignProjection.ProposalWithDraft(
+                await _planning.ProposeWithDraftAsync(scope.TenantId, scope.ProjectId!,
                 scope.ActorId, new KnowledgeItemId(args.GetProperty("parentItemId").GetGuid()),
                 args.GetProperty("key").GetString()!, args.GetProperty("title").GetString()!,
                 args.GetProperty("typeId").GetString()!, args.GetProperty("rationale").GetString()!, ct)),

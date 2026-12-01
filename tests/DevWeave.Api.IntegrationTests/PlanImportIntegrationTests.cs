@@ -1091,6 +1091,96 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
     }
 
     [Fact]
+    public async Task A_reviewer_asks_the_designing_agent_a_question_and_reads_its_answer_before_deciding()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+        using var plan = await CallToolAsync(agent, url, 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = Core($"design-review-{Guid.NewGuid():N}", new[] { Note("root", content: """{"summary":"Checkout"}""") },
+                new object[] { new { itemRef = "root", parentRef = (string?)null, position = 0 } }),
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+        Guid rootId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            rootId = (await db.PlanOutlineNodes.SingleAsync(n => n.ProjectId == seed.Project.Id)).ItemId.Value;
+        }
+
+        var tenant = seed.Tenant.Id.Value;
+        var itemPath = $"/tenants/{tenant}/knowledge/{rootId}/questions";
+
+        // A person asks about one field of the revision they are reading.
+        using var asked = await owner.PostAsJsonAsync(itemPath, new { field = "summary", text = "Why is checkout the first slice?" }, JsonOptions);
+        using var askedBody = await ReadOkAsync<JsonDocument>(asked, HttpStatusCode.Created);
+        var questionId = askedBody.RootElement.GetProperty("id").GetGuid();
+        Assert.Equal("Open", askedBody.RootElement.GetProperty("status").GetString());
+        Assert.Equal("summary", askedBody.RootElement.GetProperty("field").GetString());
+
+        // The agent finds it with the content the reviewer read, and that the item has not moved on.
+        using var listed = await CallToolAsync(agent, url, 2, new { name = "list_knowledge_questions", arguments = new { } });
+        var open = Assert.Single(McpJson.Payload(listed.RootElement).GetProperty("questions").EnumerateArray());
+        Assert.Equal(questionId, open.GetProperty("id").GetGuid());
+        Assert.Equal("Why is checkout the first slice?", open.GetProperty("question").GetString());
+        Assert.Contains("Checkout", open.GetProperty("content").GetString(), StringComparison.Ordinal);
+        Assert.False(open.GetProperty("itemMovedOn").GetBoolean());
+
+        // Agents do not use the people's REST surface, and an empty question is refused.
+        using var agentAsk = await agent.PostAsJsonAsync(itemPath, new { text = "I am an agent" }, JsonOptions);
+        Assert.Equal(HttpStatusCode.Forbidden, agentAsk.StatusCode);
+        using var empty = await owner.PostAsJsonAsync(itemPath, new { text = "   " }, JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+
+        // The agent answers once; the answer shows up for the person and the question closes.
+        using var answered = await CallToolAsync(agent, url, 3, new
+        {
+            name = "answer_knowledge_question",
+            arguments = new { questionId, answer = "It is the smallest slice that proves the whole path end to end." },
+        });
+        Assert.Equal("Answered", McpJson.Payload(answered.RootElement).GetProperty("status").GetString());
+        await AssertRefusedAsync(agent, url, 4, new { questionId, answer = "Again" }, -32009, "conflict", "no longer open", "answer_knowledge_question");
+
+        using var forItem = await owner.GetAsync(itemPath);
+        using var itemBody = await ReadOkAsync<JsonDocument>(forItem, HttpStatusCode.OK);
+        var shown = Assert.Single(itemBody.RootElement.EnumerateArray());
+        Assert.Equal("Answered", shown.GetProperty("status").GetString());
+        Assert.Contains("smallest slice", shown.GetProperty("answer").GetString(), StringComparison.Ordinal);
+
+        using var openNow = await CallToolAsync(agent, url, 5, new { name = "list_knowledge_questions", arguments = new { } });
+        Assert.Empty(McpJson.Payload(openNow.RootElement).GetProperty("questions").EnumerateArray());
+
+        // A withdrawn question can no longer be answered.
+        using var second = await owner.PostAsJsonAsync(itemPath, new { text = "Never mind this one" }, JsonOptions);
+        var secondId = (await ReadOkAsync<JsonDocument>(second, HttpStatusCode.Created)).RootElement.GetProperty("id").GetGuid();
+        using var withdrawn = await owner.PostAsync($"{itemPath}/{secondId}/withdraw", null);
+        Assert.Equal(HttpStatusCode.OK, withdrawn.StatusCode);
+        await AssertRefusedAsync(agent, url, 6, new { questionId = secondId, answer = "Too late" }, -32009, "conflict", "no longer open", "answer_knowledge_question");
+
+        // A revision after the question makes it visibly about older content.
+        using var third = await owner.PostAsJsonAsync(itemPath, new { field = "summary", text = "Does this cover refunds?" }, JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, third.StatusCode);
+        using var revised = await owner.PostAsJsonAsync($"/tenants/{tenant}/knowledge/{rootId}/revisions",
+            new AddRevisionRequest(1, "1.0", """{"summary":"Checkout and refunds"}""", seed.Owner.Id.Value, "Add refunds", null, null), JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, revised.StatusCode);
+        using var moved = await CallToolAsync(agent, url, 7, new { name = "list_knowledge_questions", arguments = new { } });
+        var stale = Assert.Single(McpJson.Payload(moved.RootElement).GetProperty("questions").EnumerateArray());
+        Assert.True(stale.GetProperty("itemMovedOn").GetBoolean());
+        Assert.Equal(1, stale.GetProperty("askedRevisionNumber").GetInt32());
+        Assert.Equal(2, stale.GetProperty("currentRevisionNumber").GetInt32());
+
+        // The project-wide list backs the review queue.
+        using var all = await owner.GetAsync($"/tenants/{tenant}/projects/{seed.Project.Id.Value}/knowledge-questions?status=Open");
+        using var allBody = await ReadOkAsync<JsonDocument>(all, HttpStatusCode.OK);
+        Assert.Single(allBody.RootElement.EnumerateArray());
+        using var badStatus = await owner.GetAsync($"/tenants/{tenant}/projects/{seed.Project.Id.Value}/knowledge-questions?status=Nope");
+        Assert.Equal(HttpStatusCode.BadRequest, badStatus.StatusCode);
+    }
+
+    [Fact]
     public async Task Changing_a_requirement_leaves_the_work_link_on_the_previous_revision()
     {
         var seed = await SeedAsync(planning: true, execution: false);

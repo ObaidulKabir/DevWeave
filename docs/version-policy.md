@@ -19,18 +19,21 @@ stores the pinned codebase commit. **R1-B** is recorded. Two remote runtimes
 are authorized by accepted participation offers and assigned coherent packages
 on one campaign baseline. Each assignment stores a context snapshot of that
 package's revision scope, and a package dependency stays on that same baseline.
-**R1-C** has not started. R1-D follows. Work beyond R1-C, commercial metering,
-managed runners, extra MCP protocol versions, and agency demos stay on their
-later versions. Code for them that is already in the tree stays. It is not a
-reason to add the next case.
+**R1-C** is recorded. Disconnecting a runtime expires its leases, so another
+runtime can take that scope, while a live runtime keeps a different scope.
+The disconnected runtime cannot renew or acquire a lease. The workspace
+reference stays a pointer and contains no source. **R1-D** has not started.
+Work beyond R1-D, commercial metering, managed runners, extra MCP protocol
+versions, and agency demos stay on their later versions. Code for them that
+is already in the tree stays. It is not a reason to add the next case.
 
 ## How a version moves
 
 1. One version is active. The next version starts after the active version's
    checklist is recorded in this file, with a date and the evidence named.
-2. A pull request names the version it serves. While R1-C is the open
-   increment, a change that adds R1-D or later, or an R2 behavior, is out of
-   policy, even when a test would pass.
+2. A pull request names the version it serves. While R1-D is the open
+   increment, a change that adds an R2 behavior is out of policy, even when
+   a test would pass.
 3. An SRS `Must` tagged R1 or later is not pulled into MVP to make the product
    feel complete. It waits for its version.
 4. A waiver needs an owner, a reason, and an expiry, in
@@ -44,7 +47,7 @@ reason to add the next case.
 | Version | What it is | Starts | Closes when |
 | --- | --- | --- | --- |
 | Foundation MVP | Knowledge control plane: tenant, project, knowledge, revisions, schemas, relations, provenance, artifacts, agent context, project search, native export, Owner Studio, health and backup | Closed 2026-11-26 | Close checklist below, recorded 2026-11-26 |
-| R1 commercial pilot | Sellable coordination on customer-managed runtimes: plan lock, one code-host reference adapter, work packages, leases, project MCP messaging, integration queue, basic plan and usage visibility, two client projects | R1-A and R1-B recorded 2026-11-26. R1-C has not started | SRS §16.10 recorded on the chosen identity, backlog B1–B5 each recorded, billing still excluded |
+| R1 commercial pilot | Sellable coordination on customer-managed runtimes: plan lock, one code-host reference adapter, work packages, leases, project MCP messaging, integration queue, basic plan and usage visibility, two client projects | R1-A, R1-B, and R1-C recorded 2026-11-26. R1-D has not started | SRS §16.10 recorded on the chosen identity, backlog B1–B5 each recorded, billing still excluded |
 | R2 hybrid growth | Optional managed runners, billing automation, client portal, more than one code host, MCP operational diagnostics | After R1 is recorded closed | Managed compute stays optional and separately metered |
 | R3 / FUT | Private cloud, federation, residency, JSON-LD interchange, partner attribution | After R2, or on the dated waiver | EXP-004 no earlier than 2027-06-01 |
 
@@ -77,10 +80,10 @@ or commercial behavior.
 These are real product goals. They are not part of closing MVP. Several
 already have code and tests; that code stays, and the next slice waits.
 
-**R1, after R1-B**
+**R1, after R1-C**
 
 - A recorded DevWeave-managed runtime on the same campaign.
-- Leases, heartbeat, fencing, workspace isolation, and a production network latency measurement for the kill switch.
+- A production network latency measurement for the kill switch.
 - Integration stages Reviewed, Tested, Merged, and Verified. DevWeave still
   does not merge git.
 - Plan catalogue, usage by project and execution mode, capacity rules, and
@@ -123,6 +126,10 @@ and the pinned codebase commit (`R1A_a_campaign_stores_the_approved_baseline_and
 R1-B is recorded: two remote runtimes are assigned coherent packages on one
 campaign baseline after accepted offers, with a context snapshot of each
 package's revision scope (`R1B_two_runtimes_are_assigned_coherent_packages_on_one_baseline`).
-R1-C has not started. R1-D follows. Billing automation, managed runners, and
-JSON-LD stay on their later versions. The live-host identity waiver expires
-2026-12-11 and does not count as the R1 production-OIDC run.
+R1-C is recorded: disconnecting a runtime expires its leases so another runtime
+can take that scope, a live runtime keeps its own scope, and the workspace
+reference stays a pointer with no source
+(`R1C_disconnect_frees_the_lease_and_keeps_the_workspace_reference`).
+R1-D has not started. Billing automation, managed runners, and JSON-LD stay on
+their later versions. The live-host identity waiver expires 2026-12-11 and does
+not count as the R1 production-OIDC run.

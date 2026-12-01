@@ -621,7 +621,7 @@ public sealed class PlanDesignIntegrationTests : IClassFixture<IdentityTestFacto
     {
         var seed = await SeedAsync();
         var owner = new AuthorizedScope(seed.Tenant.Id, seed.Owner.Id, seed.Project.Id, "test", "corr");
-        var runtimeId = Guid.NewGuid();
+        Guid runtimeId;
 
         // Plan version 1: the approved root.
         using (var setup = _factory.Services.CreateScope())
@@ -660,6 +660,9 @@ public sealed class PlanDesignIntegrationTests : IClassFixture<IdentityTestFacto
             Assert.Equal([seed.Root.CurrentRevisionId!.Value], package!.ScopeRevisionIds);
             Assert.False(package.IsUnscoped);
 
+            // A lease is only given to a registered, connected runtime of this project.
+            runtimeId = await services.GetRequiredService<IRuntimeRegistry>().RegisterAsync(owner,
+                new RuntimeRegistration(seed.Owner.Id.Value, "laptop", "1.0", ["code.write"], $"attest-{Guid.NewGuid():N}"));
             var leases = services.GetRequiredService<ILeaseAuthority>();
             var lease = await leases.AcquireAsync(owner, new LeaseRequest(
                 packageId, runtimeId, "src/app", DateTimeOffset.UtcNow.AddMinutes(10), 0, "lease-1"));

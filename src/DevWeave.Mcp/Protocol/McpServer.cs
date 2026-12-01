@@ -513,7 +513,7 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("list_work_items", "List this project's Work items with independent planned, reported, verification, and approval states. Use after Owner Plan import. A newly imported item is Planned / NotStarted / Unverified / Pending even when the git slice already exists; reportedState becomes Completed only after report_work_item done. ReadKnowledge. Verify and approve are not MCP tools — humans do those in Studio.",
             new { }, Array.Empty<string>()),
-        NamedTool("report_work_item", "Planning agent claim of Work item progress (reported state). Does not verify or approve. After an existing build is imported, call this once per work item: done when that slice already exists in git, InProgress when it is partial, and omit the call to leave NotStarted. Pass workItemId or key from list_work_items. state: NotStarted, InProgress, Blocked, Completed, Failed; aliases done=Completed and not-done=reopen or leave unfinished. There is no Done value. Legal jumps: NotStarted→InProgress|Blocked|Completed|Failed; InProgress/Blocked→Blocked|Completed|Failed|InProgress; Completed/Failed→InProgress only. Optional expectedVersion (defaults to current). Requires WriteKnowledge. Then read work.completion_estimate. Humans still verify and approve in Studio.",
+        NamedTool("report_work_item", "Planning agent claim of Work item progress (reported state). Does not verify or approve. After an existing build is imported, call this once per work item: done when that slice already exists in git, InProgress when it is partial, and omit the call to leave NotStarted. Pass workItemId or key from list_work_items. state: NotStarted, InProgress, Blocked, Completed, Failed; aliases done=Completed and not-done=reopen or leave unfinished. There is no Done value. Legal jumps: NotStarted→InProgress|Blocked|Completed|Failed; InProgress/Blocked→Blocked|Completed|Failed|InProgress; Completed/Failed→InProgress only. Optional expectedVersion (defaults to current). Requires WriteKnowledge, or ExecuteWorkflow for work you hold. Then read work.completion_estimate. Humans still verify and approve in Studio. An agent with only ExecuteWorkflow may report the work it currently holds (claim_next_ready_work_item), not other work.",
             new
             {
                 workItemId = UuidProp(),
@@ -1144,6 +1144,16 @@ public sealed class McpServer
     private async Task<object> ReportWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
     {
         var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+
+        // An agent with only ExecuteWorkflow can finish or fail what it claimed, so a worker never ends a job it cannot
+        // report; reporting someone else's work, or work nobody holds, needs the planning (WriteKnowledge) grant.
+        var capabilities = await McpToolAuthorization.LoadActiveCapabilitiesAsync(
+            _grants, scope.TenantId, scope.ProjectId!, scope.ActorId, ct);
+        if (!capabilities.Contains(DevWeave.Domain.Agents.AgentCapability.WriteKnowledge) &&
+            !(details.Item.ReportedState == ReportedExecutionState.InProgress && details.Item.ReportedBy == scope.ActorId))
+            throw new UnauthorizedTenantException(
+                "An execution agent can only report work it currently holds. Claim it with claim_next_ready_work_item first.");
+
         var reason = RequireString(args, "reason");
         var expectedVersion = OptionalInt(args, "expectedVersion") ?? details.Item.Version;
         var target = ResolveReportedTarget(RequireString(args, "state"), details.Item.ReportedState);

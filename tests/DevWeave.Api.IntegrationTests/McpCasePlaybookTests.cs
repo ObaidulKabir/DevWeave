@@ -783,6 +783,157 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         Assert.Equal(all.Count, all.Distinct(StringComparer.Ordinal).Count());
     }
 
+    /// <summary>A scripted agent: what it does with each piece of work it is given.</summary>
+    private sealed class ScriptedExecutor(Func<DevWeave.AgentClient.ClaimedWork, DevWeave.AgentClient.WorkProgress, CancellationToken,
+        Task<DevWeave.AgentClient.WorkOutcome>> script) : DevWeave.AgentClient.IWorkExecutor
+    {
+        public Task<DevWeave.AgentClient.WorkOutcome> ExecuteAsync(DevWeave.AgentClient.ClaimedWork work,
+            DevWeave.AgentClient.WorkProgress progress, CancellationToken ct) => script(work, progress, ct);
+    }
+
+    private DevWeave.AgentClient.WorkerLoop WorkerFor(Seed seed, Guid agentId, DevWeave.AgentClient.IWorkExecutor executor,
+        TimeSpan? heartbeat = null)
+    {
+        var http = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, agentId);
+        return new DevWeave.AgentClient.WorkerLoop(
+            new DevWeave.AgentClient.DevWeaveMcpClient(http, seed.Tenant.Id.Value, seed.Project.Id.Value),
+            executor,
+            new DevWeave.AgentClient.WorkerOptions { HeartbeatInterval = heartbeat ?? TimeSpan.FromMinutes(1) });
+    }
+
+    private async Task<Dictionary<string, WorkItem>> WorkByKeyAsync(Seed seed)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        return await db.WorkItems.AsNoTracking().Where(i => i.ProjectId == seed.Project.Id).ToDictionaryAsync(i => i.Key);
+    }
+
+    [Fact]
+    public async Task Two_worker_loops_share_a_backlog_without_colliding_and_respect_dependencies()
+    {
+        var seed = await SeedAsync();
+        var key = Guid.NewGuid().ToString("N")[..6];
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            var items = Enumerable.Range(0, 6).Select(i => WorkItem.Create(seed.Tenant.Id, seed.Project.Id,
+                $"I{i}-{key}", $"Independent {i}", "Do it", null, null, null, WorkPriority.Normal, seed.Owner.Id)).ToList();
+            var first = WorkItem.Create(seed.Tenant.Id, seed.Project.Id, $"A-{key}", "First", "Do it", null, null, null,
+                WorkPriority.Normal, seed.Owner.Id);
+            var second = WorkItem.Create(seed.Tenant.Id, seed.Project.Id, $"B-{key}", "Second", "Do it", null, null, null,
+                WorkPriority.Normal, seed.Owner.Id);
+            db.AddRange(items);
+            db.AddRange(first, second);
+            db.Add(WorkItemDependency.Create(seed.Tenant.Id, seed.Project.Id, second.Id, first.Id, seed.Owner.Id));
+            await db.SaveChangesAsync();
+        }
+
+        var order = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        DevWeave.AgentClient.IWorkExecutor Executor() => new ScriptedExecutor(async (work, _, _) =>
+        {
+            order.Enqueue("start " + work.Key);
+            await Task.Delay(30);
+            order.Enqueue("done " + work.Key);
+            return DevWeave.AgentClient.WorkOutcome.Completed($"Finished {work.Key}");
+        });
+
+        // Both agents drain the backlog at once. B waits for A, so whoever is idle asks again until it is ready.
+        async Task<IReadOnlyList<DevWeave.AgentClient.RunResult>> DrainAsync(Guid agentId)
+        {
+            var worker = WorkerFor(seed, agentId, Executor());
+            var all = new List<DevWeave.AgentClient.RunResult>();
+            for (var attempt = 0; attempt < 40; attempt++)
+            {
+                all.AddRange(await worker.RunUntilIdleAsync());
+                if ((await WorkByKeyAsync(seed)).Values.All(w => w.ReportedState == ReportedExecutionState.Completed))
+                    break;
+                await Task.Delay(50);
+            }
+            return all;
+        }
+
+        var runs = await Task.WhenAll(DrainAsync(seed.Executor.Id.Value), DrainAsync(seed.ExecutorB.Id.Value));
+
+        var taken = runs.SelectMany(r => r).Where(r => r.Status == DevWeave.AgentClient.RunStatus.Completed)
+            .Select(r => r.Work!.Key).ToList();
+        Assert.Equal(8, taken.Count);
+        Assert.Equal(8, taken.Distinct(StringComparer.Ordinal).Count());
+        Assert.All(runs, r => Assert.NotEmpty(r));
+        Assert.All((await WorkByKeyAsync(seed)).Values, w => Assert.Equal(ReportedExecutionState.Completed, w.ReportedState));
+        var log = order.ToList();
+        Assert.True(log.IndexOf($"done A-{key}") < log.IndexOf($"start B-{key}"), "B must not start before A is done.");
+    }
+
+    [Fact]
+    public async Task A_worker_that_fails_gives_work_back_and_a_deliberate_failure_is_reported()
+    {
+        var seed = await SeedAsync();
+        var key = Guid.NewGuid().ToString("N")[..6];
+        await SeedSingleWorkItemAsync(seed, $"T-{key}");
+
+        // A crash is not the work's fault: it goes back to the pool for another agent.
+        var crashing = WorkerFor(seed, seed.Executor.Id.Value,
+            new ScriptedExecutor((_, _, _) => throw new InvalidOperationException("model unavailable")));
+        var crashed = await crashing.RunOnceAsync();
+        Assert.Equal(DevWeave.AgentClient.RunStatus.GivenBack, crashed.Status);
+        Assert.Equal(ReportedExecutionState.NotStarted, (await WorkByKeyAsync(seed))[$"T-{key}"].ReportedState);
+
+        // Another agent takes it, tries and says it cannot be done: that is reported, not hidden.
+        var failing = WorkerFor(seed, seed.ExecutorB.Id.Value, new ScriptedExecutor((_, _, _) =>
+            Task.FromResult(DevWeave.AgentClient.WorkOutcome.Failed("The API it needs does not exist."))));
+        var failed = await failing.RunOnceAsync();
+        Assert.Equal(DevWeave.AgentClient.RunStatus.Failed, failed.Status);
+        Assert.Equal(ReportedExecutionState.Failed, (await WorkByKeyAsync(seed))[$"T-{key}"].ReportedState);
+
+        // Nothing is left ready, and the worker says so instead of looping.
+        var idle = await WorkerFor(seed, seed.Executor.Id.Value, new ScriptedExecutor((_, _, _) =>
+            Task.FromResult(DevWeave.AgentClient.WorkOutcome.Completed("x")))).RunOnceAsync();
+        Assert.Equal(DevWeave.AgentClient.RunStatus.NothingReady, idle.Status);
+
+        // An execution agent may report what it holds, but not work nobody has given it.
+        await SeedSingleWorkItemAsync(seed, $"U-{key}");
+        using var executorClient = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        var url = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc";
+        var refused = await CallAsync(executorClient, url, 1, McpMethods.CallTool,
+            new { name = "report_work_item", arguments = new { key = $"U-{key}", state = "done", reason = "Not mine" } });
+        Assert.Equal(-32003, refused.GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Equal(ReportedExecutionState.NotStarted, (await WorkByKeyAsync(seed))[$"U-{key}"].ReportedState);
+    }
+
+    [Fact]
+    public async Task A_worker_stops_and_reports_nothing_when_another_agent_took_its_claim_over()
+    {
+        var seed = await SeedAsync();
+        var key = $"L-{Guid.NewGuid().ToString("N")[..6]}";
+        await SeedSingleWorkItemAsync(seed, key);
+
+        var started = new TaskCompletionSource();
+        var cancelled = new TaskCompletionSource();
+        var slow = WorkerFor(seed, seed.Executor.Id.Value, new ScriptedExecutor(async (_, progress, ct) =>
+        {
+            progress.Note = "Reading the code.";
+            started.SetResult();
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            catch (OperationCanceledException) { cancelled.SetResult(); throw; }
+            return DevWeave.AgentClient.WorkOutcome.Completed("unreachable");
+        }), heartbeat: TimeSpan.FromMilliseconds(150));
+        var running = slow.RunOnceAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+        // The agent overruns badly, so the next agent that asks takes the work over.
+        await SetDeadlineAsync(key, DateTimeOffset.UtcNow.AddMinutes(-20));
+        var takeover = await WorkerFor(seed, seed.ExecutorB.Id.Value, new ScriptedExecutor((_, _, _) =>
+            Task.FromResult(DevWeave.AgentClient.WorkOutcome.GiveBack("Leave it for now.")))).RunOnceAsync();
+        Assert.Equal(DevWeave.AgentClient.RunStatus.GivenBack, takeover.Status);
+        Assert.True(takeover.Work!.Reclaimed);
+
+        // Its next heartbeat is refused, so it abandons the work and does not report or release what is not its own.
+        var result = await running.WaitAsync(TimeSpan.FromSeconds(20));
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(DevWeave.AgentClient.RunStatus.ClaimLost, result.Status);
+        Assert.Equal(ReportedExecutionState.NotStarted, (await WorkByKeyAsync(seed))[key].ReportedState);
+    }
+
     /// <summary>Adds the estimate every claim must carry unless the test sets its own.</summary>
     private static System.Text.Json.Nodes.JsonObject WithEstimate(object args, int min = 5, int max = 30)
     {

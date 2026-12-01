@@ -2,8 +2,7 @@ import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { ConnectionCheck } from '../components/ConnectionCheck';
-import { slugifyKey } from '../lib/apps';
+import { ConnectCommands } from '../components/ConnectCommands';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { ApiError, apiFetch, publicApiOrigin } from '../lib/api';
@@ -558,23 +557,6 @@ export function AgentsPage() {
     }
   }
 
-  async function copyExchange() {
-    if (!issued) return;
-    try {
-      await navigator.clipboard.writeText(exchangeCurl);
-      setNote('Exchange command copied.');
-    } catch {
-      setNote('Clipboard blocked: select the command and copy it manually.');
-    }
-  }
-
-  const exchangeCurl = issued
-    ? [
-        `curl -s -X POST ${publicApiOrigin()}/tenants/${tenantId}/agent-credentials/${issued.id}/authenticate \\`,
-        `  -H "Content-Type: application/json" \\`,
-        `  -d '{"secret":"${issued.plainTextSecret}"}'`,
-      ].join('\n')
-    : '';
 
   const issuedSecretPanel = issued ? (
     <section
@@ -590,16 +572,15 @@ export function AgentsPage() {
       <pre className="mt-3 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-xs text-[var(--ink)]">
         {issued.plainTextSecret}
       </pre>
-      <p className="mt-3 text-xs font-semibold uppercase tracking-[0.12em] text-amber-900">Exchange it for a bearer token</p>
-      <pre className="mt-1 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-[11px] text-[var(--ink)]">
-        {exchangeCurl}
-      </pre>
+      <ConnectCommands
+        exchangeUrl={`${publicApiOrigin()}/tenants/${tenantId}/agent-credentials/${issued.id}/authenticate`}
+        secret={issued.plainTextSecret}
+        mcpUrl={project ? `${publicApiOrigin()}/tenants/${tenantId}/projects/${project.id}/mcp/rpc` : undefined}
+        onNote={setNote}
+      />
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className="btn btn-primary" onClick={() => void copySecret()}>
           {copied ? 'Copied' : 'Copy secret'}
-        </button>
-        <button type="button" className="btn btn-ghost" onClick={() => void copyExchange()}>
-          Copy exchange command
         </button>
         <button type="button" className="btn btn-ghost" onClick={() => setIssued(null)}>
           I have stored it

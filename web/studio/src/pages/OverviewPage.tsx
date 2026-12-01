@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { AwaitingReviewPanel } from '../components/AwaitingReviewPanel';
+import { GettingStarted } from '../components/GettingStarted';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { PlanVersionStatusCard } from '../components/PlanVersionStatusCard';
 import { SpecStatusCard } from '../components/SpecStatusCard';
@@ -9,6 +10,7 @@ import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
 import { formatWhen } from '../lib/format';
+import { humanizeMetric } from '../lib/metricLabels';
 import type { CodebaseTarget } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
@@ -101,6 +103,8 @@ export function OverviewPage() {
         </div>
       </section>
 
+      <GettingStarted />
+
       <AwaitingReviewPanel />
 
       {/* Pending plan proposals are listed in the panel above; the callout now only explains channel messages. */}
@@ -171,8 +175,8 @@ export function OverviewPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((metric) => (
-          <article key={metric.key} className="panel rounded-2xl p-5">
-            <p className="text-sm text-[var(--muted)]">{metric.key}</p>
+          <article key={metric.key} className="panel min-w-0 rounded-2xl p-5">
+            <p className="break-words text-sm text-[var(--muted)]" title={metric.key}>{humanizeMetric(metric.key)}</p>
             <p className="mt-3 font-display text-3xl font-bold">{metric.value}</p>
             <p className="mt-1 text-xs text-[var(--muted)]">{metric.includedPopulation}</p>
           </article>

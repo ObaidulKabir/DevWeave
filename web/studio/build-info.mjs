@@ -18,3 +18,11 @@ export function buildInfo() {
   const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8'));
   return { version: String(pkg.version), commit: gitCommit(), builtAt: new Date().toISOString() };
 }
+
+/**
+ * Where the dev server forwards API calls. Defaults to the usual local API; set VITE_PROXY_TARGET to point a dev
+ * server at another one, for example a second API on a scratch database, without editing the config.
+ */
+export function proxyTarget() {
+  return process.env.VITE_PROXY_TARGET || 'http://localhost:5080';
+}

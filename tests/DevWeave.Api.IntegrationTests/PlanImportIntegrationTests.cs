@@ -832,44 +832,45 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
                 rationale = "Split checkout",
             },
         });
-        var expansionId = McpJson.Payload(expansion.RootElement).GetProperty("id").GetGuid();
-        Assert.Equal("Proposed", McpJson.Payload(expansion.RootElement).GetProperty("status").GetString());
+        var expansionResult = McpJson.Payload(expansion.RootElement);
+        var expansionId = expansionResult.GetProperty("id").GetGuid();
+        Assert.Equal("Proposed", expansionResult.GetProperty("status").GetString());
 
+        // The proposal came with its matching Knowledge item as an unreviewed draft, so there is no item to create by hand.
+        var draft = expansionResult.GetProperty("draft");
+        Assert.True(draft.GetProperty("created").GetBoolean());
+        Assert.True(draft.GetProperty("hasContent").GetBoolean());
+        Assert.Equal("child-module", draft.GetProperty("key").GetString());
+        Assert.Equal("Proposed", draft.GetProperty("state").GetString());
+        var childId = draft.GetProperty("itemId").GetGuid();
+
+        // Nothing is approved and the outline is unchanged: the proposal and its draft wait for a person.
         using (var held = _factory.Services.CreateScope())
         {
             var db = held.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
-            Assert.Equal(1, await db.KnowledgeItems.CountAsync(item => item.ProjectId == seed.Project.Id));
-            Assert.Equal(1, await db.PlanOutlineNodes.CountAsync(node => node.ProjectId == seed.Project.Id));
-        }
-
-        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
-        var tenant = seed.Tenant.Id.Value;
-        using var created = await owner.PostAsJsonAsync(
-            $"/tenants/{tenant}/projects/{seed.Project.Id.Value}/knowledge",
-            new CreateKnowledgeItemRequest("child-module", "Child module", Classification.Internal, RepresentationKind.Text, "doc.note", "1.0", seed.Owner.Id.Value),
-            JsonOptions);
-        var child = await ReadOkAsync<KnowledgeItemResponse>(created, HttpStatusCode.Created);
-        using var revised = await owner.PostAsJsonAsync(
-            $"/tenants/{tenant}/knowledge/{child.Id}/revisions",
-            new AddRevisionRequest(0, "1.0", """{"summary":"Split checkout"}""", seed.Owner.Id.Value, "Accepted child", null, null),
-            JsonOptions);
-        var revision = await ReadOkAsync<KnowledgeRevisionResponse>(revised, HttpStatusCode.Created);
-        using var approved = await owner.PostAsJsonAsync(
-            $"/tenants/{tenant}/knowledge/{child.Id}/approve",
-            new ReviewRevisionRequest(revision.Id, "Reviewed"),
-            JsonOptions);
-        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
-
-        using (var createdOnly = _factory.Services.CreateScope())
-        {
-            var db = createdOnly.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
             Assert.Equal(2, await db.KnowledgeItems.CountAsync(item => item.ProjectId == seed.Project.Id));
             Assert.Equal(1, await db.PlanOutlineNodes.CountAsync(node => node.ProjectId == seed.Project.Id));
         }
 
+        // The reviewer approves the draft's revision and then accepts the proposal against it.
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var tenant = seed.Tenant.Id.Value;
+        Guid revisionId;
+        using (var lookup = _factory.Services.CreateScope())
+        {
+            var db = lookup.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            revisionId = (await db.KnowledgeRevisions.SingleAsync(row => row.KnowledgeItemId == new KnowledgeItemId(childId))).Id.Value;
+        }
+
+        using var approved = await owner.PostAsJsonAsync(
+            $"/tenants/{tenant}/knowledge/{childId}/approve",
+            new ReviewRevisionRequest(revisionId, "Reviewed"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+
         using var decided = await owner.PostAsJsonAsync(
             $"/tenants/{tenant}/projects/{seed.Project.Id.Value}/plan/proposals/{expansionId}/decide",
-            new { acceptedItemId = child.Id },
+            new { acceptedItemId = childId },
             JsonOptions);
         using var decision = await ReadOkAsync<JsonDocument>(decided, HttpStatusCode.OK);
         Assert.Equal("Accepted", decision.RootElement.GetProperty("status").GetString());
@@ -877,7 +878,7 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         using var outline = await CallToolAsync(agent, url, 3, new { name = "read_plan_outline", arguments = new { } });
         var childNode = Assert.Single(
             McpJson.Payload(outline.RootElement).GetProperty("nodes").EnumerateArray(),
-            node => node.GetProperty("itemId").GetGuid() == child.Id);
+            node => node.GetProperty("itemId").GetGuid() == childId);
         Assert.Equal(rootId, childNode.GetProperty("parentItemId").GetGuid());
     }
 
@@ -965,7 +966,11 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         Assert.Equal(revision.Id, requirement.CurrentRevisionId!.Value);
         Assert.Equal(2, await db.KnowledgeRevisions.CountAsync(row => row.KnowledgeItemId == requirement.Id));
         Assert.Equal(pinnedRevisionId, Assert.Single(await db.PlanWorkLinks.Where(row => row.ProjectId == seed.Project.Id).ToListAsync()).RevisionId.Value);
-        Assert.Equal(2, await db.KnowledgeItems.CountAsync(item => item.ProjectId == seed.Project.Id));
+
+        // The two plan items plus the unreviewed draft the expansion proposal came with.
+        Assert.Equal(3, await db.KnowledgeItems.CountAsync(item => item.ProjectId == seed.Project.Id));
+        var draftItem = await db.KnowledgeItems.SingleAsync(item => item.ProjectId == seed.Project.Id && item.Key == "checkout-child");
+        Assert.Equal(InfoState.Proposed, draftItem.State);
     }
 
     [Fact]

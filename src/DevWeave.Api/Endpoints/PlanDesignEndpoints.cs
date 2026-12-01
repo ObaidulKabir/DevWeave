@@ -69,10 +69,10 @@ public static class PlanDesignEndpoints
 
     private static async Task<IResult> ProposeAsync(Guid tenantId, Guid projectId, ProposeExpansionRequest request,
         HttpContext http, PlanDesignService service, CancellationToken ct) =>
-        await ExecuteAsync(() => service.ProposeAsync(new(tenantId), new(projectId),
+        await ExecuteAsync(() => service.ProposeWithDraftAsync(new(tenantId), new(projectId),
             AuthenticatedPrincipal.GetId(http), new(request.ParentItemId), request.Key,
             request.Title, request.TypeId, request.Rationale, ct),
-            proposal => Results.Created($"/tenants/{tenantId}/projects/{projectId}/plan/proposals/{proposal.Id.Value}", PlanDesignProjection.Proposal(proposal)));
+            result => Results.Created($"/tenants/{tenantId}/projects/{projectId}/plan/proposals/{result.Proposal.Id.Value}", PlanDesignProjection.ProposalWithDraft(result)));
 
     private static async Task<IResult> DecideAsync(Guid tenantId, Guid projectId, Guid proposalId,
         DecideExpansionRequest request, HttpContext http, PlanDesignService service, CancellationToken ct) =>

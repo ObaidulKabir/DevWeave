@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using DevWeave.Application.Abstractions;
+using DevWeave.Application.Knowledge;
 using DevWeave.Domain.Agents;
 using DevWeave.Domain.Audit;
 using DevWeave.Domain.Identity;
@@ -8,6 +9,7 @@ using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.Schema;
 
 namespace DevWeave.Application.Planning;
 
@@ -15,6 +17,15 @@ public sealed record PlanOutlineView(
     IReadOnlyList<PlanOutlineNode> Nodes,
     IReadOnlyList<PlanWorkLink> Links,
     IReadOnlyList<PlanExpansionProposal> Proposals);
+
+/// <summary>
+/// The Knowledge item created (or found) alongside an expansion proposal, so a reviewer has something to review
+/// straight away. HasContent is false when the type's schema could not be seeded from the rationale; the reviewer
+/// then adds the content before approving.
+/// </summary>
+public sealed record ExpansionDraft(KnowledgeItem Item, bool Created, bool HasContent);
+
+public sealed record ExpansionProposed(PlanExpansionProposal Proposal, ExpansionDraft Draft);
 
 public sealed class PlanDesignService(
     IPlanDesignRepository plans,
@@ -28,6 +39,10 @@ public sealed class PlanDesignService(
     IAgentCredentialRepository credentials,
     IContentInspector inspector,
     IAuditRepository audit,
+    CreateKnowledgeItem createItem,
+    AddRevision addRevision,
+    ISchemaDefinitionRepository schemas,
+    ITransactionRunner transactions,
     IUnitOfWork uow)
 {
     public async Task<PlanOutlineView> ReadAsync(TenantId tenant, ProjectId project, PrincipalId actor,
@@ -279,6 +294,17 @@ public sealed class PlanDesignService(
     }
 
     public async Task<PlanExpansionProposal> ProposeAsync(TenantId tenant, ProjectId project, PrincipalId actor,
+        KnowledgeItemId parentId, string key, string title, string typeId, string rationale, CancellationToken ct = default) =>
+        (await ProposeWithDraftAsync(tenant, project, actor, parentId, key, title, typeId, rationale, ct)).Proposal;
+
+    /// <summary>
+    /// Records an expansion proposal and, in the same transaction, the matching Knowledge item as an unreviewed draft:
+    /// same key, title and type, seeded from the rationale where the type's schema allows. Nothing is approved. The
+    /// reviewer reviews the draft, then accepts the proposal against it, so there is no step of creating the item by
+    /// hand and no dead end where nothing matches. An item that already matches is reused; one that shares the key
+    /// but differs in title or type is refused, because no matching item could ever be accepted.
+    /// </summary>
+    public async Task<ExpansionProposed> ProposeWithDraftAsync(TenantId tenant, ProjectId project, PrincipalId actor,
         KnowledgeItemId parentId, string key, string title, string typeId, string rationale, CancellationToken ct = default)
     {
         var (principal, ceiling) = await AuthorizeAsync(tenant, project, actor, write: true, review: false, ct);
@@ -303,10 +329,83 @@ public sealed class PlanDesignService(
             throw new ProhibitedContentException("Proposal was rejected by content policy.", inspection.Reasons);
         if (principal.Type == PrincipalType.AiAgent && parent.ReviewState != ReviewState.Reviewed)
             throw new ConflictException("Agents may expand only human-reviewed Knowledge.");
-        await plans.AddProposalAsync(proposal, ct);
-        await uow.SaveChangesAsync(ct);
-        return proposal;
+        ExpansionDraft? draft = null;
+        await transactions.ExecuteAsync(async innerCt =>
+        {
+            draft = await EnsureDraftAsync(tenant, project, actor, parent, proposal, innerCt);
+            await plans.AddProposalAsync(proposal, innerCt);
+            await uow.SaveChangesAsync(innerCt);
+        }, ct);
+        return new ExpansionProposed(proposal, draft!);
     }
+
+    private async Task<ExpansionDraft> EnsureDraftAsync(TenantId tenant, ProjectId project, PrincipalId actor,
+        KnowledgeItem parent, PlanExpansionProposal proposal, CancellationToken ct)
+    {
+        var existing = (await items.ListByProjectAsync(tenant, project, ct))
+            .FirstOrDefault(i => string.Equals(i.Key, proposal.Key, StringComparison.Ordinal));
+        if (existing is not null)
+        {
+            if (existing.Title != proposal.Title || existing.TypeId != proposal.TypeId)
+                throw new ConflictException(
+                    $"A Knowledge item with key '{proposal.Key}' already exists with a different title or type, so a matching item could never be accepted. " +
+                    "Use another key, or the existing item's title and type.");
+            return new ExpansionDraft(existing, Created: false, HasContent: existing.CurrentRevisionId is not null);
+        }
+
+        var schema = (await schemas.ListAsync(ct))
+            .Where(s => s.IsActive && string.Equals(s.Namespace, proposal.TypeId, StringComparison.Ordinal))
+            .OrderByDescending(s => s.Version, StringComparer.Ordinal)
+            .FirstOrDefault()
+            ?? throw new NotFoundException(
+                $"No active schema '{proposal.TypeId}' is registered, so a draft Knowledge item cannot be created for the proposal. Use a typeId from list_schemas.");
+
+        var isObject = IsObjectSchema(schema.Document);
+        var item = await createItem.ExecuteAsync(
+            tenant, project, proposal.Key, proposal.Title, parent.Classification,
+            isObject ? RepresentationKind.StructuredData : RepresentationKind.Text,
+            proposal.TypeId, schema.Version, actor, ct,
+            description: Truncate($"Draft created with an expansion proposal. Rationale: {proposal.Rationale}", 500));
+
+        var hasContent = false;
+        var seed = SchemaSeedContent.TryBuild(schema.Document, proposal.Rationale);
+        if (seed is not null)
+        {
+            try
+            {
+                await addRevision.ExecuteAsync(
+                    tenant, item.Id, 0, schema.Version, seed, actor,
+                    "Draft seeded from the expansion proposal's rationale. Edit it before approving.", null, null, ct);
+                hasContent = true;
+            }
+            catch (PayloadValidationException)
+            {
+                // The schema wants something the seed could not provide. Keep the item as an empty draft.
+            }
+            catch (ProhibitedContentException)
+            {
+                // The rationale passed the proposal's own inspection; if revision content is refused, leave no content.
+            }
+        }
+
+        return new ExpansionDraft(item, Created: true, hasContent);
+    }
+
+    private static bool IsObjectSchema(string schemaJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(schemaJson);
+            return document.RootElement.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String &&
+                   type.GetString() == "object";
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
 
     public async Task<PlanExpansionProposal> DecideAsync(TenantId tenant, ProjectId project, PrincipalId actor,
         PlanExpansionProposalId proposalId, KnowledgeItemId? acceptedItem, string? note = null, CancellationToken ct = default)

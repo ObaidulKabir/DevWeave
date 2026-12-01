@@ -123,7 +123,8 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
             .EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToHashSet();
         Assert.Contains("request_assignment", executorTools);
         Assert.DoesNotContain("propose_initial_plan", executorTools);
-        Assert.DoesNotContain("report_work_item", executorTools);
+        // An execution agent reports the work it holds (the handler refuses anything else), so it sees the tool.
+        Assert.Contains("report_work_item", executorTools);
         Assert.DoesNotContain("update_work_item_plan_state", executorTools);
     }
 

@@ -4,15 +4,19 @@ import { AgentPushCallout } from '../components/AgentPushCallout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ContentEditor } from '../components/ContentEditor';
 import { ContentView } from '../components/ContentView';
+import { KnowledgeContext } from '../components/KnowledgeContext';
+import { KnowledgeQuestions } from '../components/KnowledgeQuestions';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { RevisionDiff } from '../components/RevisionDiff';
 import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
 import { diffContent } from '../lib/content';
-import { formatWhen, shortId } from '../lib/format';
+import { formatWhen } from '../lib/format';
+import { usePrincipalLabels } from '../lib/usePrincipalLabels';
 import type {
   KnowledgeItem,
+  KnowledgeQuestion,
   KnowledgeRevision,
   PlanImportProposalSummary,
   ReviewDecision,
@@ -21,7 +25,7 @@ import type {
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 type Filter = 'review' | 'approved' | 'rejected' | 'all';
-type Tab = 'read' | 'changes' | 'history';
+type Tab = 'read' | 'changes' | 'questions' | 'history';
 
 interface SchemaChoice {
   namespace: string;
@@ -72,6 +76,10 @@ export function KnowledgePage() {
   const [reviews, setReviews] = useState<ReviewDecision[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingPlanImports, setPendingPlanImports] = useState(0);
+  const labelOf = usePrincipalLabels();
+  const [questions, setQuestions] = useState<KnowledgeQuestion[]>([]);
+  const [projectQuestions, setProjectQuestions] = useState<KnowledgeQuestion[]>([]);
+  const [askField, setAskField] = useState('');
 
   const selectedId = params.get('item');
   const selected = knowledge.find((item) => item.id === selectedId) ?? null;
@@ -97,6 +105,7 @@ export function KnowledgePage() {
     setTab('read');
     setReviewComment('');
     setTouchedReject(false);
+    setAskField('');
     setNotice(null);
   }
 
@@ -174,6 +183,62 @@ export function KnowledgePage() {
       cancelled = true;
     };
   }, [tenantId, selected?.id, selected?.currentRevisionId, selected?.state]);
+
+  // Questions: this item's thread, and the project's, which the queue uses to show where an answer is waiting.
+  const itemBase = tenantId && selected ? `/tenants/${tenantId}/knowledge/${selected.id}/questions` : null;
+  const projectQuestionsPath = tenantId && project ? `/tenants/${tenantId}/projects/${project.id}/knowledge-questions` : null;
+
+  async function loadQuestions() {
+    if (!live) return;
+    const [forItem, forProject] = await Promise.all([
+      itemBase ? apiFetch<KnowledgeQuestion[]>(itemBase).catch(() => null) : Promise.resolve(null),
+      projectQuestionsPath ? apiFetch<KnowledgeQuestion[]>(projectQuestionsPath).catch(() => null) : Promise.resolve(null),
+    ]);
+    if (forItem) setQuestions(forItem);
+    if (forProject) setProjectQuestions(forProject);
+  }
+
+  useEffect(() => {
+    if (!live) {
+      setQuestions([]);
+      setProjectQuestions([]);
+      return;
+    }
+    setQuestions([]);
+    void loadQuestions();
+    // Reload when the item changes, and when a new revision or decision may have changed what is being asked about.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, itemBase, projectQuestionsPath, selected?.currentRevisionId]);
+
+  const questionCounts = useMemo(() => {
+    const counts = new Map<string, { open: number; answered: number }>();
+    for (const q of projectQuestions) {
+      const entry = counts.get(q.knowledgeItemId) ?? { open: 0, answered: 0 };
+      if (q.status === 'Open') entry.open += 1;
+      if (q.status === 'Answered') entry.answered += 1;
+      counts.set(q.knowledgeItemId, entry);
+    }
+    return counts;
+  }, [projectQuestions]);
+  const openQuestions = questions.filter((q) => q.status === 'Open').length;
+
+  async function askQuestion(field: string, text: string): Promise<boolean> {
+    if (!itemBase) return false;
+    const created = await run(() =>
+      apiFetch<KnowledgeQuestion>(itemBase, { method: 'POST', body: JSON.stringify({ field: field || null, text }) }),
+    );
+    if (!created) return false;
+    setAskField('');
+    setNotice('Question sent. The agent answers here the next time it checks in; you can keep reviewing meanwhile.');
+    await loadQuestions();
+    return true;
+  }
+
+  async function withdrawQuestion(question: KnowledgeQuestion) {
+    if (!itemBase) return;
+    const result = await run(() => apiFetch<KnowledgeQuestion>(`${itemBase}/${question.id}/withdraw`, { method: 'POST' }));
+    if (result) await loadQuestions();
+  }
 
   const current = revisions.find((entry) => entry.id === selected?.currentRevisionId) ?? null;
   const viewed = revisions.find((entry) => entry.id === viewedId) ?? current;
@@ -392,6 +457,17 @@ export function KnowledgePage() {
                         <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--muted)]">{item.description}</p>
                       ) : null}
                       <p className="mt-0.5 text-[11px] text-[var(--muted)]">{item.typeId}</p>
+                      {questionCounts.get(item.id)?.open || questionCounts.get(item.id)?.answered ? (
+                        <p className="mt-1 text-[11px] font-semibold">
+                          {questionCounts.get(item.id)?.open ? (
+                            <span className="text-amber-800">{questionCounts.get(item.id)?.open} {questionCounts.get(item.id)?.open === 1 ? 'question' : 'questions'} waiting for the agent</span>
+                          ) : null}
+                          {questionCounts.get(item.id)?.open && questionCounts.get(item.id)?.answered ? <span className="text-[var(--muted)]"> · </span> : null}
+                          {questionCounts.get(item.id)?.answered ? (
+                            <span className="text-teal-800">{questionCounts.get(item.id)?.answered} answered</span>
+                          ) : null}
+                        </p>
+                      ) : null}
                     </button>
                   </li>
                 ))}
@@ -514,7 +590,7 @@ export function KnowledgePage() {
                         </option>
                       ))}
                     </select>
-                    {viewed ? <span className="text-[var(--muted)]">by {shortId(viewed.actor ?? viewed.sourceReference)} — “{viewed.reason}”</span> : null}
+                    {viewed ? <span className="text-[var(--muted)]">by {labelOf(viewed.actor)} — “{viewed.reason}”</span> : null}
                   </div>
                 ) : null}
                 {viewingOlder && current ? (
@@ -530,6 +606,7 @@ export function KnowledgePage() {
                   {([
                     ['read', 'Read'],
                     ['changes', baseline ? 'What changed' : 'What changed'],
+                    ['questions', openQuestions > 0 ? `Questions (${questions.length}, ${openQuestions} waiting)` : `Questions (${questions.length})`],
                     ['history', `History (${reviews.length})`],
                   ] as [Tab, string][]).map(([id, label]) => (
                     <button
@@ -550,7 +627,14 @@ export function KnowledgePage() {
                   {!viewed ? (
                     <p className="text-sm text-[var(--muted)]">This item has no content yet. Use “Edit this item” to add the first revision.</p>
                   ) : tab === 'read' ? (
-                    <ContentView raw={viewed.content} changed={changes} />
+                    <ContentView
+                      raw={viewed.content}
+                      changed={changes}
+                      onAsk={(field) => {
+                        setAskField(field);
+                        setTab('questions');
+                      }}
+                    />
                   ) : tab === 'changes' ? (
                     baseline ? (
                       <div className="space-y-4">
@@ -569,6 +653,18 @@ export function KnowledgePage() {
                     ) : (
                       <p className="text-sm text-[var(--muted)]">This is the first revision, so there is nothing earlier to compare with.</p>
                     )
+                  ) : tab === 'questions' ? (
+                    <KnowledgeQuestions
+                      item={selected}
+                      current={current}
+                      questions={questions}
+                      labelOf={labelOf}
+                      prefillField={askField}
+                      canAsk={live}
+                      busy={busy}
+                      onAsk={askQuestion}
+                      onWithdraw={withdrawQuestion}
+                    />
                   ) : reviews.length === 0 ? (
                     <p className="text-sm text-[var(--muted)]">No one has approved or rejected a revision of this item yet.</p>
                   ) : (
@@ -578,7 +674,7 @@ export function KnowledgePage() {
                           <div className="flex flex-wrap items-center gap-2">
                             <StateBadge value={entry.decision} />
                             <span className="text-sm font-semibold">Revision {entry.revisionNumber}</span>
-                            <span className="text-xs text-[var(--muted)]">by {shortId(entry.reviewerId)} · {formatWhen(entry.decidedAt)}</span>
+                            <span className="text-xs text-[var(--muted)]">by {labelOf(entry.reviewerId)} · {formatWhen(entry.decidedAt)}</span>
                           </div>
                           <p className="mt-2 text-sm">{entry.comment ?? <span className="italic text-[var(--muted)]">No comment</span>}</p>
                         </li>
@@ -587,6 +683,8 @@ export function KnowledgePage() {
                   )}
                 </div>
               </section>
+
+              <KnowledgeContext item={selected} />
 
               {current ? (
                 <section className="panel rounded-2xl p-5" aria-labelledby="decision-title">
@@ -600,6 +698,12 @@ export function KnowledgePage() {
                       Recorded with your identity, the time and your comment. If someone saves a newer revision first, your decision is refused so you never approve text you have not read.
                     </p>
                   )}
+                  {selected.state === 'Proposed' && openQuestions > 0 ? (
+                    <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
+                      {openQuestions === 1 ? '1 question you asked is' : `${openQuestions} questions you asked are`} still waiting for the agent.{' '}
+                      <button type="button" className="font-semibold underline" onClick={() => setTab('questions')}>See the questions</button>
+                    </p>
+                  ) : null}
                   <label className="mt-3 block space-y-1 text-xs font-semibold" htmlFor="review-comment">
                     <span>Comment <span className="font-normal text-[var(--muted)]">(optional to approve, required to reject)</span></span>
                     <textarea
@@ -626,6 +730,9 @@ export function KnowledgePage() {
                       }}
                     >
                       Reject…
+                    </button>
+                    <button type="button" className="btn btn-ghost" disabled={!live} onClick={() => setTab('questions')}>
+                      Ask the agent first
                     </button>
                     {nextToReview ? (
                       <button className="ml-auto text-sm font-semibold text-[var(--signal)] hover:underline" onClick={() => select(nextToReview.id)}>

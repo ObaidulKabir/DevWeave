@@ -255,6 +255,7 @@ app.MapWorkPlanningEndpoints();
 
 // Knowledge item and revision surface (SRS KNW-001..KNW-013, REV-001..REV-008, BR-004..BR-009).
 app.MapKnowledgeEndpoints();
+app.MapKnowledgeQuestionEndpoints();
 app.MapPlanDesignEndpoints();
 app.MapPlanImportEndpoints();
 

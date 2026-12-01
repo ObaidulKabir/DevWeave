@@ -186,6 +186,20 @@ A new revision clears review. `propose_plan_expansion` under that item is refuse
 
 **Human gate:** expansion review on the plan outline. **Verify** and **approve** of Work stay in Studio. There is no MCP tool for either. `Completed` is your claim, not acceptance.
 
+### C4b — Answer a reviewer's question
+
+**When:** a person asked about an item you designed before approving it. Check at the start of a session and before you go idle.
+
+**Agent:** Planning (`WriteKnowledge` to answer; `ReadKnowledge` is enough to list).
+
+1. `list_knowledge_questions` (open ones by default). Each question names the item, the field the reviewer asked about, the revision they were reading with its content, and `itemMovedOn` when a newer revision exists.
+2. `answer_knowledge_question` with plain text a person can act on: what the item means, why you chose it, and what you would change if they disagree. One answer per question.
+3. If the answer is that the design should change, say so in the answer. You cannot revise the item: the reviewer rejects it with a reason, or you raise a plan expansion proposal (C4).
+
+**Do not:** treat an answer as approval, answer a question you cannot see the content for, or answer about an item you were not cleared to read.
+
+**Human sees:** the question and your answer together on the Knowledge page, next to the revision, before they decide.
+
 ### C5 — A requirement changes while others are coding
 
 **When:** `get_work_status` returns `canProgress: false`, a lease or change set is refused (`-32009`), or the Owner locks a new baseline.
@@ -354,6 +368,9 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 | `list_codebase_targets` | List registered git-host pointers (no source) | none |
 | `register_codebase_target` | Record a git identity (`owner/name` or clean remote URL + branch + SHA). Planning only. | `provider`, `repositoryId`, `targetBranch`, `baseCommitSha` |
 | `propose_plan_expansion` | Suggest a child item for human review | `parentItemId`, `key`, `title`, `typeId`, `rationale` |
+| `propose_work_item` | Suggest one claimable unit of work against an approved outline item; a person creates it. Dependencies you name plus ones inferred from `depends_on` relations | `knowledgeItemId`, `key`, `title`, `description`, optional `dependsOn` |
+| `list_knowledge_questions` | Read the questions reviewers asked about items, with the content they read (C4b) | optional `knowledgeItemId`, `status` |
+| `answer_knowledge_question` | Answer one open question in text. Never changes the item | `questionId`, `answer` |
 | `list_schemas` | Discover active `typeId` / `schemaVersion` pairs accepted by plan import. Prefer `requirements.functional` and `requirements.nonfunctional`; `plan.*` stays valid | none |
 | `get_project_metrics` | Read authorized metrics. `work.completion_estimate` is how much work is reported complete. `closedloop.evidence_backed_completion` counts only human-verified items. The ratios are separate | none |
 | `list_relation_types` | Discover active relation codes, endpoint constraints, direction and cardinality | none |

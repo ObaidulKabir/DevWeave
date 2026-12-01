@@ -1966,6 +1966,61 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.ToTable("knowledge_items", (string)null);
                 });
 
+            modelBuilder.Entity("DevWeave.Domain.Knowledge.KnowledgeQuestion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Answer")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<DateTimeOffset?>("AnsweredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("AnsweredBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("AskedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("AskedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Field")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("KnowledgeItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RevisionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Status")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("KnowledgeItemId", "TenantId", "ProjectId");
+
+                    b.HasIndex("TenantId", "ProjectId", "Status");
+
+                    b.ToTable("knowledge_questions", (string)null);
+                });
+
             modelBuilder.Entity("DevWeave.Domain.Knowledge.KnowledgeRevision", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4236,6 +4291,16 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.HasOne("DevWeave.Domain.Identity.Tenant", null)
                         .WithMany()
                         .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DevWeave.Domain.Knowledge.KnowledgeQuestion", b =>
+                {
+                    b.HasOne("DevWeave.Domain.Knowledge.KnowledgeItem", null)
+                        .WithMany()
+                        .HasForeignKey("KnowledgeItemId", "TenantId", "ProjectId")
+                        .HasPrincipalKey("Id", "TenantId", "ProjectId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

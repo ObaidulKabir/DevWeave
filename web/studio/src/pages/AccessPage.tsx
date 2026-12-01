@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { ConnectCommands } from '../components/ConnectCommands';
+import { ConnectionCheck } from '../components/ConnectionCheck';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { createTenantApplication, slugifyKey } from '../lib/apps';

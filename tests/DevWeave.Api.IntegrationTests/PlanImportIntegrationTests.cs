@@ -123,7 +123,8 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
             .EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToHashSet();
         Assert.Contains("request_assignment", executorTools);
         Assert.DoesNotContain("propose_initial_plan", executorTools);
-        Assert.DoesNotContain("report_work_item", executorTools);
+        // An execution agent reports the work it holds (the handler refuses anything else), so it sees the tool.
+        Assert.Contains("report_work_item", executorTools);
         Assert.DoesNotContain("update_work_item_plan_state", executorTools);
     }
 
@@ -603,6 +604,70 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
     }
 
     [Fact]
+    public async Task A_proposal_comes_back_with_a_breakdown_the_agent_and_the_owner_can_both_see()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var due = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        const string decision = """{"context":"Checkout","decision":"Use the ledger"}""";
+        const string requirement = """{"description":"Checkout","acceptanceCriteria":[{"id":"AC-1","statement":"The buyer can pay"}]}""";
+
+        using var proposed = await CallToolAsync(agent, McpUrl(seed), 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = DesignGraph(suffix, due, decision, requirement),
+        });
+        var response = McpJson.Payload(proposed.RootElement);
+        var proposalId = response.GetProperty("id").GetGuid();
+
+        // The planner gets the shape of its own graph straight away: w2 depends on w1, and only w1 is linked to a requirement.
+        var breakdown = response.GetProperty("breakdown");
+        var metrics = breakdown.GetProperty("metrics");
+        Assert.Equal(2, metrics.GetProperty("workItems").GetInt32());
+        Assert.Equal(1, metrics.GetProperty("dependencyEdges").GetInt32());
+        Assert.Equal(1, metrics.GetProperty("readyAtStart").GetInt32());
+        Assert.Equal(2, metrics.GetProperty("longestChain").GetInt32());
+        Assert.Equal(1, metrics.GetProperty("requirements").GetInt32());
+        Assert.Equal(1, metrics.GetProperty("requirementsCovered").GetInt32());
+        Assert.Equal(new[] { "w1", "w2" }, breakdown.GetProperty("criticalPath").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Equal(1, breakdown.GetProperty("levels").GetProperty("w2").GetInt32());
+
+        var warnings = breakdown.GetProperty("warnings").EnumerateArray().ToList();
+        var unlinked = Assert.Single(warnings, w => w.GetProperty("code").GetString() == "work-without-requirement");
+        Assert.Equal(new[] { "w2" }, unlinked.GetProperty("refs").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Contains("propose it again", response.GetProperty("advice").GetString(), StringComparison.Ordinal);
+
+        // The owner reviewing the proposal sees the same breakdown next to the payload.
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        using var detail = await owner.GetAsync(
+            $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan-import-proposals/{proposalId}");
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        using var doc = await detail.Content.ReadFromJsonAsync<JsonDocument>();
+        var seen = doc!.RootElement.GetProperty("breakdown");
+        Assert.Equal(2, seen.GetProperty("metrics").GetProperty("workItems").GetInt32());
+        Assert.Contains(seen.GetProperty("warnings").EnumerateArray(), w => w.GetProperty("code").GetString() == "work-without-requirement");
+    }
+
+    [Fact]
+    public async Task The_propose_tool_tells_planners_how_to_break_requirements_into_a_dependency_graph()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var tools = await agent.PostAsJsonAsync(McpUrl(seed), new JsonRpcRequest("2.0", 1, McpMethods.ListTools, null));
+        using var doc = await tools.Content.ReadFromJsonAsync<JsonDocument>();
+        var description = doc!.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Single(t => t.GetProperty("name").GetString() == "propose_initial_plan")
+            .GetProperty("description").GetString()!;
+
+        Assert.Contains("dependsOnRefs", description, StringComparison.Ordinal);
+        Assert.Contains("claim_next_ready_work_item", description, StringComparison.Ordinal);
+        Assert.Contains("in parallel", description, StringComparison.Ordinal);
+        Assert.Contains("workLink from every work item", description, StringComparison.Ordinal);
+        Assert.Contains("breakdown", description, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Propose_initial_plan_refuses_invalid_design_bundles()
     {
         var seed = await SeedAsync(planning: true, execution: false);
@@ -768,44 +833,56 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
                 rationale = "Split checkout",
             },
         });
-        var expansionId = McpJson.Payload(expansion.RootElement).GetProperty("id").GetGuid();
-        Assert.Equal("Proposed", McpJson.Payload(expansion.RootElement).GetProperty("status").GetString());
+        var expansionResult = McpJson.Payload(expansion.RootElement);
+        var expansionId = expansionResult.GetProperty("id").GetGuid();
+        Assert.Equal("Proposed", expansionResult.GetProperty("status").GetString());
 
+        // The proposal came with its matching Knowledge item as an unreviewed draft, so there is no item to create by hand.
+        var draft = expansionResult.GetProperty("draft");
+        Assert.True(draft.GetProperty("created").GetBoolean());
+        Assert.True(draft.GetProperty("hasContent").GetBoolean());
+        Assert.Equal("child-module", draft.GetProperty("key").GetString());
+        Assert.Equal("Proposed", draft.GetProperty("state").GetString());
+        var childId = draft.GetProperty("itemId").GetGuid();
+
+        // Nothing is approved and the outline is unchanged: the proposal and its draft wait for a person.
         using (var held = _factory.Services.CreateScope())
         {
             var db = held.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
-            Assert.Equal(1, await db.KnowledgeItems.CountAsync(item => item.ProjectId == seed.Project.Id));
-            Assert.Equal(1, await db.PlanOutlineNodes.CountAsync(node => node.ProjectId == seed.Project.Id));
-        }
-
-        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
-        var tenant = seed.Tenant.Id.Value;
-        using var created = await owner.PostAsJsonAsync(
-            $"/tenants/{tenant}/projects/{seed.Project.Id.Value}/knowledge",
-            new CreateKnowledgeItemRequest("child-module", "Child module", Classification.Internal, RepresentationKind.Text, "doc.note", "1.0", seed.Owner.Id.Value),
-            JsonOptions);
-        var child = await ReadOkAsync<KnowledgeItemResponse>(created, HttpStatusCode.Created);
-        using var revised = await owner.PostAsJsonAsync(
-            $"/tenants/{tenant}/knowledge/{child.Id}/revisions",
-            new AddRevisionRequest(0, "1.0", """{"summary":"Split checkout"}""", seed.Owner.Id.Value, "Accepted child", null, null),
-            JsonOptions);
-        var revision = await ReadOkAsync<KnowledgeRevisionResponse>(revised, HttpStatusCode.Created);
-        using var approved = await owner.PostAsJsonAsync(
-            $"/tenants/{tenant}/knowledge/{child.Id}/approve",
-            new ReviewRevisionRequest(revision.Id, "Reviewed"),
-            JsonOptions);
-        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
-
-        using (var createdOnly = _factory.Services.CreateScope())
-        {
-            var db = createdOnly.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
             Assert.Equal(2, await db.KnowledgeItems.CountAsync(item => item.ProjectId == seed.Project.Id));
             Assert.Equal(1, await db.PlanOutlineNodes.CountAsync(node => node.ProjectId == seed.Project.Id));
         }
 
+        // The reviewer approves the draft's revision and then accepts the proposal against it.
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var tenant = seed.Tenant.Id.Value;
+        Guid revisionId;
+        using (var lookup = _factory.Services.CreateScope())
+        {
+            var db = lookup.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            revisionId = (await db.KnowledgeRevisions.SingleAsync(row => row.KnowledgeItemId == new KnowledgeItemId(childId))).Id.Value;
+        }
+
+        using var approved = await owner.PostAsJsonAsync(
+            $"/tenants/{tenant}/knowledge/{childId}/approve",
+            new ReviewRevisionRequest(revisionId, "Reviewed"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+
+        // What Studio sees once the draft is approved: the same item, reviewed, with its key, title and type unchanged,
+        // so the Plan outline can offer it for acceptance.
+        using var listed = await owner.GetAsync($"/tenants/{tenant}/projects/{seed.Project.Id.Value}/knowledge");
+        using var listing = await ReadOkAsync<JsonDocument>(listed, HttpStatusCode.OK);
+        var shown = Assert.Single(listing.RootElement.EnumerateArray(), row => row.GetProperty("id").GetGuid() == childId);
+        Assert.Equal("Reviewed", shown.GetProperty("reviewState").GetString());
+        Assert.Equal("child-module", shown.GetProperty("key").GetString());
+        Assert.Equal("Child module", shown.GetProperty("title").GetString());
+        Assert.Equal("doc.note", shown.GetProperty("typeId").GetString());
+        Assert.Equal(revisionId, shown.GetProperty("currentRevisionId").GetGuid());
+
         using var decided = await owner.PostAsJsonAsync(
             $"/tenants/{tenant}/projects/{seed.Project.Id.Value}/plan/proposals/{expansionId}/decide",
-            new { acceptedItemId = child.Id },
+            new { acceptedItemId = childId },
             JsonOptions);
         using var decision = await ReadOkAsync<JsonDocument>(decided, HttpStatusCode.OK);
         Assert.Equal("Accepted", decision.RootElement.GetProperty("status").GetString());
@@ -813,8 +890,204 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         using var outline = await CallToolAsync(agent, url, 3, new { name = "read_plan_outline", arguments = new { } });
         var childNode = Assert.Single(
             McpJson.Payload(outline.RootElement).GetProperty("nodes").EnumerateArray(),
-            node => node.GetProperty("itemId").GetGuid() == child.Id);
+            node => node.GetProperty("itemId").GetGuid() == childId);
         Assert.Equal(rootId, childNode.GetProperty("parentItemId").GetGuid());
+    }
+
+    [Fact]
+    public async Task An_agent_proposes_work_and_nothing_is_claimable_until_a_person_creates_it()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        using var plan = await CallToolAsync(agent, url, 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = DesignGraph(
+                suffix,
+                new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+                """{"context":"Checkout","decision":"Use the ledger"}""",
+                """{"description":"Checkout","acceptanceCriteria":[{"id":"AC-1","statement":"The buyer can pay"}]}""",
+                relation: "depends_on"),
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+
+        Guid decisionId, w1Id;
+        Guid decisionRevision;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            var decision = await db.KnowledgeItems.SingleAsync(i => i.ProjectId == seed.Project.Id && i.Key == $"ADR-{suffix}");
+            decisionId = decision.Id.Value;
+            decisionRevision = decision.CurrentRevisionId!.Value;
+            w1Id = (await db.WorkItems.SingleAsync(w => w.ProjectId == seed.Project.Id && w.Key == $"W1-{suffix}")).Id.Value;
+        }
+
+        // The decision depends on the requirement, and W1 delivers that requirement, so the proposal waits for W1
+        // without the agent having to say so.
+        using var proposed = await CallToolAsync(agent, url, 2, new
+        {
+            name = "propose_work_item",
+            arguments = new
+            {
+                knowledgeItemId = decisionId,
+                key = $"W3-{suffix}",
+                title = "Wire the ledger",
+                description = "Connect checkout to the ledger. Acceptance: a paid order appears in the ledger.",
+            },
+        });
+        var result = McpJson.Payload(proposed.RootElement);
+        var proposalId = result.GetProperty("id").GetGuid();
+        Assert.Equal("Proposed", result.GetProperty("status").GetString());
+        Assert.Equal(w1Id, Assert.Single(result.GetProperty("dependsOn").GetProperty("inferredFromGraph").EnumerateArray()).GetGuid());
+        Assert.Empty(result.GetProperty("dependsOn").GetProperty("named").EnumerateArray());
+
+        // Nothing exists as work yet, and the same key cannot be proposed twice.
+        using (var held = _factory.Services.CreateScope())
+        {
+            var db = held.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            Assert.False(await db.WorkItems.AnyAsync(w => w.ProjectId == seed.Project.Id && w.Key == $"W3-{suffix}"));
+        }
+        await AssertRefusedAsync(agent, url, 3, new
+        {
+            knowledgeItemId = decisionId, key = $"W3-{suffix}", title = "Again", description = "Again",
+        }, -32009, "conflict", "already waiting", "propose_work_item");
+
+        // The proposer cannot decide its own proposal; the owner can, and accepting creates linked, wired work.
+        var tenant = seed.Tenant.Id.Value;
+        var basePath = $"/tenants/{tenant}/projects/{seed.Project.Id.Value}/plan/work-proposals";
+        using (var listed = await owner.GetAsync(basePath))
+        {
+            using var list = await ReadOkAsync<JsonDocument>(listed, HttpStatusCode.OK);
+            Assert.Equal(proposalId, Assert.Single(list.RootElement.EnumerateArray()).GetProperty("id").GetGuid());
+        }
+        using var accepted = await owner.PostAsJsonAsync($"{basePath}/{proposalId}/decide", new { accept = true, note = "Looks right" }, JsonOptions);
+        using var decision2 = await ReadOkAsync<JsonDocument>(accepted, HttpStatusCode.OK);
+        Assert.Equal("Accepted", decision2.RootElement.GetProperty("proposal").GetProperty("status").GetString());
+        var createdId = decision2.RootElement.GetProperty("workItemId").GetGuid();
+
+        using (var after = _factory.Services.CreateScope())
+        {
+            var db = after.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            var created = await db.WorkItems.SingleAsync(w => w.Id == new WorkItemId(createdId));
+            Assert.Equal($"W3-{suffix}", created.Key);
+            var edge = Assert.Single(await db.WorkItemDependencies.Where(d => d.WorkItemId == created.Id).ToListAsync());
+            Assert.Equal(w1Id, edge.DependsOnId.Value);
+            var link = Assert.Single(await db.PlanWorkLinks.Where(l => l.WorkItemId == created.Id).ToListAsync());
+            Assert.Equal(decisionId, link.KnowledgeItemId.Value);
+            Assert.Equal(decisionRevision, link.RevisionId.Value);
+        }
+
+        // It is decided once.
+        using var again = await owner.PostAsJsonAsync($"{basePath}/{proposalId}/decide", new { accept = true }, JsonOptions);
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_work_proposal_can_be_rejected_and_needs_a_reviewed_item()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+        using var plan = await CallToolAsync(agent, url, 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = Core($"work-{Guid.NewGuid():N}", new[] { Note("root", content: """{"summary":"Checkout"}""") },
+                new object[] { new { itemRef = "root", parentRef = (string?)null, position = 0 } }),
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+        Guid rootId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            rootId = (await db.PlanOutlineNodes.SingleAsync(n => n.ProjectId == seed.Project.Id)).ItemId.Value;
+        }
+
+        // An unknown dependency is refused before anything is filed.
+        await AssertRefusedAsync(agent, url, 2, new
+        {
+            knowledgeItemId = rootId, key = "W-X", title = "X", description = "X", dependsOn = new[] { Guid.NewGuid() },
+        }, -32004, "not-found", "Dependency", "propose_work_item");
+
+        using var proposed = await CallToolAsync(agent, url, 3, new
+        {
+            name = "propose_work_item",
+            arguments = new { knowledgeItemId = rootId, key = "W-OK", title = "Build it", description = "Build the checkout module." },
+        });
+        var proposalId = McpJson.Payload(proposed.RootElement).GetProperty("id").GetGuid();
+
+        var basePath = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan/work-proposals";
+        using var rejected = await owner.PostAsJsonAsync($"{basePath}/{proposalId}/decide", new { accept = false, note = "Too broad" }, JsonOptions);
+        using var body = await ReadOkAsync<JsonDocument>(rejected, HttpStatusCode.OK);
+        Assert.Equal("Rejected", body.RootElement.GetProperty("proposal").GetProperty("status").GetString());
+        Assert.Equal("Too broad", body.RootElement.GetProperty("proposal").GetProperty("decisionNote").GetString());
+        Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("workItemId").ValueKind);
+
+        using var db2 = _factory.Services.CreateScope();
+        Assert.False(await db2.ServiceProvider.GetRequiredService<DevWeaveDbContext>().WorkItems.AnyAsync(w => w.Key == "W-OK"));
+    }
+
+    [Fact]
+    public async Task Work_proposals_are_refused_once_the_requirement_moves_and_nobody_reviews_their_own()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+        using var plan = await CallToolAsync(agent, url, 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = Core($"edge-{Guid.NewGuid():N}", new[] { Note("root", content: """{"summary":"Checkout"}""") },
+                new object[] { new { itemRef = "root", parentRef = (string?)null, position = 0 } }),
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+        Guid rootId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            rootId = (await db.PlanOutlineNodes.SingleAsync(n => n.ProjectId == seed.Project.Id)).ItemId.Value;
+        }
+
+        var basePath = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan/work-proposals";
+        using var agentProposal = await CallToolAsync(agent, url, 2, new
+        {
+            name = "propose_work_item",
+            arguments = new { knowledgeItemId = rootId, key = "W-AGENT", title = "Agent work", description = "Build the module." },
+        });
+        var agentProposalId = McpJson.Payload(agentProposal.RootElement).GetProperty("id").GetGuid();
+
+        // A person can propose too, but cannot be the one to decide it.
+        using var ownProposal = await owner.PostAsJsonAsync(basePath,
+            new { knowledgeItemId = rootId, key = "W-OWN", title = "Own work", description = "Do it myself." }, JsonOptions);
+        using var ownBody = await ReadOkAsync<JsonDocument>(ownProposal, HttpStatusCode.Created);
+        var ownId = ownBody.RootElement.GetProperty("id").GetGuid();
+        using var selfDecision = await owner.PostAsJsonAsync($"{basePath}/{ownId}/decide", new { accept = true }, JsonOptions);
+        Assert.Equal(HttpStatusCode.Conflict, selfDecision.StatusCode);
+
+        // The owner revises the requirement: the work was written against older content.
+        using var revised = await owner.PostAsJsonAsync(
+            $"/tenants/{seed.Tenant.Id.Value}/knowledge/{rootId}/revisions",
+            new AddRevisionRequest(1, "1.0", """{"summary":"Checkout, revised"}""", seed.Owner.Id.Value, "Tighten", null, null),
+            JsonOptions);
+        var revision = await ReadOkAsync<KnowledgeRevisionResponse>(revised, HttpStatusCode.Created);
+
+        // Nothing new can be proposed against unreviewed content, and the old proposal can only be rejected.
+        await AssertRefusedAsync(agent, url, 3, new
+        {
+            knowledgeItemId = rootId, key = "W-NEW", title = "New", description = "New work.",
+        }, -32009, "conflict", "human-reviewed", "propose_work_item");
+
+        using (var approvedRevision = await owner.PostAsJsonAsync(
+            $"/tenants/{seed.Tenant.Id.Value}/knowledge/{rootId}/approve", new ReviewRevisionRequest(revision.Id, "Reviewed")))
+            Assert.Equal(HttpStatusCode.OK, approvedRevision.StatusCode);
+        using var stale = await owner.PostAsJsonAsync($"{basePath}/{agentProposalId}/decide", new { accept = true }, JsonOptions);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var rejected = await owner.PostAsJsonAsync($"{basePath}/{agentProposalId}/decide",
+            new { accept = false, note = "Superseded by the revision" }, JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
     }
 
     [Fact]
@@ -901,7 +1174,11 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         Assert.Equal(revision.Id, requirement.CurrentRevisionId!.Value);
         Assert.Equal(2, await db.KnowledgeRevisions.CountAsync(row => row.KnowledgeItemId == requirement.Id));
         Assert.Equal(pinnedRevisionId, Assert.Single(await db.PlanWorkLinks.Where(row => row.ProjectId == seed.Project.Id).ToListAsync()).RevisionId.Value);
-        Assert.Equal(2, await db.KnowledgeItems.CountAsync(item => item.ProjectId == seed.Project.Id));
+
+        // The two plan items plus the unreviewed draft the expansion proposal came with.
+        Assert.Equal(3, await db.KnowledgeItems.CountAsync(item => item.ProjectId == seed.Project.Id));
+        var draftItem = await db.KnowledgeItems.SingleAsync(item => item.ProjectId == seed.Project.Id && item.Key == "checkout-child");
+        Assert.Equal(InfoState.Proposed, draftItem.State);
     }
 
     [Fact]
@@ -1203,7 +1480,7 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         return (await response.Content.ReadFromJsonAsync<T>(JsonOptions))!;
     }
 
-    private static object DesignGraph(string suffix, DateTimeOffset due, string decision, string requirement) => new
+    private static object DesignGraph(string suffix, DateTimeOffset due, string decision, string requirement, string relation = "satisfies") => new
     {
         idempotencyKey = $"design-{suffix}",
         requireEmptyProject = true,
@@ -1241,7 +1518,7 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         },
         relations = new object[]
         {
-            new { sourceRef = "adr", targetRef = "req", relationTypeCode = "satisfies" },
+            new { sourceRef = "adr", targetRef = "req", relationTypeCode = relation },
         },
         milestones = new object[]
         {

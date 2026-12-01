@@ -57,6 +57,8 @@ public static class DependencyInjection
         services.AddScoped<ReplanWork>();
         services.AddScoped<ListWorkItems>();
         services.AddScoped<TransitionWorkItem>();
+        services.AddSingleton(WorkClaimPolicy.Default);
+        services.AddScoped<ClaimNextReadyWorkItem>();
         services.AddScoped<ListWorkItemTransitions>();
 
         services.AddScoped<CreateKnowledgeItem>();
@@ -143,6 +145,8 @@ public static class DependencyInjection
         services.AddScoped<VerifyAgentCredential>();
         services.AddScoped<AuthenticateAgent>();
         services.AddScoped<DiagnoseAgentCredential>();
+        services.AddScoped<CheckAgentConnection>();
+        services.AddScoped<ConnectAgent>();
         services.AddScoped<GrantAgentCapability>();
         services.AddScoped<ApproveAgentGrant>();
         services.AddScoped<RevokeAgentGrant>();

@@ -31,6 +31,41 @@ public static class PlanDesignProjection
         link.CreatedAt,
     };
 
+    /// <summary>
+    /// The proposal plus the draft Knowledge item created with it: where to review it and what is still missing.
+    /// </summary>
+    public static object ProposalWithDraft(ExpansionProposed result)
+    {
+        var item = result.Draft.Item;
+        return new
+        {
+            id = result.Proposal.Id.Value,
+            parentItemId = result.Proposal.ParentItemId.Value,
+            result.Proposal.Key,
+            result.Proposal.Title,
+            result.Proposal.TypeId,
+            result.Proposal.Rationale,
+            proposedBy = result.Proposal.ProposedBy.Value,
+            status = result.Proposal.Status.ToString(),
+            resolvedItemId = result.Proposal.ResolvedItemId?.Value,
+            reviewedBy = result.Proposal.ReviewedBy?.Value,
+            result.Proposal.ReviewedAt,
+            decisionNote = result.Proposal.DecisionNote,
+            draft = new
+            {
+                itemId = item.Id.Value,
+                key = item.Key,
+                created = result.Draft.Created,
+                hasContent = result.Draft.HasContent,
+                state = item.State.ToString(),
+                reviewState = item.ReviewState.ToString(),
+                next = result.Draft.HasContent
+                    ? "A human reviews and approves this draft on the Knowledge page, then accepts the proposal against it on Plan outline."
+                    : "The draft has no content yet: add a revision on the Knowledge page, have it reviewed, then accept the proposal against it.",
+            },
+        };
+    }
+
     public static object Proposal(PlanExpansionProposal proposal) => new
     {
         id = proposal.Id.Value,
@@ -44,5 +79,41 @@ public static class PlanDesignProjection
         resolvedItemId = proposal.ResolvedItemId?.Value,
         reviewedBy = proposal.ReviewedBy?.Value,
         proposal.ReviewedAt,
+        decisionNote = proposal.DecisionNote,
+    };
+
+    public static object WorkProposal(WorkItemProposal proposal) => new
+    {
+        id = proposal.Id.Value,
+        knowledgeItemId = proposal.KnowledgeItemId.Value,
+        revisionId = proposal.RevisionId.Value,
+        proposal.Key,
+        proposal.Title,
+        proposal.Description,
+        dependsOnWorkItemIds = proposal.DependsOnWorkItemIds,
+        proposedBy = proposal.ProposedBy.Value,
+        proposal.ProposedAt,
+        status = proposal.Status.ToString(),
+        resolvedWorkItemId = proposal.ResolvedWorkItemId?.Value,
+        reviewedBy = proposal.ReviewedBy?.Value,
+        proposal.ReviewedAt,
+        decisionNote = proposal.DecisionNote,
+    };
+
+    /// <summary>A filed work proposal with the dependencies split by where they came from.</summary>
+    public static object WorkProposed(WorkProposed result) => new
+    {
+        id = result.Proposal.Id.Value,
+        knowledgeItemId = result.Proposal.KnowledgeItemId.Value,
+        revisionId = result.Proposal.RevisionId.Value,
+        result.Proposal.Key,
+        result.Proposal.Title,
+        status = result.Proposal.Status.ToString(),
+        dependsOn = new
+        {
+            named = result.NamedDependencies.Select(id => id.Value).ToArray(),
+            inferredFromGraph = result.InferredDependencies.Select(id => id.Value).ToArray(),
+        },
+        next = "A person reviews this on the Work page and creates the work item; until then nothing is claimable.",
     };
 }

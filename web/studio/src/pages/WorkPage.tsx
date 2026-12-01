@@ -2,24 +2,73 @@ import { FormEvent, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { DesignChangeGate } from '../components/DesignChangeGate';
+import { ItemPicker } from '../components/ItemPicker';
 import { EmptyState, Panel, Row } from '../components/Panel';
+import { WorkProposalsPanel } from '../components/WorkProposalsPanel';
 import { StateBadge } from '../components/StateBadge';
 import { MetaLine } from '../components/MetaLine';
 import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
-import type { Milestone, WorkItem } from '../lib/types';
+import { shortId } from '../lib/format';
+import type { Milestone, WorkClaim, WorkItem } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
+
+/** One plain sentence for a claim: who has it, what they promised, and what happens next. */
+function claimSummary(claim?: WorkClaim): string {
+  if (!claim || claim.state === 'None') return 'Not claimed';
+  const by = claim.expectedFinishBy ? new Date(claim.expectedFinishBy).toLocaleString() : null;
+  const holder = claim.holderId ? `Held by ${shortId(claim.holderId)}` : 'Held';
+  const promise = by ? `, promised to finish by ${by}` : '';
+  switch (claim.state) {
+    case 'Held':
+      return `${holder}${promise}.`;
+    case 'Overdue':
+      return `${holder}${promise}; ${claim.overdueMinutes ?? 0} min past that. Another agent takes it over if it runs further over.`;
+    case 'Stale':
+      return `${holder}${promise}; ${claim.overdueMinutes ?? claim.idleMinutes ?? 0} min past. The next agent that asks for work takes it over.`;
+    default:
+      return `${holder}${promise}. No progress for too long${claim.reclaimCount > 0 ? ` after ${claim.reclaimCount} takeover(s)` : ''}: release it to the pool or decide what to do.`;
+  }
+}
 
 export function WorkPage() {
   const {
-    tenantId, project, live, busy, run, milestones, workItems, setMilestones, setWorkItems, channels,
+    tenantId, project, live, busy, run, milestones, workItems, setMilestones, setWorkItems, channels, knowledge, outline, refresh,
   } = useWorkspace();
   const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
   const [milestoneForm, setMilestoneForm] = useState({ key: '', title: '' });
   const [workForm, setWorkForm] = useState({ key: '', title: '', description: '' });
   const [milestoneId, setMilestoneId] = useState('');
   const [dependencyId, setDependencyId] = useState('');
+  const [basisId, setBasisId] = useState('');
+  // Only a reviewed item that is part of the outline can back work: the same rule the revision-pinned link enforces.
+  const basisItems = useMemo(
+    () => knowledge
+      .filter((item) => item.currentRevisionId && item.reviewState === 'Reviewed' && outline.nodes.some((node) => node.itemId === item.id))
+      .map((item) => ({ id: item.id, label: `${item.key} · ${item.title}` })),
+    [knowledge, outline.nodes],
+  );
+  const basis = knowledge.find((item) => item.id === basisId);
+
+  // Picking an item fills what is still empty, so the reviewer starts from the approved wording instead of retyping it.
+  function chooseBasis(id: string) {
+    setBasisId(id);
+    const item = knowledge.find((entry) => entry.id === id);
+    if (!item) return;
+    setWorkForm((form) => ({
+      key: form.key || `${item.key}-WORK`,
+      title: form.title || `Implement ${item.title}`,
+      description: form.description
+        || [
+          `Delivers ${item.key} · ${item.title} (revision ${item.currentRevisionNumber}).`,
+          item.description?.trim() || null,
+          'Acceptance: the reviewed revision is met and its checks pass.',
+        ].filter(Boolean).join(String.fromCharCode(10, 10)),
+    }));
+  }
   const [reportTarget, setReportTarget] = useState<WorkItem | null>(null);
+  const [releaseTarget, setReleaseTarget] = useState<WorkItem | null>(null);
 
   async function createMilestone(event: FormEvent) {
     event.preventDefault();
@@ -58,6 +107,35 @@ export function WorkPage() {
       setWorkItems((current) => [created, ...current]);
       setWorkForm({ key: '', title: '', description: '' });
       setDependencyId('');
+      // Record the enforced, revision-pinned link, so a later change to the requirement flags this work for review.
+      if (basis?.currentRevisionId) {
+        const linked = await run(() =>
+          apiFetch(`/tenants/${tenantId}/projects/${project.id}/plan/work-links`, {
+            method: 'POST',
+            body: JSON.stringify({ workItemId: created.id, knowledgeItemId: basis.id, revisionId: basis.currentRevisionId }),
+          }),
+        );
+        if (linked) await refresh();
+      }
+      setBasisId('');
+    }
+  }
+
+  async function releaseClaim() {
+    if (!tenantId || !project || !releaseTarget) return;
+    const target = releaseTarget;
+    const result = await run(() =>
+      apiFetch<{ item: WorkItem }>(`/tenants/${tenantId}/projects/${project.id}/work-items/${target.id}/release`, {
+        method: 'POST',
+        body: JSON.stringify({
+          reason: `Released from Owner Studio (${claimSummary(target.claim)})`,
+          expectedVersion: target.version ?? 1,
+        }),
+      }),
+    );
+    setReleaseTarget(null);
+    if (result?.item) {
+      setWorkItems((current) => current.map((item) => (item.id === result.item.id ? result.item : item)));
     }
   }
 
@@ -99,6 +177,7 @@ export function WorkPage() {
         </Link>
       </section>
       <AgentPushCallout pendingPlanImports={0} channelMessageCount={postedMessages} />
+      <WorkProposalsPanel />
       <div className="grid gap-6 xl:grid-cols-2">
       <Panel title="Milestones" subtitle="Group work around a meaningful delivery outcome, such as an MVP release.">
         {milestones.length === 0 ? <EmptyState label="No milestones yet." /> : (
@@ -113,6 +192,7 @@ export function WorkPage() {
             ))}
           </div>
         )}
+<DesignChangeGate title="Change the design yourself: add a milestone" summary="Agents plan the milestones and push them with the plan. Open this only to add one you decide on.">
         <form onSubmit={createMilestone} className="space-y-3 border-t border-[var(--line)] p-5">
           <h3 className="text-sm font-semibold">Create a milestone</h3>
           <label className="block space-y-1 text-xs font-semibold" htmlFor="milestone-key">
@@ -125,6 +205,7 @@ export function WorkPage() {
           </label>
           <button className="btn btn-primary" disabled={!live || busy}>Create milestone</button>
         </form>
+</DesignChangeGate>
       </Panel>
 
       <Panel title="Work board" subtitle="Each badge describes a different question: planned, reported, verified and approved.">
@@ -148,13 +229,42 @@ export function WorkPage() {
                   <StateBadge label="verify" value={item.verificationState} />
                   <StateBadge label="approve" value={item.approvalState} />
                 </div>
+                {item.claim && item.claim.state !== 'None' ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--mist)]/40 px-3 py-2 text-xs">
+                    <StateBadge label="claim" value={item.claim.state} />
+                    <span className="min-w-0 flex-1 text-[var(--ink-soft)]">{claimSummary(item.claim)}</span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost px-2 py-1 text-xs"
+                      disabled={!live || busy}
+                      onClick={() => setReleaseTarget(item)}
+                    >
+                      Release to pool
+                    </button>
+                  </div>
+                ) : null}
                 <MetaLine revision={item.version} updatedAt={item.updatedAt} verification={item.verificationState} />
               </div>
             ))}
           </div>
         )}
+<DesignChangeGate title="Change the design yourself: add a work item" summary="Agents break the requirements into work and push it with the plan. Open this only to add an item you decide on.">
         <form onSubmit={createWork} className="space-y-3 border-t border-[var(--line)] p-5">
           <h3 className="text-sm font-semibold">Create a work item</h3>
+          <ItemPicker
+            label="Start from a reviewed Knowledge item (optional)"
+            items={basisItems}
+            value={basisId}
+            onChange={chooseBasis}
+            emptyLabel="Not based on Knowledge"
+            placeholder="Search by key or title"
+            disabled={!live}
+          />
+          {basis ? (
+            <p className="text-xs text-[var(--muted)]">
+              The work will be linked to {basis.key} revision {basis.currentRevisionNumber}. If that requirement changes later, this work is flagged for review.
+            </p>
+          ) : null}
           <label className="block space-y-1 text-xs font-semibold" htmlFor="work-key">
             <span>Work key</span>
             <input id="work-key" required className="field" placeholder="TB-01" value={workForm.key} onChange={(e) => setWorkForm({ ...workForm, key: e.target.value })} />
@@ -182,13 +292,32 @@ export function WorkPage() {
             </select>
           </label>
           <p className="text-xs leading-relaxed text-[var(--muted)]">
-            The description records supporting knowledge for review; this form does not create an enforced link to knowledge.
-            Additional dependency and state actions are available through the work-planning API.
+            {basis
+              ? 'The link to the chosen Knowledge revision is recorded when you create the item.'
+              : 'Without a Knowledge item above, the description is the only record of why this work exists.'}
+            {' '}Additional dependency and state actions are available through the work-planning API.
           </p>
           <button className="btn btn-primary" disabled={!live || busy}>Create work item</button>
         </form>
+</DesignChangeGate>
       </Panel>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(releaseTarget)}
+        title="Release this work to the pool?"
+        body={
+          <>
+            The agent working on <strong>{releaseTarget?.key}</strong> loses the claim, the item goes back to
+            NotStarted, and any agent can take it. Use this when the agent has stopped making progress.
+          </>
+        }
+        confirmLabel="Release to pool"
+        danger
+        busy={busy}
+        onCancel={() => setReleaseTarget(null)}
+        onConfirm={releaseClaim}
+      />
 
       <ConfirmDialog
         open={Boolean(reportTarget)}

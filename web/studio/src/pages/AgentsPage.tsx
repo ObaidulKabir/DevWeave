@@ -8,6 +8,7 @@ import { StateBadge } from '../components/StateBadge';
 import { ApiError, apiFetch, publicApiOrigin } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import type {
+  AgentConnected,
   AgentCredential,
   AgentCredentialIssued,
   AgentGrant,
@@ -301,6 +302,30 @@ export function AgentsPage() {
         body: JSON.stringify({ principalId: agentId, role: 'Member' }),
       }).catch(() => undefined); // already a project member
     }
+  }
+
+  /**
+   * One click per role: connects an agent to the current application with that preset and issues its key. The agent's
+   * address is generated, and an agent that already has it is reused, so there is nothing to type or to duplicate.
+   */
+  function connectPreset(preset: 'Planning' | 'Execution' | 'Combined') {
+    if (!project) return;
+    const email = `mcp-${slugifyKey(project.key) || 'app'}-${preset.toLowerCase()}@agents.devweave.local`;
+    const existing = records.find((record) => record.agent.email.toLowerCase() === email);
+    void act(async () => {
+      const connected = await apiFetch<AgentConnected>(`${base}/agents/connect`, {
+        method: 'POST',
+        body: JSON.stringify({
+          agentId: existing?.agent.id ?? null,
+          newAgentEmail: existing ? null : email,
+          projectId: project.id,
+          preset,
+        }),
+      });
+      setIssued(connected.credential);
+      setCopied(false);
+      setSelectedId(connected.agent.id);
+    }, `${preset} agent connected to ${project.name}. Copy its key now: it is shown only once.`);
   }
 
   function registerAgent(event: FormEvent) {
@@ -663,7 +688,37 @@ export function AgentsPage() {
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
         <Panel title="Agents" subtitle={`${visible.length} of ${enriched.length} shown`}>
-          <form onSubmit={registerAgent} className="space-y-2 border-b border-[var(--line)] px-5 py-4">
+          <div className="space-y-3 border-b border-[var(--line)] px-5 py-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Connect an agent</p>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                One click creates the agent, approves its access to {project ? project.name : 'the application'} and issues a key to paste into its MCP client.
+              </p>
+            </div>
+            <div className="grid gap-2">
+              {([
+                ['Planning', 'Planning agent', 'Designs knowledge, relations and work from your requirements.'],
+                ['Execution', 'Execution agent', 'Takes ready work in dependency order and builds it.'],
+                ['Combined', 'Solo agent', 'Does both, for a single agent or a pilot.'],
+              ] as const).map(([preset, label, hint]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className="btn btn-ghost flex flex-col items-start gap-0.5 text-left"
+                  disabled={disabled || !project}
+                  onClick={() => connectPreset(preset)}
+                >
+                  <span className="text-sm font-semibold">{label}</span>
+                  <span className="text-xs font-normal text-[var(--muted)]">{hint}</span>
+                </button>
+              ))}
+            </div>
+            {!project ? <p className="text-xs text-amber-800">Create or select an application first.</p> : null}
+          </div>
+
+          <details className="border-b border-[var(--line)]">
+          <summary className="cursor-pointer px-5 py-3 text-xs font-semibold text-[var(--muted)]">Register an agent by email instead</summary>
+          <form onSubmit={registerAgent} className="space-y-2 px-5 pb-4">
             <label htmlFor="new-agent-email" className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
               Register agent
             </label>
@@ -683,6 +738,7 @@ export function AgentsPage() {
               </button>
             </div>
           </form>
+          </details>
 
           <div className="space-y-2 border-b border-[var(--line)] px-5 py-3">
             <input
@@ -943,6 +999,13 @@ export function AgentsPage() {
                   API keys
                 </SectionTitle>
                 {issued && issued.agentId === selected.agent.id ? issuedSecretPanel : null}
+                <ConnectionCheck
+                  tenantId={tenantId}
+                  agentId={selected.agent.id}
+                  projectId={project?.id}
+                  projectName={project?.name}
+                  live={live}
+                />
                 {selected.credentials.length === 0 ? (
                   <p className="text-sm text-[var(--muted)]">No keys. Issue one so a runtime can exchange it for a bearer token.</p>
                 ) : (

@@ -36,6 +36,8 @@ public sealed class McpServer
     private readonly PlanImportService _planImport;
     private readonly ListWorkItems _listWorkItems;
     private readonly TransitionWorkItem _transitionWorkItem;
+    private readonly ClaimNextReadyWorkItem _claimNextReadyWorkItem;
+    private readonly WorkClaimPolicy _claimPolicy;
     private readonly SpecificationService _specs;
     private readonly IAgentGrantRepository _grants;
     private readonly ICoordinationRepository _coordination;
@@ -61,6 +63,8 @@ public sealed class McpServer
         PlanImportService planImport,
         ListWorkItems listWorkItems,
         TransitionWorkItem transitionWorkItem,
+        ClaimNextReadyWorkItem claimNextReadyWorkItem,
+        WorkClaimPolicy claimPolicy,
         SpecificationService specs,
         IAgentGrantRepository grants,
         ICoordinationRepository coordination,
@@ -82,6 +86,8 @@ public sealed class McpServer
         _planImport = planImport;
         _listWorkItems = listWorkItems;
         _transitionWorkItem = transitionWorkItem;
+        _claimNextReadyWorkItem = claimNextReadyWorkItem;
+        _claimPolicy = claimPolicy;
         _specs = specs;
         _grants = grants;
         _coordination = coordination;
@@ -383,12 +389,16 @@ public sealed class McpServer
             new[] { "baselineId" }),
         NamedTool("read_plan_outline", "Read the published project outline, revision-pinned Work links, and your own proposals within your ReadKnowledge grant and classification ceiling. Items above the ceiling are omitted (not errored). A newer requirement revision does not move a work link; the link stays on the previous revision until a human re-pins it. If the outline is empty, submit design with propose_initial_plan — do not post it on Coordination.",
             new { }, Array.Empty<string>()),
-        NamedTool("propose_plan_expansion", "Submit a child Knowledge idea under an already published parent for human review on Plan outline. Does not create or approve an item, and does not revise the parent. Refused while the parent's current revision is not human-reviewed. Use propose_initial_plan instead when the project outline is empty. Requires WriteKnowledge grant within your classification ceiling",
+        NamedTool("propose_plan_expansion", "Submit a child Knowledge idea under an already published parent for human review on Plan outline. The call also creates the matching Knowledge item as an unreviewed draft (same key, title and typeId, with content seeded from your rationale where the type's schema allows), so a person can review it straight away on the Knowledge page and then accept the proposal against it; the response's draft says where it is and what is missing. Nothing is approved, and the parent is not revised. The typeId must be an active schema from list_schemas, and the key must not already belong to an item with a different title or type. Refused while the parent's current revision is not human-reviewed. Use propose_initial_plan instead when the project outline is empty. Requires WriteKnowledge grant within your classification ceiling",
             new { parentItemId = UuidProp(), key = StringProp(), title = StringProp(), typeId = StringProp(), rationale = StringProp() },
             new[] { "parentItemId", "key", "title", "typeId", "rationale" }),
+        NamedTool("propose_work_item", "Propose one unit of claimable work against a published, human-reviewed outline item, for a person to create from the Work page. Nothing becomes work or claimable until they accept it; accepting creates the work item, pins it to the revision you wrote against and wires its dependencies in one step. Use read_plan_outline for the outline items and list_work_items for existing work. dependsOn lists work item ids this one must wait for; the control plane also adds the work already linked to items your item depends on (depends_on relations), and the response shows which dependencies you named and which were inferred. Size the work so one agent can finish and check it in a sitting (1-4 hours), with acceptance checks in the description. Refused if the item is not reviewed, the work key already exists or is already proposed, or a dependency is unknown. If the requirement is revised before a person decides, the proposal can only be rejected and you propose again. Requires WriteKnowledge grant within your classification ceiling",
+            new { knowledgeItemId = UuidProp(), key = StringProp(), title = StringProp(), description = StringProp(), dependsOn = new { type = "array", items = UuidProp() } },
+            new[] { "knowledgeItemId", "key", "title", "description" }),
         NamedTool("propose_initial_plan",
             "Publish a Knowledge/outline/Relations/Work bundle for Owner approval. This is the only MCP path that can populate those Studio tabs. send_project_message never creates plan records. " +
             "Procedure: call read_plan_outline (empty tree => import here, including an existing git product DevWeave has not recorded); call list_schemas and copy typeId/schemaVersion (if schemas is empty, stop — the Owner must publish schemas); call list_relation_types for relationTypeCode if you include relations (endpoints must be knowledge refs, not file paths); call this tool; then tell the Owner to open Studio → Plan import → Approve and materialize. An empty outline can still hide an existing knowledge key; that key is refused. Success returns id with status Proposed. You cannot approve your own proposal. Proposal status is Proposed, Approved, or Rejected — there is no Done. Default requireEmptyProject is true. A project has one outline root, so false does not add another tree or edit an existing requirement. A changed requirement is a new human revision; this tool has no revision field, and work links stay on the previous revision. Work items have no status field; they materialize as Planned / NotStarted. After approval, record how much of an existing build is finished with report_work_item (done, InProgress, or NotStarted) and read work.completion_estimate from get_project_metrics. That estimate is not verification. " +
+            "Break the requirements down properly before you propose, because agents will later take the work with claim_next_ready_work_item in dependency order: one work item per piece an agent can finish and check in a sitting (aim for 1-4 hours, never above the 8-hour claim limit); a description that says what is delivered and how it is verified; dependsOnRefs wherever one item truly needs another finished first, and none where it does not, so independent items can run in parallel; a workLink from every work item to the requirement it delivers; and work for every requirement. The response includes a breakdown (items ready at the start, longest chain, critical path, requirement coverage) with advisory warnings: fix what you can and propose again under a new idempotencyKey. " +
             "Each knowledge item needs ref, key, title, typeId, schemaVersion, classification (Public|Internal|Confidential|Restricted within your ceiling), representationKind (Text|StructuredData|Diagram|Chart|Document|Media|ExternalReference; never SourceCode), content, and reason. Outline needs exactly one root with parentRef null; every itemRef is a knowledge ref. Work priority is Low|Normal|High|Critical. workLinks.knowledgeRef must be in the outline. Optional codebaseTargets[] record git-host identity only (provider, repositoryId, targetBranch, baseCommitSha). Requires WriteKnowledge on a Planning agent.",
             new
             {
@@ -503,7 +513,7 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("list_work_items", "List this project's Work items with independent planned, reported, verification, and approval states. Use after Owner Plan import. A newly imported item is Planned / NotStarted / Unverified / Pending even when the git slice already exists; reportedState becomes Completed only after report_work_item done. ReadKnowledge. Verify and approve are not MCP tools — humans do those in Studio.",
             new { }, Array.Empty<string>()),
-        NamedTool("report_work_item", "Planning agent claim of Work item progress (reported state). Does not verify or approve. After an existing build is imported, call this once per work item: done when that slice already exists in git, InProgress when it is partial, and omit the call to leave NotStarted. Pass workItemId or key from list_work_items. state: NotStarted, InProgress, Blocked, Completed, Failed; aliases done=Completed and not-done=reopen or leave unfinished. There is no Done value. Legal jumps: NotStarted→InProgress|Blocked|Completed|Failed; InProgress/Blocked→Blocked|Completed|Failed|InProgress; Completed/Failed→InProgress only. Optional expectedVersion (defaults to current). Requires WriteKnowledge. Then read work.completion_estimate. Humans still verify and approve in Studio.",
+        NamedTool("report_work_item", "Planning agent claim of Work item progress (reported state). Does not verify or approve. After an existing build is imported, call this once per work item: done when that slice already exists in git, InProgress when it is partial, and omit the call to leave NotStarted. Pass workItemId or key from list_work_items. state: NotStarted, InProgress, Blocked, Completed, Failed; aliases done=Completed and not-done=reopen or leave unfinished. There is no Done value. Legal jumps: NotStarted→InProgress|Blocked|Completed|Failed; InProgress/Blocked→Blocked|Completed|Failed|InProgress; Completed/Failed→InProgress only. Optional expectedVersion (defaults to current). Requires WriteKnowledge, or ExecuteWorkflow for work you hold. Then read work.completion_estimate. Humans still verify and approve in Studio. An agent with only ExecuteWorkflow may report the work it currently holds (claim_next_ready_work_item), not other work.",
             new
             {
                 workItemId = UuidProp(),
@@ -523,6 +533,36 @@ public sealed class McpServer
                 expectedVersion = new { type = "integer", description = "CAS version from list_work_items. Defaults to the current version. A mismatch is -32009 conflict." },
             },
             ["state", "reason"]),
+        NamedTool("claim_next_ready_work_item", "Ask the control plane for the next Work item you can start, and claim it exclusively in one call. Ready means Planned or Ready, NotStarted, and every dependency already reported Completed; the highest priority is taken first. You must report an estimate: estimateMinMinutes (the fewest minutes you expect) and estimateMaxMinutes (the most). The upper bound is your deadline: the control plane judges the claim against it, shows other agents and owners the window, and escalates if you overrun it. Optional filters: milestoneId or milestoneKey, and minPriority (Low, Normal, High, Critical = this priority or higher). Returns the claimed item (now reported InProgress by you) with what it depends on and what it unblocks. If another agent takes the same item first you are handed the next one, so you never need to retry or see a conflict. If nothing is ready you get claimed=false with a reason and counts. A claim does not last forever: keep it alive with heartbeat_work_item while you work, give it up with release_work_item if you cannot finish, and report it Completed when done. Escalation follows your deadline: a short way past it the claim is Overdue (a warning), then another agent that asks for work takes it over and the response says reclaimed=true, and work far past its deadline or taken over twice is listed in needsAttention for a person and is not handed out. To keep working past your upper bound, send a new estimate with heartbeat_work_item before it passes. Requires ExecuteWorkflow or WriteKnowledge. Verify and approve stay with humans in Studio.",
+            new
+            {
+                estimateMinMinutes = new { type = "integer", minimum = 0, description = "Your lower bound: the fewest minutes you expect the work to take." },
+                estimateMaxMinutes = new { type = "integer", minimum = 1, description = "Your upper bound: the most minutes you expect it to take. This is your deadline; stay under it or send a new estimate." },
+                milestoneId = UuidProp(),
+                milestoneKey = StringProp("Only claim work in the milestone with this key."),
+                minPriority = StringProp("Only claim work at this priority or higher: Low, Normal, High, or Critical."),
+            },
+            new[] { "estimateMinMinutes", "estimateMaxMinutes" }),
+        NamedTool("heartbeat_work_item", "Tell the control plane you are still working on a Work item you claimed, with a short progress note. Your claim is judged against the upper bound you promised: once you are past it by the grace period another agent takes the work over, so send a new estimate (remainingMaxMinutes) before that if you need longer. A note alone records progress but does not move the deadline. Pass workItemId or key. Only the agent holding the claim can send it; if the claim was taken over you get a conflict and should stop. Requires ExecuteWorkflow or WriteKnowledge.",
+            new
+            {
+                workItemId = UuidProp(),
+                key = StringProp("Work item key."),
+                note = StringProp("What you have done so far."),
+                remainingMinMinutes = new { type = "integer", minimum = 0, description = "Optional new lower bound: the fewest minutes still needed from now." },
+                remainingMaxMinutes = new { type = "integer", minimum = 1, description = "Optional new upper bound: the most minutes still needed from now. Sending it moves your deadline; leave it out to keep the deadline you promised." },
+                expectedVersion = new { type = "integer", description = "Optional CAS version. Defaults to the current version." },
+            },
+            ["note"]),
+        NamedTool("release_work_item", "Give a claimed Work item back so any agent can take it, when you cannot or will not finish it. Pass workItemId or key and a reason. The item returns to NotStarted and appears as ready work again. Only the agent holding the claim can release it. Requires ExecuteWorkflow or WriteKnowledge.",
+            new
+            {
+                workItemId = UuidProp(),
+                key = StringProp("Work item key."),
+                reason = StringProp("Why you are giving it up."),
+                expectedVersion = new { type = "integer", description = "Optional CAS version. Defaults to the current version." },
+            },
+            ["reason"]),
         NamedTool("resolve_spec", "Resolve the single binding specification decision for a topic in this project, as data. Returns origin, revision ids and any conflicts. Honors ReadKnowledge grant",
             new { topic = StringProp() }, new[] { "topic" }),
         NamedTool("get_effective_spec", "Read every binding specification decision for this project, plus undecided topics and incompatibilities. Honors ReadKnowledge grant",
@@ -603,11 +643,19 @@ public sealed class McpServer
             "get_plan_baseline" => await DescribeBaselineFromArgsAsync(scope, args, ct),
             "read_plan_outline" => PlanDesignProjection.Outline(
                 await _planning.ReadAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, ct)),
-            "propose_plan_expansion" => PlanDesignProjection.Proposal(
-                await _planning.ProposeAsync(scope.TenantId, scope.ProjectId!,
+            "propose_plan_expansion" => PlanDesignProjection.ProposalWithDraft(
+                await _planning.ProposeWithDraftAsync(scope.TenantId, scope.ProjectId!,
                 scope.ActorId, new KnowledgeItemId(args.GetProperty("parentItemId").GetGuid()),
                 args.GetProperty("key").GetString()!, args.GetProperty("title").GetString()!,
                 args.GetProperty("typeId").GetString()!, args.GetProperty("rationale").GetString()!, ct)),
+            "propose_work_item" => PlanDesignProjection.WorkProposed(
+                await _planning.ProposeWorkAsync(scope.TenantId, scope.ProjectId!, scope.ActorId,
+                    new KnowledgeItemId(args.GetProperty("knowledgeItemId").GetGuid()),
+                    args.GetProperty("key").GetString()!, args.GetProperty("title").GetString()!,
+                    args.GetProperty("description").GetString()!,
+                    args.TryGetProperty("dependsOn", out var dependsOn) && dependsOn.ValueKind == JsonValueKind.Array
+                        ? dependsOn.EnumerateArray().Select(id => new WorkItemId(id.GetGuid())).ToArray()
+                        : [], ct)),
             "propose_initial_plan" => await ProposeInitialPlanFromArgsAsync(scope, args, ct),
             "list_codebase_targets" => await ListCodebaseTargetsFromArgsAsync(scope, ct),
             "register_codebase_target" => await RegisterCodebaseFromArgsAsync(scope, args, ct),
@@ -620,6 +668,9 @@ public sealed class McpServer
             },
             "report_work_item" => await ReportWorkItemFromArgsAsync(scope, args, ct),
             "update_work_item_plan_state" => await UpdateWorkItemPlanStateFromArgsAsync(scope, args, ct),
+            "claim_next_ready_work_item" => await ClaimNextReadyWorkItemFromArgsAsync(scope, args, ct),
+            "heartbeat_work_item" => await HeartbeatWorkItemFromArgsAsync(scope, args, ct),
+            "release_work_item" => await ReleaseWorkItemFromArgsAsync(scope, args, ct),
             "resolve_spec" => SpecProjection.Resolution(await _specs.ResolveAsync(
                 scope.TenantId, scope.ProjectId!, scope.ActorId, args.GetProperty("topic").GetString()!, ct)),
             "get_effective_spec" => SpecProjection.Effective(await _specs.EffectiveAsync(
@@ -752,6 +803,7 @@ public sealed class McpServer
             CodebaseTargets = payload.CodebaseTargets ?? Array.Empty<PlanImportCodebaseTargetDraftV1>(),
         };
         var proposal = await _planImport.ProposeAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, payload, ct);
+        var breakdown = PlanBreakdownAnalyzer.Analyze(payload);
         return new
         {
             id = proposal.Id.Value,
@@ -760,6 +812,10 @@ public sealed class McpServer
             status = proposal.Status.ToString(),
             proposal.RequireEmptyProject,
             proposedAt = proposal.ProposedAt,
+            breakdown,
+            advice = breakdown.Warnings.Count == 0
+                ? "The breakdown looks sound. Ask the Owner to review it in Studio under Plan review."
+                : "The breakdown has warnings. If you can improve the plan, propose it again under a new idempotencyKey and ask the Owner to reject this one; otherwise the Owner reviews it as it is.",
         };
     }
 
@@ -1088,6 +1144,16 @@ public sealed class McpServer
     private async Task<object> ReportWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
     {
         var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+
+        // An agent with only ExecuteWorkflow can finish or fail what it claimed, so a worker never ends a job it cannot
+        // report; reporting someone else's work, or work nobody holds, needs the planning (WriteKnowledge) grant.
+        var capabilities = await McpToolAuthorization.LoadActiveCapabilitiesAsync(
+            _grants, scope.TenantId, scope.ProjectId!, scope.ActorId, ct);
+        if (!capabilities.Contains(DevWeave.Domain.Agents.AgentCapability.WriteKnowledge) &&
+            !(details.Item.ReportedState == ReportedExecutionState.InProgress && details.Item.ReportedBy == scope.ActorId))
+            throw new UnauthorizedTenantException(
+                "An execution agent can only report work it currently holds. Claim it with claim_next_ready_work_item first.");
+
         var reason = RequireString(args, "reason");
         var expectedVersion = OptionalInt(args, "expectedVersion") ?? details.Item.Version;
         var target = ResolveReportedTarget(RequireString(args, "state"), details.Item.ReportedState);
@@ -1097,6 +1163,148 @@ public sealed class McpServer
         var change = await _transitionWorkItem.ReportAsync(
             scope.TenantId, scope.ProjectId!, details.Item.Id, target.Value, scope.ActorId, reason, expectedVersion, ct);
         return MapWorkChange(change);
+    }
+
+    private async Task<object> ClaimNextReadyWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    {
+        WorkPriority? minPriority = null;
+        var priorityText = OptionalString(args, "minPriority");
+        if (!string.IsNullOrWhiteSpace(priorityText))
+        {
+            if (!Enum.TryParse<WorkPriority>(priorityText.Trim(), ignoreCase: true, out var parsed) ||
+                !Enum.IsDefined(parsed) || int.TryParse(priorityText.Trim(), out _))
+                throw new ArgumentException($"Unknown minPriority '{priorityText}'. Use Low, Normal, High, or Critical.");
+            minPriority = parsed;
+        }
+
+        var milestoneId = OptionalGuid(args, "milestoneId");
+        var filter = new ReadyWorkFilter(
+            milestoneId is Guid id ? new MilestoneId(id) : null,
+            OptionalString(args, "milestoneKey"),
+            minPriority);
+
+        var minMinutes = OptionalInt(args, "estimateMinMinutes");
+        var maxMinutes = OptionalInt(args, "estimateMaxMinutes");
+        if (minMinutes is null || maxMinutes is null)
+            throw new ArgumentException(
+                "Report your estimate: estimateMinMinutes (fewest minutes) and estimateMaxMinutes (most minutes). " +
+                "The upper bound is your deadline; the control plane escalates if you overrun it.");
+
+        var claim = await _claimNextReadyWorkItem.ExecuteAsync(
+            scope.TenantId, scope.ProjectId!, scope.ActorId, filter,
+            new ClaimEstimate(TimeSpan.FromMinutes(minMinutes.Value), TimeSpan.FromMinutes(maxMinutes.Value)), ct);
+
+        var summary = new
+        {
+            waitingOnDependencies = claim.WaitingOnDependencies,
+            inProgress = claim.InProgress,
+            completed = claim.Completed,
+        };
+
+        if (!claim.Claimed)
+        {
+            return new
+            {
+                claimed = false,
+                reason = claim.Reason == NothingClaimedReason.Contended ? "contended" : "no-ready-work",
+                alreadyHeld = claim.AlreadyHeld,
+                needsAttention = claim.NeedsAttention,
+                summary,
+                hint = (claim.Reason == NothingClaimedReason.Contended
+                    ? "Other writers kept changing every candidate. Ask again."
+                    : claim.WaitingOnDependencies > 0
+                        ? "Nothing is ready: the remaining items are waiting on dependencies that are not Completed yet."
+                        : "Nothing is ready: every matching item is claimed, finished, blocked or cancelled.")
+                    + (claim.NeedsAttention.Count > 0
+                        ? $" {claim.NeedsAttention.Count} item(s) have had no progress for too long and are waiting on a person: {string.Join(", ", claim.NeedsAttention)}."
+                        : string.Empty),
+            };
+        }
+
+        object Ref(WorkItemRef r) => new { id = r.Id, key = r.Key, title = r.Title, reportedState = r.ReportedState.ToString() };
+        return new
+        {
+            claimed = true,
+            workItem = MapWorkItem(claim.Change!.Item, claim.Change.DependsOn),
+            dependsOn = claim.DependsOn.Select(Ref).ToArray(),
+            dependents = claim.Dependents.Select(Ref).ToArray(),
+            reclaimed = claim.Reclaimed,
+            previousHolder = claim.PreviousHolder,
+            remainingReady = claim.RemainingReady,
+            alreadyHeld = claim.AlreadyHeld,
+            needsAttention = claim.NeedsAttention,
+            summary,
+            hint = (claim.Reclaimed
+                    ? "You took this over from an agent that stopped making progress. "
+                    : string.Empty)
+                + "Send heartbeat_work_item while you work so it is not taken from you, release_work_item if you cannot finish, and report_work_item Completed when done. Humans verify and approve.",
+        };
+    }
+
+    private object ClaimView(WorkItem item)
+    {
+        var claim = WorkClaims.Describe(item, _claimPolicy, DateTimeOffset.UtcNow);
+        return new
+        {
+            state = claim.State.ToString(),
+            holderId = claim.HolderId,
+            idleMinutes = claim.Idle is null ? (int?)null : (int)claim.Idle.Value.TotalMinutes,
+            expectedFinishFrom = claim.FinishFrom,
+            expectedFinishBy = claim.FinishBy,
+            overdueMinutes = claim.OverdueBy is null ? (int?)null : (int)claim.OverdueBy.Value.TotalMinutes,
+            reclaimCount = claim.ReclaimCount,
+        };
+    }
+
+    private async Task<object> HeartbeatWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    {
+        var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+        var expectedVersion = OptionalInt(args, "expectedVersion") ?? details.Item.Version;
+        var remainingMin = OptionalInt(args, "remainingMinMinutes");
+        var remainingMax = OptionalInt(args, "remainingMaxMinutes");
+        if (remainingMin is not null && remainingMax is null)
+            throw new ArgumentException("Send remainingMaxMinutes with remainingMinMinutes, or neither.");
+        DateTimeOffset? finishFrom = null;
+        DateTimeOffset? finishBy = null;
+        if (remainingMax is { } most)
+        {
+            if (most <= 0 || (remainingMin ?? 0) < 0 || (remainingMin ?? 0) > most)
+                throw new ArgumentException("remainingMaxMinutes must be positive and at least remainingMinMinutes.");
+            if (TimeSpan.FromMinutes(most) > _claimPolicy.MaxEstimate)
+                throw new ArgumentException($"remainingMaxMinutes cannot exceed {(int)_claimPolicy.MaxEstimate.TotalMinutes} minutes.");
+            var now = DateTimeOffset.UtcNow;
+            finishFrom = now.AddMinutes(remainingMin ?? 0);
+            finishBy = now.AddMinutes(most);
+        }
+
+        try
+        {
+            var change = await _transitionWorkItem.TouchAsync(
+                scope.TenantId, scope.ProjectId!, details.Item.Id, scope.ActorId, RequireString(args, "note"), expectedVersion,
+                finishFrom, finishBy, ct);
+            return MapWorkChange(change);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // The claim is gone or never was yours: say so as a conflict, so the agent stops instead of carrying on.
+            throw new ConflictException(ex.Message);
+        }
+    }
+
+    private async Task<object> ReleaseWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    {
+        var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+        var expectedVersion = OptionalInt(args, "expectedVersion") ?? details.Item.Version;
+        try
+        {
+            var change = await _transitionWorkItem.ReleaseAsync(
+                scope.TenantId, scope.ProjectId!, details.Item.Id, scope.ActorId, RequireString(args, "reason"), expectedVersion, ct);
+            return MapWorkChange(change);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ConflictException(ex.Message);
+        }
     }
 
     private async Task<object> UpdateWorkItemPlanStateFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
@@ -1173,10 +1381,11 @@ public sealed class McpServer
         raw.Trim().Replace("-", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal)
             .Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant();
 
-    private static object MapWorkItem(WorkItemDetails details) => MapWorkItem(details.Item, details.DependsOn);
+    private object MapWorkItem(WorkItemDetails details) => MapWorkItem(details.Item, details.DependsOn);
 
-    private static object MapWorkItem(WorkItem item, IReadOnlyList<WorkItemId> dependsOn) => new
+    private object MapWorkItem(WorkItem item, IReadOnlyList<WorkItemId> dependsOn) => new
     {
+        claim = ClaimView(item),
         id = item.Id.Value,
         key = item.Key,
         title = item.Title,
@@ -1195,10 +1404,10 @@ public sealed class McpServer
         updatedAt = item.UpdatedAt,
     };
 
-    private static object MapWorkChange(WorkItemChange change) =>
+    private object MapWorkChange(WorkItemChange change) =>
         MapWorkChange(change.Item, change.DependsOn, change.Transitions);
 
-    private static object MapWorkChange(WorkItem item, IReadOnlyList<WorkItemId> dependsOn,
+    private object MapWorkChange(WorkItem item, IReadOnlyList<WorkItemId> dependsOn,
         IReadOnlyList<WorkItemTransition> transitions) => new
     {
         item = MapWorkItem(item, dependsOn),

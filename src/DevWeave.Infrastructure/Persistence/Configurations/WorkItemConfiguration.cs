@@ -48,6 +48,9 @@ internal sealed class WorkItemConfiguration : IEntityTypeConfiguration<WorkItem>
         builder.Property(item => item.CreatedBy)
             .HasConversion(id => id.Value, value => new PrincipalId(value))
             .IsRequired();
+        builder.Property(item => item.ReclaimCount).IsRequired().HasDefaultValue(0);
+        builder.Property(item => item.EstimatedFinishFrom);
+        builder.Property(item => item.EstimatedFinishBy);
         builder.Property(item => item.Version).IsConcurrencyToken().IsRequired();
         builder.Property(item => item.CreatedAt).IsRequired();
         builder.Property(item => item.UpdatedAt).IsRequired();

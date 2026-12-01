@@ -24,8 +24,34 @@ public static class PlanDesignEndpoints
         group.MapPost("/work-links/remove", UnlinkAsync);
         group.MapPost("/proposals", ProposeAsync);
         group.MapPost("/proposals/{proposalId:guid}/decide", DecideAsync);
+        group.MapGet("/work-proposals", ListWorkProposalsAsync);
+        group.MapPost("/work-proposals", ProposeWorkAsync);
+        group.MapPost("/work-proposals/{proposalId:guid}/decide", DecideWorkAsync);
         return endpoints;
     }
+
+    private static async Task<IResult> ListWorkProposalsAsync(Guid tenantId, Guid projectId, HttpContext http,
+        PlanDesignService service, CancellationToken ct) =>
+        await ExecuteAsync(() => service.ListWorkProposalsAsync(new(tenantId), new(projectId),
+            AuthenticatedPrincipal.GetId(http), ct), list => Results.Ok(list.Select(PlanDesignProjection.WorkProposal).ToArray()));
+
+    private static async Task<IResult> ProposeWorkAsync(Guid tenantId, Guid projectId, ProposeWorkRequest request,
+        HttpContext http, PlanDesignService service, CancellationToken ct) =>
+        await ExecuteAsync(() => service.ProposeWorkAsync(new(tenantId), new(projectId),
+            AuthenticatedPrincipal.GetId(http), new(request.KnowledgeItemId), request.Key, request.Title,
+            request.Description, (request.DependsOn ?? []).Select(id => new WorkItemId(id)).ToArray(), ct),
+            result => Results.Created($"/tenants/{tenantId}/projects/{projectId}/plan/work-proposals/{result.Proposal.Id.Value}",
+                PlanDesignProjection.WorkProposed(result)));
+
+    private static async Task<IResult> DecideWorkAsync(Guid tenantId, Guid projectId, Guid proposalId,
+        DecideWorkRequest request, HttpContext http, PlanDesignService service, CancellationToken ct) =>
+        await ExecuteAsync(() => service.DecideWorkAsync(new(tenantId), new(projectId),
+            AuthenticatedPrincipal.GetId(http), new(proposalId), request.Accept, request.Note, ct),
+            result => Results.Ok(new
+            {
+                proposal = PlanDesignProjection.WorkProposal(result.Proposal),
+                workItemId = result.Work?.Id.Value,
+            }));
 
     private static async Task<IResult> ReadAsync(Guid tenantId, Guid projectId, HttpContext http,
         PlanDesignService service, CancellationToken ct) =>
@@ -69,16 +95,16 @@ public static class PlanDesignEndpoints
 
     private static async Task<IResult> ProposeAsync(Guid tenantId, Guid projectId, ProposeExpansionRequest request,
         HttpContext http, PlanDesignService service, CancellationToken ct) =>
-        await ExecuteAsync(() => service.ProposeAsync(new(tenantId), new(projectId),
+        await ExecuteAsync(() => service.ProposeWithDraftAsync(new(tenantId), new(projectId),
             AuthenticatedPrincipal.GetId(http), new(request.ParentItemId), request.Key,
             request.Title, request.TypeId, request.Rationale, ct),
-            proposal => Results.Created($"/tenants/{tenantId}/projects/{projectId}/plan/proposals/{proposal.Id.Value}", PlanDesignProjection.Proposal(proposal)));
+            result => Results.Created($"/tenants/{tenantId}/projects/{projectId}/plan/proposals/{result.Proposal.Id.Value}", PlanDesignProjection.ProposalWithDraft(result)));
 
     private static async Task<IResult> DecideAsync(Guid tenantId, Guid projectId, Guid proposalId,
         DecideExpansionRequest request, HttpContext http, PlanDesignService service, CancellationToken ct) =>
         await ExecuteAsync(() => service.DecideAsync(new(tenantId), new(projectId),
             AuthenticatedPrincipal.GetId(http), new(proposalId),
-            request.AcceptedItemId is { } id ? new(id) : null, ct), proposal => Results.Ok(PlanDesignProjection.Proposal(proposal)));
+            request.AcceptedItemId is { } id ? new(id) : null, request.Note, ct), proposal => Results.Ok(PlanDesignProjection.Proposal(proposal)));
 
     private static async Task<IResult> ExecuteAsync<T>(Func<Task<T>> action, Func<T, IResult> success)
     {
@@ -100,4 +126,9 @@ public sealed record DetachOutlineRequest(Guid ItemId);
 public sealed record CreatePlanWorkLinkRequest(Guid WorkItemId, Guid KnowledgeItemId, Guid RevisionId);
 public sealed record RemovePlanWorkLinkRequest(Guid WorkItemId, Guid KnowledgeItemId);
 public sealed record ProposeExpansionRequest(Guid ParentItemId, string Key, string Title, string TypeId, string Rationale);
-public sealed record DecideExpansionRequest(Guid? AcceptedItemId);
+/// <summary>Owner decision on an expansion proposal. A null AcceptedItemId rejects it; Note records why.</summary>
+public sealed record DecideExpansionRequest(Guid? AcceptedItemId, string? Note = null);
+
+public sealed record ProposeWorkRequest(Guid KnowledgeItemId, string Key, string Title, string Description, Guid[]? DependsOn = null);
+/// <summary>Owner decision on a work proposal: Accept creates the work item (linked and wired), otherwise it is rejected.</summary>
+public sealed record DecideWorkRequest(bool Accept, string? Note = null);

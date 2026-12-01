@@ -108,6 +108,34 @@ export interface PlanExpansionProposal {
   proposedBy: string;
   status: string;
   resolvedItemId: string | null;
+  /** Why the reviewer accepted or rejected the proposal, when they said. */
+  decisionNote?: string | null;
+}
+
+/** One thing that looks weak in a plan's breakdown. Advisory: it never blocks a proposal. */
+export interface PlanBreakdownWarning {
+  code: string;
+  message: string;
+  refs: string[];
+}
+
+export interface PlanBreakdownMetrics {
+  knowledgeItems: number;
+  requirements: number;
+  requirementsCovered: number;
+  workItems: number;
+  dependencyEdges: number;
+  readyAtStart: number;
+  longestChain: number;
+  maxParallel: number;
+}
+
+/** How a plan proposal breaks requirements into interdependent work. Levels are each work ref's depth (0 = no dependencies). */
+export interface PlanBreakdown {
+  metrics: PlanBreakdownMetrics;
+  levels: Record<string, number>;
+  criticalPath: string[];
+  warnings: PlanBreakdownWarning[];
 }
 
 export interface PlanImportProposalSummary {
@@ -156,6 +184,20 @@ export interface Relationship {
   createdBy?: string;
 }
 
+/**
+ * Who is working on an item and whether the claim is healthy. Held is on track; Overdue is past the deadline the
+ * agent promised; Stale means another agent may take it over; NeedsAttention means a person must decide.
+ */
+export interface WorkClaim {
+  state: 'None' | 'Held' | 'Overdue' | 'Stale' | 'NeedsAttention';
+  holderId?: string | null;
+  idleMinutes?: number | null;
+  overdueMinutes?: number | null;
+  expectedFinishFrom?: string | null;
+  expectedFinishBy?: string | null;
+  reclaimCount: number;
+}
+
 export interface WorkItem {
   id: string;
   key: string;
@@ -169,6 +211,7 @@ export interface WorkItem {
   approvalState: string;
   version?: number;
   updatedAt?: string;
+  claim?: WorkClaim;
 }
 
 export interface Milestone {
@@ -278,6 +321,20 @@ export interface AgentGrant {
   approvedAt?: string | null;
   revokedBy?: string | null;
   revokedAt?: string | null;
+}
+
+/**
+ * Result of connecting an agent to a project in one step (POST /agents/connect): the agent, whether it was created,
+ * the one-time key, the grants now in force, and the paths to exchange the key and call MCP.
+ */
+export interface AgentConnected {
+  agent: AgentPrincipal;
+  agentCreated: boolean;
+  preset: string;
+  credential: AgentCredentialIssued;
+  grants: AgentGrant[];
+  exchangePath: string;
+  mcpPath: string;
 }
 
 /** Returned once when a credential is issued or rotated. */

@@ -41,6 +41,26 @@ public sealed class HealthEndpointTests : IClassFixture<WebApplicationFactory<Pr
     }
 
     [Fact]
+    public async Task Version_endpoint_reports_the_build_to_signed_in_callers_only()
+    {
+        using var factory = new IdentityTestFactory();
+        factory.PrepareDatabase();
+
+        using var signedIn = factory.CreateAuthenticatedHumanClient(Guid.NewGuid(), Guid.NewGuid());
+        using var response = await signedIn.GetAsync(new Uri("/version", UriKind.Relative));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var doc = await System.Text.Json.JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        Assert.Equal("devweave-api", doc.RootElement.GetProperty("service").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("version").GetString()));
+        Assert.True(doc.RootElement.TryGetProperty("startedAt", out _));
+
+        using var anonymous = new HttpRequestMessage(HttpMethod.Get, "/version");
+        anonymous.Headers.Add("X-Test-Anonymous", "true");
+        using var denied = await factory.CreateClient().SendAsync(anonymous);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+    }
+
+    [Fact]
     public async Task Root_endpoint_identifies_the_product()
     {
         using var client = _factory.CreateClient();

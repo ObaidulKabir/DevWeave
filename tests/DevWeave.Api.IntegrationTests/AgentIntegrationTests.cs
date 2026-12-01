@@ -195,6 +195,177 @@ public sealed class AgentIntegrationTests : IClassFixture<IdentityTestFactory>
     }
 
     [Fact]
+    public async Task Connect_sets_an_agent_up_for_a_project_in_one_step_and_can_be_repeated_safely()
+    {
+        var tenant = await CreateTenantAsync("Alpha Corp");
+        var owner = await CreateOwnerAsync(tenant.Id, "owner@alphacorp.com");
+        var profile = await CreateLifecycleProfileAsync(tenant.Id, "agile", "Agile", "1.0");
+        var project = await CreateProjectAsync(tenant.Id, "shop-api", profile.Id, owner.Id);
+        using var ownerClient = _factory.CreateAuthenticatedHumanClient(tenant.Id, owner.Id);
+
+        async Task<HttpResponseMessage> ConnectAsync(ConnectAgentRequest request) =>
+            await ownerClient.PostAsJsonAsync($"/tenants/{tenant.Id}/agents/connect", request, JsonOptions);
+
+        // Creating an agent is always explicit: both or neither of id and email, a bad preset and unknown ids are refused.
+        using (var both = await ConnectAsync(new ConnectAgentRequest(Guid.NewGuid(), "x@alphacorp.com", project.Id, "Combined")))
+            Assert.Equal(HttpStatusCode.BadRequest, both.StatusCode);
+        using (var neither = await ConnectAsync(new ConnectAgentRequest(null, null, project.Id, "Combined")))
+            Assert.Equal(HttpStatusCode.BadRequest, neither.StatusCode);
+        using (var badPreset = await ConnectAsync(new ConnectAgentRequest(null, "x@alphacorp.com", project.Id, "Everything")))
+            Assert.Equal(HttpStatusCode.BadRequest, badPreset.StatusCode);
+        using (var noProject = await ConnectAsync(new ConnectAgentRequest(null, "x@alphacorp.com", Guid.NewGuid(), "Combined")))
+            Assert.Equal(HttpStatusCode.NotFound, noProject.StatusCode);
+        using (var noAgent = await ConnectAsync(new ConnectAgentRequest(Guid.NewGuid(), null, project.Id, "Combined")))
+            Assert.Equal(HttpStatusCode.NotFound, noAgent.StatusCode);
+
+        // One call creates the agent, adds it to the tenant and project, approves the grants and issues the key.
+        using var created = await ConnectAsync(new ConnectAgentRequest(null, "solo@alphacorp.com", project.Id, "Combined"));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var first = (await created.Content.ReadFromJsonAsync<AgentConnectedResponse>(JsonOptions))!;
+        Assert.True(first.AgentCreated);
+        Assert.Equal("solo@alphacorp.com", first.Agent.Email);
+        Assert.Equal(5, first.Grants.Count);
+        Assert.All(first.Grants, g => Assert.Equal(AgentGrantStatus.Approved, g.Status));
+        Assert.False(string.IsNullOrWhiteSpace(first.Credential.PlainTextSecret));
+        Assert.Equal("mcp-solo", first.Credential.Label);
+        Assert.Equal($"/tenants/{tenant.Id}/agent-credentials/{first.Credential.Id}/authenticate", first.ExchangePath);
+        Assert.Equal($"/tenants/{tenant.Id}/projects/{project.Id}/mcp/rpc", first.McpPath);
+
+        // The key works straight away through the credential-only exchange, and the agent passes the connection check.
+        using var exchange = await _client.PostAsJsonAsync(
+            first.ExchangePath, new ExchangeCredentialRequest(first.Credential.PlainTextSecret), JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, exchange.StatusCode);
+        using var check = await ownerClient.PostAsJsonAsync(
+            $"/tenants/{tenant.Id}/agents/{first.Agent.Id}/connection-check", new CheckAgentConnectionRequest(project.Id), JsonOptions);
+        var checkResult = (await check.Content.ReadFromJsonAsync<KeyTestResponse>(JsonOptions))!;
+        Assert.True(checkResult.Ok, string.Join("; ", checkResult.Stages.Where(s => s.Status == "failed").Select(s => s.Detail)));
+
+        // Connecting the same agent again keeps what is in force and only issues another key.
+        using var again = await ConnectAsync(new ConnectAgentRequest(first.Agent.Id, null, project.Id, "Planning", "second-key"));
+        Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+        var second = (await again.Content.ReadFromJsonAsync<AgentConnectedResponse>(JsonOptions))!;
+        Assert.False(second.AgentCreated);
+        Assert.Equal(first.Agent.Id, second.Agent.Id);
+        Assert.NotEqual(first.Credential.Id, second.Credential.Id);
+        Assert.Equal("second-key", second.Credential.Label);
+        Assert.Equal(3, second.Grants.Count);
+        Assert.Equal(5, (await ListGrantsAsync(tenant.Id, first.Agent.Id)).Count);
+
+        // A grant proposed earlier but never approved is approved, not duplicated.
+        var other = await RegisterAgentAsync(tenant.Id, "other@alphacorp.com");
+        var proposed = await GrantCapabilityAsync(tenant.Id, other.Id, project.Id, AgentCapability.ReadKnowledge);
+        using var withPending = await ConnectAsync(new ConnectAgentRequest(other.Id, null, project.Id, "Planning"));
+        Assert.Equal(HttpStatusCode.Created, withPending.StatusCode);
+        var otherGrants = await ListGrantsAsync(tenant.Id, other.Id);
+        Assert.Equal(3, otherGrants.Count);
+        Assert.Equal(AgentGrantStatus.Approved, otherGrants.Single(g => g.Id == proposed.Id).Status);
+    }
+
+    [Fact]
+    public async Task A_failed_connect_leaves_no_agent_membership_or_key_behind()
+    {
+        var tenant = await CreateTenantAsync("Alpha Corp");
+        var owner = await CreateOwnerAsync(tenant.Id, "owner@alphacorp.com");
+        var profile = await CreateLifecycleProfileAsync(tenant.Id, "agile", "Agile", "1.0");
+        var project = await CreateProjectAsync(tenant.Id, "shop-api", profile.Id, owner.Id);
+
+        // A plain member can register agents but has no authority to approve their grants, so the last step fails.
+        var member = await CreatePrincipalAsync(tenant.Id, "member@alphacorp.com", PrincipalType.Human);
+        using (var invite = await _client.PostAsJsonAsync(
+            $"/tenants/{tenant.Id}/members", new InviteMemberRequest(member.Id, MembershipRole.Member), JsonOptions))
+        {
+            invite.EnsureSuccessStatusCode();
+            var membership = (await invite.Content.ReadFromJsonAsync<MembershipResponse>(JsonOptions))!;
+            using var activate = await _client.PostAsync($"/tenants/{tenant.Id}/members/{membership.Id}/activate", content: null);
+            activate.EnsureSuccessStatusCode();
+        }
+
+        using var memberClient = _factory.CreateAuthenticatedHumanClient(tenant.Id, member.Id);
+        using var refused = await memberClient.PostAsJsonAsync(
+            $"/tenants/{tenant.Id}/agents/connect",
+            new ConnectAgentRequest(null, "ghost@alphacorp.com", project.Id, "Planning"),
+            JsonOptions);
+        Assert.True(
+            refused.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound,
+            $"Expected a refusal but got {(int)refused.StatusCode}.");
+
+        // Nothing was created: no agent with that email, so the failed attempt cannot be mistaken for a half-built one.
+        using var ownerClient = _factory.CreateAuthenticatedHumanClient(tenant.Id, owner.Id);
+        using var listed = await ownerClient.GetAsync($"/tenants/{tenant.Id}/agents");
+        var agents = (await listed.Content.ReadFromJsonAsync<List<AgentResponse>>(JsonOptions))!;
+        Assert.DoesNotContain(agents, a => a.Email == "ghost@alphacorp.com");
+
+        // The same request from the owner then succeeds, so the email was not left taken by the failed attempt.
+        using var retried = await ownerClient.PostAsJsonAsync(
+            $"/tenants/{tenant.Id}/agents/connect",
+            new ConnectAgentRequest(null, "ghost@alphacorp.com", project.Id, "Planning"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, retried.StatusCode);
+    }
+
+    [Fact]
+    public async Task Connection_check_needs_no_secret_and_reports_what_is_missing_for_an_agent()
+    {
+        var tenant = await CreateTenantAsync("Alpha Corp");
+        var owner = await CreateOwnerAsync(tenant.Id, "owner@alphacorp.com");
+        var profile = await CreateLifecycleProfileAsync(tenant.Id, "agile", "Agile", "1.0");
+        var project = await CreateProjectAsync(tenant.Id, "shop-api", profile.Id, owner.Id);
+        var agent = await RegisterAgentAsync(tenant.Id, "agent-1@alphacorp.com");
+
+        async Task<KeyTestResponse> CheckAsync(Guid agentId)
+        {
+            using var response = await _client.PostAsJsonAsync(
+                $"/tenants/{tenant.Id}/agents/{agentId}/connection-check",
+                new CheckAgentConnectionRequest(project.Id),
+                JsonOptions);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<KeyTestResponse>(JsonOptions))!;
+        }
+
+        static string Status(KeyTestResponse r, string stage) => r.Stages.Single(s => s.Name == stage).Status;
+
+        // An id that is not an agent fails at the first stage and skips the rest.
+        var unknown = await CheckAsync(Guid.NewGuid());
+        Assert.False(unknown.Ok);
+        Assert.Equal("failed", Status(unknown, "agent"));
+        Assert.Equal("skipped", Status(unknown, "grants"));
+
+        // A fresh agent has no key, no project membership and no grant: each is reported separately.
+        var bare = await CheckAsync(agent.Id);
+        Assert.False(bare.Ok);
+        Assert.Equal("passed", Status(bare, "agent"));
+        Assert.Equal("failed", Status(bare, "credential"));
+        Assert.Equal("failed", Status(bare, "project-membership"));
+        Assert.Equal("failed", Status(bare, "grants"));
+        // The secret is never checked; this is advice, and the stage order puts it last.
+        Assert.Equal("skipped", Status(bare, "secret"));
+        Assert.Equal("secret", bare.Stages[^1].Name);
+
+        // A proposed grant is told apart from no grant at all.
+        var credential = await IssueCredentialAsync(tenant.Id, agent.Id, "solo-key");
+        await AddProjectMembershipAsync(tenant.Id, project.Id, agent.Id, ProjectRole.Member);
+        var read = await GrantCapabilityAsync(tenant.Id, agent.Id, project.Id, AgentCapability.ReadKnowledge);
+        var proposed = await CheckAsync(agent.Id);
+        Assert.False(proposed.Ok);
+        Assert.Equal("passed", Status(proposed, "credential"));
+        Assert.Equal("passed", Status(proposed, "project-membership"));
+        Assert.Contains("proposed but not approved", proposed.Stages.Single(s => s.Name == "grants").Detail, StringComparison.Ordinal);
+
+        // Once approved the agent is ready, with no secret involved.
+        await ApproveGrantAsync(tenant.Id, read.Id, owner.Id);
+        var ready = await CheckAsync(agent.Id);
+        Assert.True(ready.Ok);
+        Assert.Equal("passed", Status(ready, "grants"));
+        Assert.Equal("passed", Status(ready, "mcp-initialize"));
+
+        // Revoking the only key breaks it again, and the reason names the key state.
+        await RevokeCredentialAsync(tenant.Id, agent.Id, credential.Id, owner.Id);
+        var revoked = await CheckAsync(agent.Id);
+        Assert.False(revoked.Ok);
+        Assert.Contains("1 revoked", revoked.Stages.Single(s => s.Name == "credential").Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Owner_key_test_reports_the_failing_stage_without_changing_the_anonymous_error()
     {
         var tenant = await CreateTenantAsync("Alpha Corp");

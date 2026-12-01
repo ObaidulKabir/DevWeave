@@ -81,6 +81,39 @@ function usePendingExpansionCount(): number {
   return pending;
 }
 
+/** Work agents proposed against reviewed requirements; none of it is claimable until a person creates it. */
+function usePendingWorkProposalCount(): number {
+  const { tenantId, project, live } = useWorkspace();
+  const [pending, setPending] = useState(0);
+
+  useEffect(() => {
+    if (!live || !tenantId || !project) {
+      setPending(0);
+      return;
+    }
+
+    let cancelled = false;
+    const load = () => {
+      apiFetch<Array<{ status: string }>>(`/tenants/${tenantId}/projects/${project.id}/plan/work-proposals`)
+        .then((list) => {
+          if (!cancelled) setPending((Array.isArray(list) ? list : []).filter((p) => p.status === 'Proposed').length);
+        })
+        .catch(() => {
+          if (!cancelled) setPending(0);
+        });
+    };
+
+    load();
+    const timer = window.setInterval(load, POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [tenantId, project, live]);
+
+  return pending;
+}
+
 type ReviewItem = {
   key: string;
   count: number;
@@ -98,6 +131,7 @@ export function AwaitingReviewPanel() {
   const { knowledge, workItems, evidence, live, project } = useWorkspace();
   const planProposals = usePendingPlanImports();
   const expansions = usePendingExpansionCount();
+  const proposedWork = usePendingWorkProposalCount();
   const grants = usePendingGrantCount();
 
   const { specDecisions, proposedKnowledge } = useMemo(() => {
@@ -114,6 +148,11 @@ export function AwaitingReviewPanel() {
           item.reportedState === 'Completed' &&
           (item.verificationState === 'Unverified' || item.approvalState === 'Pending'),
       ).length,
+    [workItems],
+  );
+  // Work whose holder went quiet past what agents may take over: no agent will touch it, so a person must.
+  const stuckWork = useMemo(
+    () => workItems.filter((item) => item.claim?.state === 'NeedsAttention').length,
     [workItems],
   );
   const evidenceToReview = useMemo(
@@ -141,6 +180,14 @@ export function AwaitingReviewPanel() {
       action: 'Review expansions',
     },
     {
+      key: 'work-proposals',
+      count: proposedWork,
+      label: (n) => `${plural(n, 'work item', 'work items')} proposed by agents`,
+      hint: 'Proposed work is not claimable until you create it from the proposal.',
+      to: '/work',
+      action: 'Review proposed work',
+    },
+    {
       key: 'spec-decisions',
       count: specDecisions,
       label: (n) => `${plural(n, 'specification decision', 'specification decisions')} to approve`,
@@ -163,6 +210,14 @@ export function AwaitingReviewPanel() {
       hint: 'Agents report work as done; only a person verifies and approves it.',
       to: '/work',
       action: 'Verify work',
+    },
+    {
+      key: 'stuck-work',
+      count: stuckWork,
+      label: (n) => `${plural(n, 'claimed work item', 'claimed work items')} stuck with no progress`,
+      hint: 'The agent missed its own deadline and no other agent will take it. Release it to the pool or decide what to do.',
+      to: '/work',
+      action: 'Review stuck work',
     },
     {
       key: 'evidence',

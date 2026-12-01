@@ -57,6 +57,8 @@ services:
     build:
       context: .
       dockerfile: src/DevWeave.Api/Dockerfile
+      args:
+        BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
     container_name: devweave-api
     restart: unless-stopped
     depends_on:
@@ -96,6 +98,8 @@ services:
     profiles: ["app"]
     build:
       context: web/studio
+      args:
+        VITE_BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
     container_name: devweave-studio
     restart: unless-stopped
     depends_on:

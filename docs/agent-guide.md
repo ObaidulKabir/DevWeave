@@ -218,6 +218,37 @@ The control plane suspends old campaigns first. Affected work stays stopped unti
 
 **Human sees:** the lease, fence, and change-set reference in Coordination. Git still shows the real diff.
 
+### C6b — Take ready work off the dependency graph (worker loop)
+
+**When:** the project has work items and you are an agent process that should pick work up by itself, with no person handing it out.
+
+**Agent:** Execution (`ExecuteWorkflow`) or Planning (`WriteKnowledge`). An execution agent may report the work it holds, and only that.
+
+Work is only claimable when a person has accepted it: planning agents grow the backlog with `propose_work_item` (C4), and a person creates the work item from the Work page. Until then `claim_next_ready_work_item` answers `claimed=false`.
+
+1. `claim_next_ready_work_item` with `estimateMinMinutes` and `estimateMaxMinutes`. The upper bound is your deadline. You get the next item whose dependencies are all `Completed`, claimed to you alone; if another agent raced you, you are handed the next one. `claimed=false` means nothing is ready: wait and ask again.
+2. Do the work (C6 for code changes). While you work, send `heartbeat_work_item` with a note well within your upper bound. To work past the bound, send `remainingMaxMinutes` before you reach it; a note alone does not move the deadline.
+3. Finish with `report_work_item` `Completed` (or `Failed` with the reason). Give it back with `release_work_item` when you cannot or will not do it. A crash or a stop request is a release, not a failure.
+4. If a heartbeat is refused with `conflict`, the claim was taken over after you overran. Stop, and do not report or release it.
+
+A reference implementation of exactly this loop is in `src/DevWeave.AgentClient` (no other DevWeave references, so an agent host can reference it or copy the two files):
+
+```csharp
+var http = DevWeaveMcpClient.CreateHttpClient(new Uri("https://devweave.example/"), agentToken);
+var client = new DevWeaveMcpClient(http, tenantId, projectId);
+var worker = new WorkerLoop(client, new MyExecutor(), new WorkerOptions
+{
+    EstimateMinMinutes = 10, EstimateMaxMinutes = 90, HeartbeatInterval = TimeSpan.FromMinutes(2),
+});
+await worker.RunUntilIdleAsync(ct: stopToken);
+```
+
+`MyExecutor` implements `IWorkExecutor.ExecuteAsync(work, progress, ct)` and returns `WorkOutcome.Completed(...)`, `Failed(...)` or `GiveBack(...)`. Set `progress.Note` for the heartbeat and call `progress.RequestMoreTime(minutes)` to move the deadline. The token is cancelled if the claim is lost or the host stops. The loop releases the work if the executor throws or the host stops, reports it otherwise, and never reports work it no longer holds. `tests/DevWeave.Api.IntegrationTests/McpCasePlaybookTests.cs` runs two loops against one backlog (no item taken twice, dependencies respected) and covers failure, give-back and a lost claim.
+
+**Do not:** keep several items claimed at once, hold work you are not doing, or report work you do not hold.
+
+**Human sees:** the claim, who holds it and the promised finish window on the Work page; an overrun shows as Overdue, then the work is taken over or listed as needing attention.
+
 ### C7 — Test
 
 **When:** the code for your leased scope is committed.

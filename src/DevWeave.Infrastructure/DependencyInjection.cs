@@ -73,6 +73,8 @@ public static class DependencyInjection
         services.AddScoped<IPayloadValidator, JsonSchemaPayloadValidator>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<ITransactionRunner>(sp => (ITransactionRunner)sp.GetRequiredService<IUnitOfWork>());
+        services.AddScoped<IConflictRecovery>(sp => (IConflictRecovery)sp.GetRequiredService<IUnitOfWork>());
+        services.AddScoped<IWorkClaimGate, WorkClaimGate>();
         services.AddScoped<IAgentGrantRepository, AgentGrantRepository>();
         services.AddScoped<IAgentCredentialRepository, AgentCredentialRepository>();
         services.AddScoped<IAgentExecutionMetadataRepository, AgentExecutionMetadataRepository>();

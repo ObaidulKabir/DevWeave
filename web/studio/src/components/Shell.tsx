@@ -3,6 +3,7 @@ import { useAuth } from '../auth/AuthContext';
 import { usePendingPlanImports } from '../lib/usePendingPlanImports';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { BrandMark } from './BrandMark';
+import { BuildInfo } from './BuildInfo';
 
 const NAV = [
   ['/apps', 'Applications'],
@@ -106,6 +107,7 @@ export function Shell() {
               </p>
             ) : null}
           </div>
+          <BuildInfo />
           <button
             type="button"
             className="w-full rounded-xl border border-[var(--line)] bg-white px-3 py-2 text-left text-sm font-semibold text-[var(--ink-soft)] transition hover:bg-[var(--mist)]"
@@ -134,7 +136,7 @@ export function Shell() {
                   DevWeave
                 </Link>
                 <h1 className="mt-2 truncate text-base font-medium leading-snug tracking-tight text-[var(--ink-soft)] sm:text-lg">
-                  {project?.name ?? 'No project selected'}
+                  {project?.name ?? (connection === 'checking' ? 'Loading your applications…' : 'No application yet')}
                   {project?.key ? (
                     <span className="ml-2 font-mono text-xs font-normal text-[var(--muted)]">{project.key}</span>
                   ) : null}
@@ -153,15 +155,16 @@ export function Shell() {
               <select
                 id="project-switcher"
                 className="field max-w-xs"
-                value={project?.id}
+                value={project?.id ?? ''}
                 onChange={(event) => setProjectId(event.target.value)}
               >
+                {projects.length === 0 ? <option value="">{connection === 'checking' ? 'Loading…' : 'No applications yet'}</option> : null}
                 {projects.map((item) => (
                   <option key={item.id} value={item.id}>{item.name}</option>
                 ))}
               </select>
-              <span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${live ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>
-                {live ? 'Live API' : 'Preview mode'}
+              <span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${live && connection !== 'checking' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>
+                {connection === 'checking' ? 'Connecting…' : live ? 'Live API' : 'Preview mode'}
               </span>
             </div>
           </div>

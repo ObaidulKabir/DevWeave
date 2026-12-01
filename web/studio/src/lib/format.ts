@@ -30,10 +30,10 @@ export function toneForState(state: string): 'neutral' | 'info' | 'ok' | 'warn' 
   if (['proposed', 'planned', 'draft', 'pending', 'unreviewed', 'unverified', 'reported', 'inprogress'].includes(normalized)) {
     return 'info';
   }
-  if (['superseded', 'obsolete', 'quarantined', 'onhold', 'suspended', 'contested'].includes(normalized)) {
+  if (['superseded', 'obsolete', 'quarantined', 'onhold', 'suspended', 'contested', 'overdue', 'stale'].includes(normalized)) {
     return 'warn';
   }
-  if (['rejected', 'failed', 'revoked', 'deleted', 'disconnected'].includes(normalized)) {
+  if (['rejected', 'failed', 'revoked', 'deleted', 'disconnected', 'needsattention'].includes(normalized)) {
     return 'danger';
   }
   return 'neutral';

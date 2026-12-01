@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { EmptyState, Panel } from '../components/Panel';
+import { PlanBreakdownView } from '../components/PlanBreakdownView';
 import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
 import { formatWhen, shortId } from '../lib/format';
 import { countCreated, countSelection, describeCounts, toggleKnowledge, toggleWork } from '../lib/planSelection';
 import { PLAN_IMPORTS_CHANGED } from '../lib/usePendingPlanImports';
+import type { PlanBreakdown } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 type PlanImportSummary = {
@@ -70,6 +72,8 @@ type PlanImportDetail = PlanImportSummary & {
   resultMapping?: Record<string, string> | null;
   /** Refs such as knowledge:adr or work:w2 that an approved proposal did not create. */
   declinedRefs?: string[] | null;
+  /** How the proposal breaks requirements into interdependent work. */
+  breakdown?: PlanBreakdown | null;
 };
 
 /** Human label for a declined ref such as knowledge:adr, work:w2 or codebase:repo. */
@@ -417,6 +421,23 @@ export function PlanImportPage() {
                   ))}
                 </ul>
               </section>
+
+              {detail.breakdown ? (
+                <PlanBreakdownView
+                  breakdown={detail.breakdown}
+                  work={detail.payload.workItems}
+                  knowledge={detail.payload.knowledge}
+                  included={detail.status === 'Proposed' ? selW : undefined}
+                />
+              ) : null}
+
+              {detail.status !== 'Proposed' ? (
+                <p className="rounded-xl border border-[var(--line)] bg-[var(--mist)]/40 px-4 py-3 text-sm" data-testid="decision-note">
+                  <span className="font-semibold">{detail.status}</span>
+                  {detail.reviewedAt ? ` ${formatWhen(detail.reviewedAt)}` : ''}.{' '}
+                  {detail.decisionNote ? <>Reason: {detail.decisionNote}</> : 'No reason was recorded.'}
+                </p>
+              ) : null}
 
               {detail.status === 'Proposed' ? (
                 <div className="space-y-3 border-t border-[var(--line)] pt-4">

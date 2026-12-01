@@ -167,6 +167,142 @@ public sealed class WorkItemTests
             new TenantId(Guid.NewGuid()), new ProjectId(Guid.NewGuid()), itemId, itemId, PrincipalId.New()));
     }
 
+    [Fact]
+    public void Only_the_holder_can_record_progress_on_work_in_progress()
+    {
+        var holder = PrincipalId.New();
+        var item = Create();
+
+        Assert.Throws<InvalidOperationException>(() => item.Touch(holder, "still going", 1));
+        item.Report(ReportedExecutionState.InProgress, holder, "claimed", 1);
+
+        var version = item.Version;
+        var touch = item.Touch(holder, "halfway through the endpoint", version);
+        Assert.Equal(version + 1, item.Version);
+        Assert.Equal("InProgress", touch.FromState);
+        Assert.Equal("InProgress", touch.ToState);
+        Assert.Equal(holder, item.ReportedBy);
+
+        Assert.Throws<InvalidOperationException>(() => item.Touch(PrincipalId.New(), "not mine", item.Version));
+        Assert.Throws<ArgumentException>(() => item.Touch(holder, " ", item.Version));
+    }
+
+    [Fact]
+    public void Reclaiming_work_moves_the_holder_and_counts_the_takeover()
+    {
+        var first = PrincipalId.New();
+        var second = PrincipalId.New();
+        var item = Create();
+
+        // Free work cannot be taken over, and an agent cannot take over its own work.
+        Assert.Throws<InvalidOperationException>(() => item.Reclaim(second, "stale", 1));
+        item.Report(ReportedExecutionState.InProgress, first, "claimed", 1);
+        Assert.Throws<InvalidOperationException>(() => item.Reclaim(first, "stale", item.Version));
+
+        var transition = item.Reclaim(second, "No progress for 61 minutes", item.Version);
+        Assert.Equal(second, item.ReportedBy);
+        Assert.Equal(1, item.ReclaimCount);
+        Assert.Equal(ReportedExecutionState.InProgress, item.ReportedState);
+        Assert.Equal(second, transition.ActorId);
+        Assert.Contains("61 minutes", transition.Reason, StringComparison.Ordinal);
+
+        // The previous holder has lost the claim and can no longer record progress on it.
+        Assert.Throws<InvalidOperationException>(() => item.Touch(first, "still here", item.Version));
+
+        item.Reclaim(first, "Quiet again", item.Version);
+        Assert.Equal(2, item.ReclaimCount);
+    }
+
+    [Fact]
+    public void Releasing_work_returns_it_to_the_pool_for_the_holder_or_a_reviewer_only()
+    {
+        var holder = PrincipalId.New();
+        var stranger = PrincipalId.New();
+        var item = Create();
+
+        Assert.Throws<InvalidOperationException>(() => item.Release(holder, "not started", 1, mayReleaseAny: false));
+        item.Report(ReportedExecutionState.InProgress, holder, "claimed", 1);
+        item.Reclaim(stranger, "stale", item.Version);
+
+        // The original holder no longer holds it, so they cannot release it; a reviewer can release anyone's.
+        Assert.Throws<InvalidOperationException>(() => item.Release(holder, "give up", item.Version, mayReleaseAny: false));
+        var released = item.Release(PrincipalId.New(), "Agent stopped responding", item.Version, mayReleaseAny: true);
+
+        Assert.Equal(ReportedExecutionState.NotStarted, item.ReportedState);
+        Assert.Null(item.ReportedBy);
+        Assert.Equal(0, item.ReclaimCount);
+        Assert.Equal("NotStarted", released.ToState);
+
+        // Once back in the pool it can be claimed afresh.
+        item.Report(ReportedExecutionState.InProgress, holder, "claimed again", item.Version);
+        Assert.Equal(holder, item.ReportedBy);
+        Assert.Equal(0, item.ReclaimCount);
+    }
+
+    [Fact]
+    public void Taking_work_commits_to_an_estimate_that_only_that_claim_carries()
+    {
+        var holder = PrincipalId.New();
+        var item = Create();
+        var from = DateTimeOffset.UtcNow.AddMinutes(10);
+        var by = DateTimeOffset.UtcNow.AddMinutes(30);
+
+        // The window must be ordered and still ahead of us.
+        Assert.Throws<ArgumentException>(() => item.StartWork(holder, "claimed", 1, by, from));
+        Assert.Throws<ArgumentException>(() => item.StartWork(holder, "claimed", 1, from.AddHours(-2), from.AddHours(-1)));
+        Assert.Null(item.EstimatedFinishBy);
+
+        item.StartWork(holder, "claimed", 1, from, by);
+        Assert.Equal(ReportedExecutionState.InProgress, item.ReportedState);
+        Assert.Equal(from, item.EstimatedFinishFrom);
+        Assert.Equal(by, item.EstimatedFinishBy);
+
+        // A plain report ends the claim's promise: reopening later does not inherit an old deadline.
+        item.Report(ReportedExecutionState.Completed, holder, "done", item.Version);
+        Assert.Null(item.EstimatedFinishBy);
+        item.Report(ReportedExecutionState.InProgress, holder, "reopened", item.Version);
+        Assert.Null(item.EstimatedFinishFrom);
+        Assert.Null(item.EstimatedFinishBy);
+    }
+
+    [Fact]
+    public void A_heartbeat_moves_the_deadline_only_when_it_carries_a_new_estimate()
+    {
+        var holder = PrincipalId.New();
+        var item = Create();
+        var by = DateTimeOffset.UtcNow.AddMinutes(30);
+        item.StartWork(holder, "claimed", 1, by.AddMinutes(-20), by);
+
+        item.Touch(holder, "progress only", item.Version);
+        Assert.Equal(by, item.EstimatedFinishBy);
+
+        var later = DateTimeOffset.UtcNow.AddMinutes(90);
+        item.Touch(holder, "needs longer", item.Version, later.AddMinutes(-30), later);
+        Assert.Equal(later, item.EstimatedFinishBy);
+        Assert.Equal(later.AddMinutes(-30), item.EstimatedFinishFrom);
+
+        Assert.Throws<ArgumentException>(() =>
+            item.Touch(holder, "bad window", item.Version, later, later.AddMinutes(-5)));
+    }
+
+    [Fact]
+    public void A_takeover_brings_the_new_holders_own_estimate_and_release_clears_it()
+    {
+        var first = PrincipalId.New();
+        var second = PrincipalId.New();
+        var item = Create();
+        item.StartWork(first, "claimed", 1, DateTimeOffset.UtcNow.AddMinutes(5), DateTimeOffset.UtcNow.AddMinutes(10));
+
+        var newBy = DateTimeOffset.UtcNow.AddMinutes(45);
+        item.Reclaim(second, "stale", item.Version, newBy.AddMinutes(-15), newBy);
+        Assert.Equal(second, item.ReportedBy);
+        Assert.Equal(newBy, item.EstimatedFinishBy);
+
+        item.Release(second, "cannot finish", item.Version, mayReleaseAny: false);
+        Assert.Null(item.EstimatedFinishBy);
+        Assert.Null(item.EstimatedFinishFrom);
+    }
+
     private static WorkItem Create() =>
         WorkItem.Create(new TenantId(Guid.NewGuid()), new ProjectId(Guid.NewGuid()),
             "DW-1", "Implement endpoint", "Work item description", null, null, null,

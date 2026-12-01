@@ -31,6 +31,41 @@ public static class PlanDesignProjection
         link.CreatedAt,
     };
 
+    /// <summary>
+    /// The proposal plus the draft Knowledge item created with it: where to review it and what is still missing.
+    /// </summary>
+    public static object ProposalWithDraft(ExpansionProposed result)
+    {
+        var item = result.Draft.Item;
+        return new
+        {
+            id = result.Proposal.Id.Value,
+            parentItemId = result.Proposal.ParentItemId.Value,
+            result.Proposal.Key,
+            result.Proposal.Title,
+            result.Proposal.TypeId,
+            result.Proposal.Rationale,
+            proposedBy = result.Proposal.ProposedBy.Value,
+            status = result.Proposal.Status.ToString(),
+            resolvedItemId = result.Proposal.ResolvedItemId?.Value,
+            reviewedBy = result.Proposal.ReviewedBy?.Value,
+            result.Proposal.ReviewedAt,
+            decisionNote = result.Proposal.DecisionNote,
+            draft = new
+            {
+                itemId = item.Id.Value,
+                key = item.Key,
+                created = result.Draft.Created,
+                hasContent = result.Draft.HasContent,
+                state = item.State.ToString(),
+                reviewState = item.ReviewState.ToString(),
+                next = result.Draft.HasContent
+                    ? "A human reviews and approves this draft on the Knowledge page, then accepts the proposal against it on Plan outline."
+                    : "The draft has no content yet: add a revision on the Knowledge page, have it reviewed, then accept the proposal against it.",
+            },
+        };
+    }
+
     public static object Proposal(PlanExpansionProposal proposal) => new
     {
         id = proposal.Id.Value,

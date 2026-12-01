@@ -934,6 +934,34 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         Assert.Equal(ReportedExecutionState.NotStarted, (await WorkByKeyAsync(seed))[key].ReportedState);
     }
 
+    [Fact]
+    public async Task A_worker_that_needs_longer_moves_its_own_deadline_with_its_next_heartbeat()
+    {
+        var seed = await SeedAsync();
+        var key = $"X-{Guid.NewGuid().ToString("N")[..6]}";
+        await SeedSingleWorkItemAsync(seed, key);
+
+        DateTimeOffset? promised = null, moved = null;
+        var worker = WorkerFor(seed, seed.Executor.Id.Value, new ScriptedExecutor(async (_, progress, ct) =>
+        {
+            promised = (await WorkByKeyAsync(seed))[key].EstimatedFinishBy;
+            progress.Note = "Harder than expected.";
+            progress.RequestMoreTime(120);
+            await Task.Delay(600, ct); // several heartbeats at 100 ms
+            moved = (await WorkByKeyAsync(seed))[key].EstimatedFinishBy;
+            return DevWeave.AgentClient.WorkOutcome.Completed("Done, late.");
+        }), heartbeat: TimeSpan.FromMilliseconds(100));
+
+        var result = await worker.RunOnceAsync();
+
+        Assert.Equal(DevWeave.AgentClient.RunStatus.Completed, result.Status);
+        Assert.NotNull(promised);
+        Assert.NotNull(moved);
+        // The first estimate was the default 60 minutes; the heartbeat replaced it with the 120 the agent asked for.
+        Assert.True(promised < DateTimeOffset.UtcNow.AddMinutes(61));
+        Assert.True(moved > promised!.Value.AddMinutes(30), "The deadline should have moved out.");
+    }
+
     /// <summary>Adds the estimate every claim must carry unless the test sets its own.</summary>
     private static System.Text.Json.Nodes.JsonObject WithEstimate(object args, int min = 5, int max = 30)
     {

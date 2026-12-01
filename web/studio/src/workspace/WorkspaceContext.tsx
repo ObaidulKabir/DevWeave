@@ -122,8 +122,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { authenticated, tenantId: authTenantId } = useAuth();
   const tenantId = authTenantId ?? getActiveTenantId();
   const [connection, setConnection] = useState<'checking' | 'online' | 'unreachable'>('checking');
-  const [projects, setProjects] = useState<Project[]>(DEMO_PROJECTS);
-  const [projectId, setProjectIdState] = useState(DEMO_PROJECTS[0].id);
+  // A signed-in tenant starts with no projects instead of the demo one, so the header never names a project
+  // that does not exist while the real list is still loading.
+  const startsLive = authenticated && hasLiveConfig();
+  const [projects, setProjects] = useState<Project[]>(() => (startsLive ? [] : DEMO_PROJECTS));
+  const [projectId, setProjectIdState] = useState(() => (startsLive ? '' : DEMO_PROJECTS[0].id));
   const [metrics, setMetrics] = useState<Metric[]>([]);
   const [knowledge, setKnowledge] = useState<KnowledgeItem[]>([]);
   const [relationships, setRelationships] = useState<Relationship[]>([]);

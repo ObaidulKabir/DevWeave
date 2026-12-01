@@ -42,12 +42,19 @@ export function BuildInfo() {
       <p className="mt-1 font-mono" title={`Built ${__STUDIO_BUILT_AT__}`}>
         Studio {__STUDIO_VERSION__} · {studioCommit}
       </p>
-      <p className="font-mono" title={typeof api === 'object' && api?.startedAt ? `Started ${formatWhen(api.startedAt)}` : undefined}>
+      <p
+        className="break-all font-mono"
+        title={
+          typeof api === 'object' && api
+            ? `${api.commit ?? 'no commit recorded'}${api.startedAt ? ` · started ${formatWhen(api.startedAt)}` : ''}`
+            : undefined
+        }
+      >
         {api === null
           ? 'API · sign in to check'
           : api === 'unavailable'
             ? 'API · version unavailable'
-            : `API ${api.version} · ${api.commit ?? 'no commit recorded'}`}
+            : `API ${api.version} · ${api.commit ? api.commit.slice(0, 7) : 'no commit recorded'}`}
       </p>
     </div>
   );

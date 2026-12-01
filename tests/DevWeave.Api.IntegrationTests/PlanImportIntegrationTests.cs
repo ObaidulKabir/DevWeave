@@ -1031,6 +1031,66 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
     }
 
     [Fact]
+    public async Task Work_proposals_are_refused_once_the_requirement_moves_and_nobody_reviews_their_own()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+        using var plan = await CallToolAsync(agent, url, 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = Core($"edge-{Guid.NewGuid():N}", new[] { Note("root", content: """{"summary":"Checkout"}""") },
+                new object[] { new { itemRef = "root", parentRef = (string?)null, position = 0 } }),
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+        Guid rootId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            rootId = (await db.PlanOutlineNodes.SingleAsync(n => n.ProjectId == seed.Project.Id)).ItemId.Value;
+        }
+
+        var basePath = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan/work-proposals";
+        using var agentProposal = await CallToolAsync(agent, url, 2, new
+        {
+            name = "propose_work_item",
+            arguments = new { knowledgeItemId = rootId, key = "W-AGENT", title = "Agent work", description = "Build the module." },
+        });
+        var agentProposalId = McpJson.Payload(agentProposal.RootElement).GetProperty("id").GetGuid();
+
+        // A person can propose too, but cannot be the one to decide it.
+        using var ownProposal = await owner.PostAsJsonAsync(basePath,
+            new { knowledgeItemId = rootId, key = "W-OWN", title = "Own work", description = "Do it myself." }, JsonOptions);
+        using var ownBody = await ReadOkAsync<JsonDocument>(ownProposal, HttpStatusCode.Created);
+        var ownId = ownBody.RootElement.GetProperty("id").GetGuid();
+        using var selfDecision = await owner.PostAsJsonAsync($"{basePath}/{ownId}/decide", new { accept = true }, JsonOptions);
+        Assert.Equal(HttpStatusCode.Conflict, selfDecision.StatusCode);
+
+        // The owner revises the requirement: the work was written against older content.
+        using var revised = await owner.PostAsJsonAsync(
+            $"/tenants/{seed.Tenant.Id.Value}/knowledge/{rootId}/revisions",
+            new AddRevisionRequest(1, "1.0", """{"summary":"Checkout, revised"}""", seed.Owner.Id.Value, "Tighten", null, null),
+            JsonOptions);
+        var revision = await ReadOkAsync<KnowledgeRevisionResponse>(revised, HttpStatusCode.Created);
+
+        // Nothing new can be proposed against unreviewed content, and the old proposal can only be rejected.
+        await AssertRefusedAsync(agent, url, 3, new
+        {
+            knowledgeItemId = rootId, key = "W-NEW", title = "New", description = "New work.",
+        }, -32009, "conflict", "human-reviewed", "propose_work_item");
+
+        using (var approvedRevision = await owner.PostAsJsonAsync(
+            $"/tenants/{seed.Tenant.Id.Value}/knowledge/{rootId}/approve", new ReviewRevisionRequest(revision.Id, "Reviewed")))
+            Assert.Equal(HttpStatusCode.OK, approvedRevision.StatusCode);
+        using var stale = await owner.PostAsJsonAsync($"{basePath}/{agentProposalId}/decide", new { accept = true }, JsonOptions);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var rejected = await owner.PostAsJsonAsync($"{basePath}/{agentProposalId}/decide",
+            new { accept = false, note = "Superseded by the revision" }, JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
+    }
+
+    [Fact]
     public async Task Changing_a_requirement_leaves_the_work_link_on_the_previous_revision()
     {
         var seed = await SeedAsync(planning: true, execution: false);

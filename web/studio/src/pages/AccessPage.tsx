@@ -4,6 +4,7 @@ import { ConnectionCheck } from '../components/ConnectionCheck';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { createTenantApplication, slugifyKey } from '../lib/apps';
+import { agentConnectionPaste } from '../lib/agentConnection';
 import { apiFetch, publicApiOrigin } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import type {
@@ -67,7 +68,6 @@ export function AccessPage() {
   const [keyLabel, setKeyLabel] = useState('mcp-planning');
   const [agentPreset, setAgentPreset] = useState<AgentPreset>('Planning');
   const [issued, setIssued] = useState<AgentCredentialIssued | null>(null);
-  const [copied, setCopied] = useState(false);
   const [localNote, setLocalNote] = useState<string | null>(null);
 
   // An explicit selection that is not in the list yet (for example a just-created agent whose list is
@@ -86,6 +86,25 @@ export function AccessPage() {
   // Credential-only exchange: the credential id identifies its agent, so there is no second id to keep in sync.
   const authPath = (credentialId?: string) =>
     `/tenants/${tenantId ?? '{tenantId}'}/agent-credentials/${credentialId ?? '{credentialId}'}/authenticate`;
+  const connectionPaste = issued && tenantId
+    ? agentConnectionPaste({
+        origin: apiOrigin,
+        tenantId,
+        credentialId: issued.id,
+        secret: issued.plainTextSecret,
+        projectId: project?.id,
+      })
+    : '';
+
+  async function copyConnection() {
+    if (!connectionPaste) return;
+    try {
+      await navigator.clipboard.writeText(connectionPaste);
+      setLocalNote('Connection copied.');
+    } catch {
+      setLocalNote('Clipboard blocked — select and copy it manually.');
+    }
+  }
 
   const loadAgents = useCallback(async () => {
     if (!tenantId || !live) {
@@ -167,7 +186,6 @@ export function AccessPage() {
     event.preventDefault();
     if (!tenantId || !project || !live) return;
     setLocalNote(null);
-    setCopied(false);
 
     // One all-or-nothing call: the server creates the agent when asked, adds it to the tenant and project, approves
     // the preset's grants and issues the key, so a failure part way leaves nothing half set up.
@@ -241,16 +259,6 @@ export function AccessPage() {
       setLocalNote(err instanceof Error ? err.message : 'Key test failed.');
     } finally {
       setTesting(false);
-    }
-  }
-
-  async function copySecret() {
-    if (!issued?.plainTextSecret) return;
-    try {
-      await navigator.clipboard.writeText(issued.plainTextSecret);
-      setCopied(true);
-    } catch {
-      setLocalNote('Clipboard blocked — select and copy the secret manually.');
     }
   }
 
@@ -493,28 +501,28 @@ export function AccessPage() {
 
           {issued ? (
             <div className="border-b border-[var(--line)] bg-amber-50/70 px-5 py-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-900">Secret shown once</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-900">Shown once. Give this to the desktop agent.</p>
               <p className="mt-2 text-sm text-amber-950">
-                Label <span className="font-semibold">{issued.label}</span> · credential{' '}
-                <span className="font-mono text-xs">{issued.id}</span>
-              </p>
-              <p className="mt-1 text-xs text-amber-950">
-                Agent <span className="font-mono">{issued.agentId}</span> · tenant{' '}
-                <span className="font-mono">{tenantId}</span>
+                Label <span className="font-semibold">{issued.label}</span>. It contains the API key, the exchange address, and this application’s MCP address.
               </p>
               <pre className="mt-3 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-xs text-[var(--ink)]">
-                {issued.plainTextSecret}
+                {connectionPaste || issued.plainTextSecret}
               </pre>
-              <ConnectCommands
-                exchangeUrl={`${apiOrigin}${authPath(issued.id)}`}
-                secret={issued.plainTextSecret}
-                mcpUrl={mcpUrl}
-                onNote={setLocalNote}
-              />
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" className="btn btn-ghost" onClick={() => void copySecret()}>
-                  {copied ? 'Copied' : 'Copy secret'}
+              <div className="mt-3">
+                <button type="button" className="btn btn-primary" onClick={() => void copyConnection()}>
+                  Copy connection
                 </button>
+              </div>
+              <details className="mt-4">
+                <summary className="cursor-pointer text-xs font-semibold uppercase tracking-[0.12em] text-amber-900">Separate commands</summary>
+                <ConnectCommands
+                  exchangeUrl={`${apiOrigin}${authPath(issued.id)}`}
+                  secret={issued.plainTextSecret}
+                  mcpUrl={mcpUrl}
+                  onNote={setLocalNote}
+                />
+              </details>
+              <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" className="btn btn-ghost" disabled={testing || !live} onClick={() => void testKey()}>
                   {testing ? 'Testing…' : 'Test this key'}
                 </button>

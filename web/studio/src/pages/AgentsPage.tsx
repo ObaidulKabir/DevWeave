@@ -7,6 +7,7 @@ import { ConnectionCheck } from '../components/ConnectionCheck';
 import { slugifyKey } from '../lib/apps';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
+import { agentConnectionPaste } from '../lib/agentConnection';
 import { ApiError, apiFetch, publicApiOrigin } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import type {
@@ -338,7 +339,7 @@ export function AgentsPage() {
       setIssued(connected.credential);
       setCopied(false);
       setSelectedId(connected.agent.id);
-    }, `${preset} agent connected to ${project.name}. Copy its key now: it is shown only once.`);
+    }, `${preset} agent connected to ${project.name}. Copy the connection now: it is shown only once.`);
   }
 
   function registerAgent(event: FormEvent) {
@@ -560,16 +561,25 @@ export function AgentsPage() {
     setConfirmation(null);
   }
 
-  async function copySecret() {
-    if (!issued) return;
+  const connectionPaste = issued && tenantId
+    ? agentConnectionPaste({
+        origin: publicApiOrigin(),
+        tenantId,
+        credentialId: issued.id,
+        secret: issued.plainTextSecret,
+        projectId: project?.id,
+      })
+    : '';
+
+  async function copyConnection() {
+    if (!connectionPaste) return;
     try {
-      await navigator.clipboard.writeText(issued.plainTextSecret);
+      await navigator.clipboard.writeText(connectionPaste);
       setCopied(true);
     } catch {
-      setNote('Clipboard blocked: select the secret and copy it manually.');
+      setNote('Clipboard blocked: select the connection and copy it manually.');
     }
   }
-
 
   const issuedSecretPanel = issued ? (
     <section
@@ -577,23 +587,25 @@ export function AgentsPage() {
       className="panel rounded-2xl border-amber-300 bg-amber-50/80 px-5 py-4"
       aria-live="polite"
     >
-      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-900">Secret shown once</p>
+      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-900">Shown once. Give this to the desktop agent.</p>
       <p className="mt-2 text-sm text-amber-950">
-        Key <span className="font-semibold">{issued.label}</span> · credential id{' '}
-        <span className="font-mono text-xs">{issued.id}</span>
+        Key <span className="font-semibold">{issued.label}</span>. It contains the API key, the exchange address, and this application’s MCP address.
       </p>
       <pre className="mt-3 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-xs text-[var(--ink)]">
-        {issued.plainTextSecret}
+        {connectionPaste}
       </pre>
-      <ConnectCommands
-        exchangeUrl={`${publicApiOrigin()}/tenants/${tenantId}/agent-credentials/${issued.id}/authenticate`}
-        secret={issued.plainTextSecret}
-        mcpUrl={project ? `${publicApiOrigin()}/tenants/${tenantId}/projects/${project.id}/mcp/rpc` : undefined}
-        onNote={setNote}
-      />
+      <details className="mt-3">
+        <summary className="cursor-pointer text-xs font-semibold uppercase tracking-[0.12em] text-amber-900">Separate commands</summary>
+        <ConnectCommands
+          exchangeUrl={`${publicApiOrigin()}/tenants/${tenantId}/agent-credentials/${issued.id}/authenticate`}
+          secret={issued.plainTextSecret}
+          mcpUrl={project ? `${publicApiOrigin()}/tenants/${tenantId}/projects/${project.id}/mcp/rpc` : undefined}
+          onNote={setNote}
+        />
+      </details>
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" className="btn btn-primary" onClick={() => void copySecret()}>
-          {copied ? 'Copied' : 'Copy secret'}
+        <button type="button" className="btn btn-primary" onClick={() => void copyConnection()}>
+          {copied ? 'Copied' : 'Copy connection'}
         </button>
         <button type="button" className="btn btn-ghost" onClick={() => setIssued(null)}>
           I have stored it

@@ -107,13 +107,24 @@ function Stat({ label, value, hint, tone = 'neutral' }: { label: string; value: 
   );
 }
 
-function SectionTitle({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
+function Disclosure({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">{children}</h3>
-      {aside}
-    </div>
+    <details className="group rounded-xl border border-[var(--line)] bg-white">
+      <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-[var(--ink)] [&::-webkit-details-marker]:hidden">
+        <span className="mr-2 inline-block text-[var(--muted)] transition group-open:rotate-90" aria-hidden="true">›</span>
+        {title}
+        {hint ? <span className="ml-2 font-normal text-[var(--muted)]">{hint}</span> : null}
+      </summary>
+      <div className="space-y-3 border-t border-[var(--line)] px-4 py-4">{children}</div>
+    </details>
   );
+}
+
+function agentRole(email: string): string | null {
+  if (email.includes('-planning@')) return 'Planning';
+  if (email.includes('-execution@')) return 'Execution';
+  if (email.includes('-combined@')) return 'Solo';
+  return null;
 }
 
 export function AgentsPage() {
@@ -622,16 +633,10 @@ export function AgentsPage() {
               Agents
             </p>
             <h2 className="font-display mt-2 text-3xl font-bold tracking-tight">
-              {project ? `Agents for ${project.name}` : 'Agent management'}
+              {project ? project.name : 'Choose an application'}
             </h2>
-            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
-              Manage agents for the selected application: grants, API keys, and live runtimes. Agents only propose;
-              grants take effect after a person approves them.
-            </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <label className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]" htmlFor="agents-project">
-                Application
-              </label>
+              <label className="sr-only" htmlFor="agents-project">Application</label>
               <select
                 id="agents-project"
                 className="field max-w-xs"
@@ -661,17 +666,65 @@ export function AgentsPage() {
         {note ? <p className="mt-4 text-sm text-[var(--ink)]" role="status">{note}</p> : null}
       </section>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Stat label="Agents" value={stats.activeAgents} hint={`${enriched.length} registered`} />
-        <Stat label="Active API keys" value={stats.activeKeys} />
-        <Stat label="Awaiting approval" value={stats.pending} tone={stats.pending > 0 ? 'warn' : 'neutral'} hint="Proposed grants" />
-        <Stat
-          label="Connected runtimes"
-          value={stats.connected}
-          tone={stats.connected > 0 ? 'ok' : 'neutral'}
-          hint={project ? `in ${project.name} · ${leases.length} active lease(s)` : 'select a project'}
-        />
-      </div>
+      <section className="panel rounded-2xl px-5 py-5">
+        <h3 className="font-display text-lg font-bold">Connect an agent</h3>
+        <p className="mt-1 max-w-2xl text-sm text-[var(--muted)]">
+          One click creates the agent, approves its access{project ? ` to ${project.name}` : ''}, and shows a key once.
+        </p>
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          {([
+            ['Planning', 'Planning', 'Designs the plan from your requirements.'],
+            ['Execution', 'Execution', 'Takes ready work and builds it.'],
+            ['Combined', 'Solo', 'Does both. Use this for one agent.'],
+          ] as const).map(([preset, label, hint]) => (
+            <button
+              key={preset}
+              type="button"
+              className="rounded-xl border border-[var(--line)] bg-white px-4 py-3 text-left transition hover:border-[var(--signal)] disabled:opacity-50"
+              disabled={disabled || !project}
+              onClick={() => connectPreset(preset)}
+            >
+              <span className="block text-sm font-semibold text-[var(--ink)]">{label}</span>
+              <span className="mt-1 block text-xs font-normal text-[var(--muted)]">{hint}</span>
+            </button>
+          ))}
+        </div>
+        {!project ? <p className="mt-3 text-sm text-amber-800">Create or select an application first.</p> : null}
+        <details className="mt-4">
+          <summary className="cursor-pointer text-sm font-semibold text-[var(--muted)]">Use a specific email instead</summary>
+          <form onSubmit={registerAgent} className="mt-3 flex gap-2">
+            <label className="sr-only" htmlFor="new-agent-email">Agent email</label>
+            <input
+              id="new-agent-email"
+              type="email"
+              className="field font-mono text-sm"
+              placeholder="builder@agents.example.com"
+              value={newEmail}
+              disabled={disabled}
+              onChange={(event) => setNewEmail(event.target.value)}
+              required
+            />
+            <button type="submit" className="btn btn-primary shrink-0" disabled={disabled || !newEmail.trim()}>
+              Add
+            </button>
+          </form>
+          <p className="mt-2 text-xs text-[var(--muted)]">This only registers the agent. Grant access and issue a key afterwards.</p>
+        </details>
+      </section>
+
+      <Disclosure title="Activity" hint={`${stats.activeAgents} agents · ${stats.activeKeys} keys · ${stats.connected} online`}>
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <Stat label="Agents" value={stats.activeAgents} hint={`${enriched.length} registered`} />
+          <Stat label="Active API keys" value={stats.activeKeys} />
+          <Stat label="Awaiting approval" value={stats.pending} tone={stats.pending > 0 ? 'warn' : 'neutral'} hint="Proposed grants" />
+          <Stat
+            label="Connected runtimes"
+            value={stats.connected}
+            tone={stats.connected > 0 ? 'ok' : 'neutral'}
+            hint={project ? `in ${project.name} · ${leases.length} active lease(s)` : 'select a project'}
+          />
+        </div>
+      </Disclosure>
 
       {/* The secret normally shows inside the key list it belongs to; fall back to the top of the page
           when a different agent is selected so it can never be missed. */}
@@ -706,88 +759,39 @@ export function AgentsPage() {
       ) : null}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-        <Panel title="Agents" subtitle={`${visible.length} of ${enriched.length} shown`}>
-          <div className="space-y-3 border-b border-[var(--line)] px-5 py-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Connect an agent</p>
-              <p className="mt-1 text-xs text-[var(--muted)]">
-                One click creates the agent, approves its access to {project ? project.name : 'the application'} and issues a key to paste into its MCP client.
-              </p>
-            </div>
-            <div className="grid gap-2">
-              {([
-                ['Planning', 'Planning agent', 'Designs knowledge, relations and work from your requirements.'],
-                ['Execution', 'Execution agent', 'Takes ready work in dependency order and builds it.'],
-                ['Combined', 'Solo agent', 'Does both, for a single agent or a pilot.'],
-              ] as const).map(([preset, label, hint]) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className="btn btn-ghost flex flex-col items-start gap-0.5 text-left"
-                  disabled={disabled || !project}
-                  onClick={() => connectPreset(preset)}
-                >
-                  <span className="text-sm font-semibold">{label}</span>
-                  <span className="text-xs font-normal text-[var(--muted)]">{hint}</span>
-                </button>
-              ))}
-            </div>
-            {!project ? <p className="text-xs text-amber-800">Create or select an application first.</p> : null}
-          </div>
-
+        <Panel title="Agents" subtitle={enriched.length === 0 ? 'None yet' : `${visible.length} shown`}>
           <details className="border-b border-[var(--line)]">
-          <summary className="cursor-pointer px-5 py-3 text-xs font-semibold text-[var(--muted)]">Register an agent by email instead</summary>
-          <form onSubmit={registerAgent} className="space-y-2 px-5 pb-4">
-            <label htmlFor="new-agent-email" className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
-              Register agent
-            </label>
-            <div className="flex gap-2">
+            <summary className="cursor-pointer px-5 py-3 text-sm font-semibold text-[var(--muted)]">Search and filter</summary>
+            <div className="space-y-2 px-5 pb-4">
               <input
-                id="new-agent-email"
-                type="email"
-                className="field font-mono text-sm"
-                placeholder="builder@agents.example.com"
-                value={newEmail}
-                disabled={disabled}
-                onChange={(event) => setNewEmail(event.target.value)}
-                required
+                aria-label="Search agents"
+                className="field text-sm"
+                placeholder="Search by email or id"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
               />
-              <button type="submit" className="btn btn-primary shrink-0" disabled={disabled || !newEmail.trim()}>
-                Add
-              </button>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter agents">
+                {([
+                  ['all', 'All'],
+                  ['attention', 'Needs attention'],
+                  ['no-key', 'No active key'],
+                  ['offboarded', 'Offboarded'],
+                ] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={filter === value}
+                    onClick={() => setFilter(value)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      filter === value ? 'bg-[var(--ink)] text-white' : 'bg-slate-100 text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </form>
           </details>
-
-          <div className="space-y-2 border-b border-[var(--line)] px-5 py-3">
-            <input
-              aria-label="Search agents"
-              className="field text-sm"
-              placeholder="Search by email or id"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter agents">
-              {([
-                ['all', 'All'],
-                ['attention', 'Needs attention'],
-                ['no-key', 'No active key'],
-                ['offboarded', 'Offboarded'],
-              ] as const).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={filter === value}
-                  onClick={() => setFilter(value)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-                    filter === value ? 'bg-[var(--ink)] text-white' : 'bg-slate-100 text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
 
           {visible.length === 0 ? (
             <EmptyState label={enriched.length === 0 ? 'No agents registered yet.' : 'No agents match this filter.'} />
@@ -795,10 +799,12 @@ export function AgentsPage() {
             <ul className="max-h-[36rem] divide-y divide-[var(--line)] overflow-y-auto">
               {visible.map((record) => {
                 const activeKeys = record.credentials.filter((c) => credentialState(c) === 'Active').length;
-                const approved = record.grants.filter((g) => grantState(g) === 'Approved').length;
-                const pending = record.grants.filter((g) => g.status === 'Proposed').length;
+                const approved = record.grants.some((g) => grantState(g) === 'Approved');
+                const pending = record.grants.some((g) => g.status === 'Proposed');
                 const online = runtimes.some((r) => r.principalId === record.agent.id && r.status === 'Connected');
                 const offboarded = !record.agent.isActive || record.membership?.status === 'Revoked';
+                const role = agentRole(record.agent.email);
+                const status = offboarded ? 'Offboarded' : online ? 'Online' : pending ? 'Needs approval' : activeKeys > 0 && approved ? 'Ready' : activeKeys === 0 ? 'Needs a key' : 'Needs access';
                 const active = record.agent.id === selected?.agent.id;
                 return (
                   <li key={record.agent.id}>
@@ -808,22 +814,11 @@ export function AgentsPage() {
                       aria-current={active ? 'true' : undefined}
                       className={`w-full px-5 py-3 text-left transition hover:bg-white/70 ${active ? 'bg-teal-50/70' : ''}`}
                     >
-                      <div className="flex items-center gap-2">
-                        <span
-                          aria-hidden="true"
-                          className={`h-2 w-2 shrink-0 rounded-full ${online ? 'bg-emerald-500' : offboarded ? 'bg-rose-400' : 'bg-slate-300'}`}
-                        />
-                        <p className="truncate text-sm font-semibold text-[var(--ink)]">{record.agent.email}</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-sm font-semibold text-[var(--ink)]">{role ?? record.agent.email}</p>
+                        <span className={`shrink-0 text-[11px] font-semibold ${online ? 'text-emerald-700' : pending ? 'text-amber-800' : 'text-[var(--muted)]'}`}>{status}</span>
                       </div>
-                      <p className="mt-1 pl-4 text-xs text-[var(--muted)]">
-                        {offboarded ? 'Offboarded' : `${activeKeys} key${activeKeys === 1 ? '' : 's'} · ${approved} grant${approved === 1 ? '' : 's'}`}
-                        {online ? ' · online' : ''}
-                      </p>
-                      {pending > 0 ? (
-                        <span className="mt-1.5 ml-4 inline-block rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                          {pending} awaiting approval
-                        </span>
-                      ) : null}
+                      {role ? <p className="mt-0.5 truncate text-xs text-[var(--muted)]">{record.agent.email}</p> : null}
                     </button>
                   </li>
                 );
@@ -838,34 +833,38 @@ export function AgentsPage() {
           </Panel>
         ) : (
           <section className="panel overflow-hidden rounded-2xl">
-            <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--line)] px-5 py-4">
-              <div className="min-w-0">
-                <h2 className="font-display truncate text-xl font-bold tracking-tight">{selected.agent.email}</h2>
-                <p className="mt-1 font-mono text-[11px] text-[var(--muted)]">{selected.agent.id}</p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  <StateBadge label="principal" value={selected.agent.isActive ? 'Active' : 'Inactive'} />
-                  <StateBadge label="tenant" value={selected.membership?.status ?? 'Not a member'} />
-                  {selected.membership ? <StateBadge label="role" value={selected.membership.role} /> : null}
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {project ? (
-                  <button type="button" className="btn btn-ghost text-xs" disabled={disabled} onClick={() => addToProject(selected.agent.id)}>
-                    Add to {project.name}
-                  </button>
-                ) : null}
-                <button type="button" className="btn btn-danger text-xs" disabled={disabled} onClick={() => confirmOffboard(selected)}>
-                  Offboard
-                </button>
-              </div>
+            <header className="border-b border-[var(--line)] px-5 py-4">
+              <h2 className="font-display truncate text-xl font-bold tracking-tight">
+                {agentRole(selected.agent.email) ?? selected.agent.email}
+              </h2>
+              <p className="mt-1 text-sm text-[var(--muted)]">
+                {selectedRuntimes.some((runtime) => runtime.status === 'Connected')
+                  ? 'Online in this application.'
+                  : !selected.agent.isActive || selected.membership?.status === 'Revoked'
+                    ? 'This agent is offboarded.'
+                    : selected.credentials.some((credential) => credentialState(credential) === 'Active')
+                      && selected.grants.some((grant) => grantState(grant) === 'Approved')
+                      ? 'Ready to connect. The key is shown once, just after you connect.'
+                      : selected.credentials.some((credential) => credentialState(credential) === 'Active')
+                        ? 'This agent has a key and still needs approved access.'
+                        : 'No active key. Connect this role again to issue one.'}
+              </p>
             </header>
 
-            <div className="space-y-8 px-5 py-5">
-              {/* Grants */}
-              <div className="space-y-3">
-                <SectionTitle aside={<span className="text-xs text-[var(--muted)]">{selected.grants.length} total</span>}>
-                  Access grants
-                </SectionTitle>
+            <div className="space-y-4 px-5 py-5">
+              <ConnectionCheck
+                tenantId={tenantId}
+                agentId={selected.agent.id}
+                projectId={project?.id}
+                projectName={project?.name}
+                live={live}
+              />
+              {issued && issued.agentId === selected.agent.id ? issuedSecretPanel : null}
+
+              <Disclosure
+                title="Access grants"
+                hint={`${selected.grants.filter((grant) => grantState(grant) === 'Approved').length} approved`}
+              >
                 {selected.grants.length === 0 ? (
                   <p className="text-sm text-[var(--muted)]">No grants. The agent can authenticate but cannot read or do anything.</p>
                 ) : (
@@ -1010,21 +1009,12 @@ export function AgentsPage() {
                     </button>
                   </div>
                 </form>
-              </div>
+              </Disclosure>
 
-              {/* API keys */}
-              <div className="space-y-3">
-                <SectionTitle aside={<span className="text-xs text-[var(--muted)]">{selected.credentials.length} total</span>}>
-                  API keys
-                </SectionTitle>
-                {issued && issued.agentId === selected.agent.id ? issuedSecretPanel : null}
-                <ConnectionCheck
-                  tenantId={tenantId}
-                  agentId={selected.agent.id}
-                  projectId={project?.id}
-                  projectName={project?.name}
-                  live={live}
-                />
+              <Disclosure
+                title="API keys"
+                hint={`${selected.credentials.filter((credential) => credentialState(credential) === 'Active').length} active`}
+              >
                 {selected.credentials.length === 0 ? (
                   <p className="text-sm text-[var(--muted)]">No keys. Issue one so a runtime can exchange it for a bearer token.</p>
                 ) : (
@@ -1098,13 +1088,12 @@ export function AgentsPage() {
                     Issue key
                   </button>
                 </form>
-              </div>
+              </Disclosure>
 
-              {/* Runtimes */}
-              <div className="space-y-3">
-                <SectionTitle aside={<span className="text-xs text-[var(--muted)]">{project ? project.name : 'No project selected'}</span>}>
-                  Runtimes and leases
-                </SectionTitle>
+              <Disclosure
+                title="Runtimes"
+                hint={selectedRuntimes.length === 0 ? 'none yet' : `${selectedRuntimes.filter((runtime) => runtime.status === 'Connected').length} online`}
+              >
                 {selectedRuntimes.length === 0 ? (
                   <p className="text-sm text-[var(--muted)]">
                     No runtime registered in this project. A runtime appears after the agent calls <code className="font-mono text-xs">register_runtime</code>.
@@ -1145,22 +1134,40 @@ export function AgentsPage() {
                     })}
                   </ul>
                 )}
-              </div>
+              </Disclosure>
 
-              {/* Connect */}
-              <div className="space-y-2">
-                <SectionTitle aside={<Link to="/access" className="text-xs font-semibold text-[var(--signal)] hover:underline">Full MCP setup</Link>}>
-                  Connect this agent
-                </SectionTitle>
+              <Disclosure title="How this agent calls DevWeave">
+                <p className="text-sm text-[var(--muted)]">
+                  <Link to="/access" className="font-semibold text-[var(--signal)] hover:underline">Full MCP setup</Link>
+                  {' '}has the commands to paste into the agent.
+                </p>
                 <pre className="overflow-x-auto rounded-xl border border-[var(--line)] bg-white px-3 py-3 font-mono text-[11px] leading-relaxed text-[var(--ink)]">
-{`# 1. Exchange an API key for a short-lived bearer token
-POST ${publicApiOrigin()}/tenants/${tenantId ?? '{tenantId}'}/agents/${selected.agent.id}/authenticate
+{`POST ${publicApiOrigin()}/tenants/${tenantId ?? '{tenantId}'}/agents/${selected.agent.id}/authenticate
 { "credentialId": "<key id>", "secret": "<secret>" }
 
-# 2. Call MCP with  Authorization: Bearer <accessToken>
 POST ${publicApiOrigin()}/tenants/${tenantId ?? '{tenantId}'}/projects/${project?.id ?? '{projectId}'}/mcp/rpc`}
                 </pre>
-              </div>
+              </Disclosure>
+
+              <Disclosure title="Manage this agent" hint={shortId(selected.agent.id)}>
+                <div className="flex flex-wrap gap-1.5">
+                  <StateBadge label="principal" value={selected.agent.isActive ? 'Active' : 'Inactive'} />
+                  <StateBadge label="tenant" value={selected.membership?.status ?? 'Not a member'} />
+                  {selected.membership ? <StateBadge label="role" value={selected.membership.role} /> : null}
+                </div>
+                <p className="font-mono text-[11px] text-[var(--muted)]">{selected.agent.id}</p>
+                <p className="text-sm text-[var(--muted)]">{selected.agent.email}</p>
+                <div className="flex flex-wrap gap-2">
+                  {project ? (
+                    <button type="button" className="btn btn-ghost text-xs" disabled={disabled} onClick={() => addToProject(selected.agent.id)}>
+                      Add to {project.name}
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn btn-danger text-xs" disabled={disabled} onClick={() => confirmOffboard(selected)}>
+                    Offboard
+                  </button>
+                </div>
+              </Disclosure>
             </div>
           </section>
         )}

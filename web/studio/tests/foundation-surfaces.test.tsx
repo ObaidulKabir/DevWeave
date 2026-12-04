@@ -132,7 +132,7 @@ describe('foundation surfaces', () => {
 
   it('defaults a new knowledge item to requirements.functional', async () => {
     renderPage(<KnowledgePage />);
-    screen.getByText('New knowledge item').click();
+    screen.getByText(/Change the design yourself: add a knowledge item/).click();
     const type = await screen.findByLabelText('Type');
     expect((type as HTMLSelectElement).value).toBe('requirements.functional@1.0');
   });

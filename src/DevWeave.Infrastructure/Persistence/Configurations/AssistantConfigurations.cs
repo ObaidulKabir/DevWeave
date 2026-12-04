@@ -33,8 +33,10 @@ internal sealed class AssistantUsageRecordConfiguration : IEntityTypeConfigurati
         builder.Property(r => r.ProjectId).HasConversion(id => id == null ? (Guid?)null : id.Value, value => value == null ? null : new ProjectId(value.Value));
         builder.Property(r => r.RequestedBy).HasConversion(id => id.Value, value => new PrincipalId(value));
         builder.Property(r => r.Purpose).HasMaxLength(50);
+        builder.Property(r => r.Provider).HasMaxLength(50).HasDefaultValue("anthropic");
         builder.Property(r => r.Model).HasMaxLength(100);
         builder.Property(r => r.RateCard).HasMaxLength(150);
+        builder.Property(r => r.FailedOverFrom).HasMaxLength(500);
         builder.Property(r => r.Outcome).HasConversion<int>();
         builder.Property(r => r.ProviderCostUsd).HasPrecision(18, 6);
         builder.Property(r => r.BilledUsd).HasPrecision(18, 6);

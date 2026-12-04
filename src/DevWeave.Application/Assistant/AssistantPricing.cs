@@ -1,35 +1,51 @@
 namespace DevWeave.Application.Assistant;
 
 /// <summary>
-/// The provider's list prices for one model from a given date, in USD per million tokens. Prices are versioned by
-/// effective date so a price change applies from that date and never reprices past usage.
+/// The provider's list prices for one (provider, model) pair from a given date, in USD per million tokens. Prices are
+/// versioned by effective date so a price change applies from that date and never reprices past usage.
 /// </summary>
 public sealed class AssistantRateCard
 {
+    /// <summary>Defaults to "anthropic" so a rate card written before DevWeave had a second provider still matches.</summary>
+    public string Provider { get; set; } = "anthropic";
     public string Model { get; set; } = "";
     public DateTimeOffset EffectiveFrom { get; set; }
     public decimal InputPerMillion { get; set; }
     public decimal OutputPerMillion { get; set; }
-    /// <summary>Five-minute cache writes, the default cache lifetime.</summary>
+    /// <summary>Five-minute cache writes, the default cache lifetime. Providers that do not charge extra to write a
+    /// cache (for example OpenAI) set this equal to <see cref="InputPerMillion"/>.</summary>
     public decimal CacheWritePerMillion { get; set; }
     public decimal CacheReadPerMillion { get; set; }
 
-    public string Label => $"{Model}@{EffectiveFrom:yyyy-MM-dd}";
+    public string Label => $"{Provider}/{Model}@{EffectiveFrom:yyyy-MM-dd}";
 }
 
-/// <summary>The margin added to the provider cost from a given date. 0.10 means the tenant pays cost plus 10%.</summary>
+/// <summary>The margin added to the provider cost from a given date. 0.10 means the tenant pays cost plus 10%. One
+/// policy for every provider: the margin is DevWeave's billing choice, not a property of what the call cost.</summary>
 public sealed class AssistantMargin
 {
     public DateTimeOffset EffectiveFrom { get; set; }
     public decimal Rate { get; set; }
 }
 
-/// <summary>Configuration section "Assistant". The provider API key is never stored here; it comes from the environment.</summary>
+/// <summary>The optional fallback gateway: tried only when the primary provider refuses a call for any reason.</summary>
+public sealed class AssistantSecondaryOptions
+{
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+
+    /// <summary>True once an operator has actually named a model to fail over to.</summary>
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(Model);
+}
+
+/// <summary>Configuration section "Assistant". Provider API keys are never stored here; they come from the environment.</summary>
 public sealed class AssistantOptions
 {
     public const string Section = "Assistant";
 
+    public string Provider { get; set; } = "anthropic";
     public string Model { get; set; } = "claude-sonnet-5";
+    public AssistantSecondaryOptions? Secondary { get; set; }
     public List<AssistantRateCard> RateCards { get; set; } = [];
     public List<AssistantMargin> Margins { get; set; } = [];
 }
@@ -47,12 +63,13 @@ public static class AssistantPricing
     /// <summary>Amounts are kept to six decimal places per call; rounding to the cent happens on the invoice.</summary>
     public const int Decimals = 6;
 
-    public static AssistantRateCard RateCardFor(AssistantOptions options, string model, DateTimeOffset at) =>
+    public static AssistantRateCard RateCardFor(AssistantOptions options, string provider, string model, DateTimeOffset at) =>
         options.RateCards
-            .Where(card => string.Equals(card.Model, model, StringComparison.Ordinal) && card.EffectiveFrom <= at)
+            .Where(card => string.Equals(card.Provider, provider, StringComparison.OrdinalIgnoreCase) &&
+                           string.Equals(card.Model, model, StringComparison.Ordinal) && card.EffectiveFrom <= at)
             .OrderByDescending(card => card.EffectiveFrom)
             .FirstOrDefault()
-        ?? throw new AssistantPricingException($"There is no price for model '{model}' on {at:yyyy-MM-dd}, so it cannot be billed.");
+        ?? throw new AssistantPricingException($"There is no price for {provider}/{model} on {at:yyyy-MM-dd}, so it cannot be billed.");
 
     public static decimal MarginFor(AssistantOptions options, DateTimeOffset at) =>
         options.Margins
@@ -62,9 +79,9 @@ public static class AssistantPricing
             .FirstOrDefault()
         ?? throw new AssistantPricingException($"There is no billing margin for {at:yyyy-MM-dd}.");
 
-    public static AssistantPrice Price(AssistantOptions options, string model, AssistantTokenUsage usage, DateTimeOffset at)
+    public static AssistantPrice Price(AssistantOptions options, string provider, string model, AssistantTokenUsage usage, DateTimeOffset at)
     {
-        var card = RateCardFor(options, model, at);
+        var card = RateCardFor(options, provider, model, at);
         var margin = MarginFor(options, at);
         if (margin < 0)
             throw new AssistantPricingException("The billing margin cannot be negative.");

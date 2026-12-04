@@ -156,6 +156,10 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
 
             services.AddSingleton<IObjectStorage, InMemoryObjectStorage>();
             services.AddSingleton<IQuarantineStore, InMemoryQuarantineStore>();
+
+            // Never call the real model provider from tests.
+            services.AddSingleton<FakeAssistantModel>();
+            services.AddSingleton<DevWeave.Application.Assistant.IAssistantModel>(sp => sp.GetRequiredService<FakeAssistantModel>());
         });
     }
 

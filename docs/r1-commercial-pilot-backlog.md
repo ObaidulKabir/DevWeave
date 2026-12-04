@@ -3,9 +3,10 @@
 Foundation MVP closed 2026-11-26. R1-A is recorded: a campaign stores the
 approved baseline and the pinned codebase commit. R1-B is recorded: two remote
 runtimes receive coherent packages on one baseline after accepted offers.
-[docs/version-policy.md](version-policy.md) opens the next increment at R1-C.
-R1-C has not started. Do not add R1-D or a later campaign, commercial, or
-agency case ahead of it. Code already in the tree stays. The live-host identity
+R1-C is recorded: disconnecting a runtime frees its lease so another runtime
+can take that scope. [docs/version-policy.md](version-policy.md) opens the next
+increment at R1-D. R1-D has not started. Do not add an R2 or later campaign,
+commercial, or agency case ahead of it. Code already in the tree stays. The live-host identity
 waiver expires 2026-12-11 and is not the production-OIDC run in B1.
 
 ## Acceptance checklist

@@ -420,6 +420,7 @@ public static class CoordinationEndpoints
             return Results.NoContent();
         }
         catch (NotFoundException) { return Results.NotFound(); }
+        catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
     }
 
     private static async Task<IResult> RevokeRuntimeAsync(

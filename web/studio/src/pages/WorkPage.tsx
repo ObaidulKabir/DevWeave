@@ -4,6 +4,7 @@ import { AgentPushCallout } from '../components/AgentPushCallout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DesignChangeGate } from '../components/DesignChangeGate';
 import { EmptyState, Panel, Row } from '../components/Panel';
+import { WorkProposalsPanel } from '../components/WorkProposalsPanel';
 import { StateBadge } from '../components/StateBadge';
 import { MetaLine } from '../components/MetaLine';
 import { apiFetch } from '../lib/api';
@@ -32,13 +33,39 @@ function claimSummary(claim?: WorkClaim): string {
 
 export function WorkPage() {
   const {
-    tenantId, project, live, busy, run, milestones, workItems, setMilestones, setWorkItems, channels,
+    tenantId, project, live, busy, run, milestones, workItems, setMilestones, setWorkItems, channels, knowledge, outline, refresh,
   } = useWorkspace();
   const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
   const [milestoneForm, setMilestoneForm] = useState({ key: '', title: '' });
   const [workForm, setWorkForm] = useState({ key: '', title: '', description: '' });
   const [milestoneId, setMilestoneId] = useState('');
   const [dependencyId, setDependencyId] = useState('');
+  const [basisId, setBasisId] = useState('');
+  // Only a reviewed item that is part of the outline can back work: the same rule the revision-pinned link enforces.
+  const basisItems = useMemo(
+    () => knowledge
+      .filter((item) => item.currentRevisionId && item.reviewState === 'Reviewed' && outline.nodes.some((node) => node.itemId === item.id))
+      .map((item) => ({ id: item.id, label: `${item.key} · ${item.title}` })),
+    [knowledge, outline.nodes],
+  );
+  const basis = knowledge.find((item) => item.id === basisId);
+
+  // Picking an item fills what is still empty, so the reviewer starts from the approved wording instead of retyping it.
+  function chooseBasis(id: string) {
+    setBasisId(id);
+    const item = knowledge.find((entry) => entry.id === id);
+    if (!item) return;
+    setWorkForm((form) => ({
+      key: form.key || `${item.key}-WORK`,
+      title: form.title || `Implement ${item.title}`,
+      description: form.description
+        || [
+          `Delivers ${item.key} · ${item.title} (revision ${item.currentRevisionNumber}).`,
+          item.description?.trim() || null,
+          'Acceptance: the reviewed revision is met and its checks pass.',
+        ].filter(Boolean).join(String.fromCharCode(10, 10)),
+    }));
+  }
   const [reportTarget, setReportTarget] = useState<WorkItem | null>(null);
   const [releaseTarget, setReleaseTarget] = useState<WorkItem | null>(null);
 
@@ -79,6 +106,17 @@ export function WorkPage() {
       setWorkItems((current) => [created, ...current]);
       setWorkForm({ key: '', title: '', description: '' });
       setDependencyId('');
+      // Record the enforced, revision-pinned link, so a later change to the requirement flags this work for review.
+      if (basis?.currentRevisionId) {
+        const linked = await run(() =>
+          apiFetch(`/tenants/${tenantId}/projects/${project.id}/plan/work-links`, {
+            method: 'POST',
+            body: JSON.stringify({ workItemId: created.id, knowledgeItemId: basis.id, revisionId: basis.currentRevisionId }),
+          }),
+        );
+        if (linked) await refresh();
+      }
+      setBasisId('');
     }
   }
 
@@ -138,6 +176,7 @@ export function WorkPage() {
         </Link>
       </section>
       <AgentPushCallout pendingPlanImports={0} channelMessageCount={postedMessages} />
+      <WorkProposalsPanel />
       <div className="grid gap-6 xl:grid-cols-2">
       <Panel title="Milestones" subtitle="Group work around a meaningful delivery outcome, such as an MVP release.">
         {milestones.length === 0 ? <EmptyState label="No milestones yet." /> : (
@@ -211,6 +250,20 @@ export function WorkPage() {
 <DesignChangeGate title="Change the design yourself: add a work item" summary="Agents break the requirements into work and push it with the plan. Open this only to add an item you decide on.">
         <form onSubmit={createWork} className="space-y-3 border-t border-[var(--line)] p-5">
           <h3 className="text-sm font-semibold">Create a work item</h3>
+          <ItemPicker
+            label="Start from a reviewed Knowledge item (optional)"
+            items={basisItems}
+            value={basisId}
+            onChange={chooseBasis}
+            emptyLabel="Not based on Knowledge"
+            placeholder="Search by key or title"
+            disabled={!live}
+          />
+          {basis ? (
+            <p className="text-xs text-[var(--muted)]">
+              The work will be linked to {basis.key} revision {basis.currentRevisionNumber}. If that requirement changes later, this work is flagged for review.
+            </p>
+          ) : null}
           <label className="block space-y-1 text-xs font-semibold" htmlFor="work-key">
             <span>Work key</span>
             <input id="work-key" required className="field" placeholder="TB-01" value={workForm.key} onChange={(e) => setWorkForm({ ...workForm, key: e.target.value })} />
@@ -238,8 +291,10 @@ export function WorkPage() {
             </select>
           </label>
           <p className="text-xs leading-relaxed text-[var(--muted)]">
-            The description records supporting knowledge for review; this form does not create an enforced link to knowledge.
-            Additional dependency and state actions are available through the work-planning API.
+            {basis
+              ? 'The link to the chosen Knowledge revision is recorded when you create the item.'
+              : 'Without a Knowledge item above, the description is the only record of why this work exists.'}
+            {' '}Additional dependency and state actions are available through the work-planning API.
           </p>
           <button className="btn btn-primary" disabled={!live || busy}>Create work item</button>
         </form>

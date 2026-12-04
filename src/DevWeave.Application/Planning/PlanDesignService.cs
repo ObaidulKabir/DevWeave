@@ -32,6 +32,7 @@ public sealed class PlanDesignService(
     IKnowledgeItemRepository items,
     IKnowledgeRevisionRepository revisions,
     IWorkPlanningRepository work,
+    IRelationshipRepository relationships,
     IProjectRepository projects,
     IPrincipalRepository principals,
     IProjectMembershipRepository memberships,

@@ -2,6 +2,7 @@ using System.Collections;
 using System.Text.Json;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
+using DevWeave.Application.Knowledge;
 using DevWeave.Application.Lifecycle;
 using DevWeave.Application.Planning;
 using DevWeave.Application.Specifications;
@@ -33,6 +34,7 @@ public sealed class McpServer
     private readonly IIntegrationQueue _integration;
     private readonly IWorkStatusReader _status;
     private readonly PlanDesignService _planning;
+    private readonly KnowledgeQuestionService _knowledgeQuestions;
     private readonly PlanImportService _planImport;
     private readonly ListWorkItems _listWorkItems;
     private readonly TransitionWorkItem _transitionWorkItem;
@@ -60,6 +62,7 @@ public sealed class McpServer
         IIntegrationQueue integration,
         IWorkStatusReader status,
         PlanDesignService planning,
+        KnowledgeQuestionService knowledgeQuestions,
         PlanImportService planImport,
         ListWorkItems listWorkItems,
         TransitionWorkItem transitionWorkItem,
@@ -83,6 +86,7 @@ public sealed class McpServer
         _integration = integration;
         _status = status;
         _planning = planning;
+        _knowledgeQuestions = knowledgeQuestions;
         _planImport = planImport;
         _listWorkItems = listWorkItems;
         _transitionWorkItem = transitionWorkItem;
@@ -392,6 +396,15 @@ public sealed class McpServer
         NamedTool("propose_plan_expansion", "Submit a child Knowledge idea under an already published parent for human review on Plan outline. The call also creates the matching Knowledge item as an unreviewed draft (same key, title and typeId, with content seeded from your rationale where the type's schema allows), so a person can review it straight away on the Knowledge page and then accept the proposal against it; the response's draft says where it is and what is missing. Nothing is approved, and the parent is not revised. The typeId must be an active schema from list_schemas, and the key must not already belong to an item with a different title or type. Refused while the parent's current revision is not human-reviewed. Use propose_initial_plan instead when the project outline is empty. Requires WriteKnowledge grant within your classification ceiling",
             new { parentItemId = UuidProp(), key = StringProp(), title = StringProp(), typeId = StringProp(), rationale = StringProp() },
             new[] { "parentItemId", "key", "title", "typeId", "rationale" }),
+        NamedTool("propose_work_item", "Propose one unit of claimable work against a published, human-reviewed outline item, for a person to create from the Work page. Nothing becomes work or claimable until they accept it; accepting creates the work item, pins it to the revision you wrote against and wires its dependencies in one step. Use read_plan_outline for the outline items and list_work_items for existing work. dependsOn lists work item ids this one must wait for; the control plane also adds the work already linked to items your item depends on (depends_on relations), and the response shows which dependencies you named and which were inferred. Size the work so one agent can finish and check it in a sitting (1-4 hours), with acceptance checks in the description. Refused if the item is not reviewed, the work key already exists or is already proposed, or a dependency is unknown. If the requirement is revised before a person decides, the proposal can only be rejected and you propose again. Requires WriteKnowledge grant within your classification ceiling",
+            new { knowledgeItemId = UuidProp(), key = StringProp(), title = StringProp(), description = StringProp(), dependsOn = new { type = "array", items = UuidProp() } },
+            new[] { "knowledgeItemId", "key", "title", "description" }),
+        NamedTool("list_knowledge_questions", "List the questions reviewers have asked about Knowledge items in this project, so you can answer them before they approve. Each question names the item (key, title, type), the revision the reviewer was reading (with its content, so you need not look it up), the field they asked about if any, and whether the item has moved on since (currentRevisionNumber is newer than askedRevisionNumber). Defaults to open questions; pass status Answered or Withdrawn, or knowledgeItemId to narrow. Items above your classification ceiling are omitted. Requires ReadKnowledge or WriteKnowledge",
+            new { knowledgeItemId = UuidProp(), status = StringProp("Open (default), Answered or Withdrawn.") },
+            Array.Empty<string>()),
+        NamedTool("answer_knowledge_question", "Answer a reviewer's open question about a Knowledge item, in plain text a person can act on: say what the item means, why you chose it, and what you would change if the reviewer disagrees. Answering never changes the item or approves anything; if the design should change, say what and let the reviewer decide (they can reject with a reason, or you can raise a plan expansion proposal). An answered question cannot be answered again. Requires WriteKnowledge",
+            new { questionId = UuidProp(), answer = StringProp("The answer, up to 4000 characters.") },
+            new[] { "questionId", "answer" }),
         NamedTool("propose_initial_plan",
             "Publish a Knowledge/outline/Relations/Work bundle for Owner approval. This is the only MCP path that can populate those Studio tabs. send_project_message never creates plan records. " +
             "Procedure: call read_plan_outline (empty tree => import here, including an existing git product DevWeave has not recorded); call list_schemas and copy typeId/schemaVersion (if schemas is empty, stop — the Owner must publish schemas); call list_relation_types for relationTypeCode if you include relations (endpoints must be knowledge refs, not file paths); call this tool; then tell the Owner to open Studio → Plan import → Approve and materialize. An empty outline can still hide an existing knowledge key; that key is refused. Success returns id with status Proposed. You cannot approve your own proposal. Proposal status is Proposed, Approved, or Rejected — there is no Done. Default requireEmptyProject is true. A project has one outline root, so false does not add another tree or edit an existing requirement. A changed requirement is a new human revision; this tool has no revision field, and work links stay on the previous revision. Work items have no status field; they materialize as Planned / NotStarted. After approval, record how much of an existing build is finished with report_work_item (done, InProgress, or NotStarted) and read work.completion_estimate from get_project_metrics. That estimate is not verification. " +
@@ -510,7 +523,7 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("list_work_items", "List this project's Work items with independent planned, reported, verification, and approval states. Use after Owner Plan import. A newly imported item is Planned / NotStarted / Unverified / Pending even when the git slice already exists; reportedState becomes Completed only after report_work_item done. ReadKnowledge. Verify and approve are not MCP tools — humans do those in Studio.",
             new { }, Array.Empty<string>()),
-        NamedTool("report_work_item", "Planning agent claim of Work item progress (reported state). Does not verify or approve. After an existing build is imported, call this once per work item: done when that slice already exists in git, InProgress when it is partial, and omit the call to leave NotStarted. Pass workItemId or key from list_work_items. state: NotStarted, InProgress, Blocked, Completed, Failed; aliases done=Completed and not-done=reopen or leave unfinished. There is no Done value. Legal jumps: NotStarted→InProgress|Blocked|Completed|Failed; InProgress/Blocked→Blocked|Completed|Failed|InProgress; Completed/Failed→InProgress only. Optional expectedVersion (defaults to current). Requires WriteKnowledge. Then read work.completion_estimate. Humans still verify and approve in Studio.",
+        NamedTool("report_work_item", "Planning agent claim of Work item progress (reported state). Does not verify or approve. After an existing build is imported, call this once per work item: done when that slice already exists in git, InProgress when it is partial, and omit the call to leave NotStarted. Pass workItemId or key from list_work_items. state: NotStarted, InProgress, Blocked, Completed, Failed; aliases done=Completed and not-done=reopen or leave unfinished. There is no Done value. Legal jumps: NotStarted→InProgress|Blocked|Completed|Failed; InProgress/Blocked→Blocked|Completed|Failed|InProgress; Completed/Failed→InProgress only. Optional expectedVersion (defaults to current). Requires WriteKnowledge, or ExecuteWorkflow for work you hold. Then read work.completion_estimate. Humans still verify and approve in Studio. An agent with only ExecuteWorkflow may report the work it currently holds (claim_next_ready_work_item), not other work.",
             new
             {
                 workItemId = UuidProp(),
@@ -645,6 +658,16 @@ public sealed class McpServer
                 scope.ActorId, new KnowledgeItemId(args.GetProperty("parentItemId").GetGuid()),
                 args.GetProperty("key").GetString()!, args.GetProperty("title").GetString()!,
                 args.GetProperty("typeId").GetString()!, args.GetProperty("rationale").GetString()!, ct)),
+            "propose_work_item" => PlanDesignProjection.WorkProposed(
+                await _planning.ProposeWorkAsync(scope.TenantId, scope.ProjectId!, scope.ActorId,
+                    new KnowledgeItemId(args.GetProperty("knowledgeItemId").GetGuid()),
+                    args.GetProperty("key").GetString()!, args.GetProperty("title").GetString()!,
+                    args.GetProperty("description").GetString()!,
+                    args.TryGetProperty("dependsOn", out var dependsOn) && dependsOn.ValueKind == JsonValueKind.Array
+                        ? dependsOn.EnumerateArray().Select(id => new WorkItemId(id.GetGuid())).ToArray()
+                        : [], ct)),
+            "list_knowledge_questions" => await ListKnowledgeQuestionsFromArgsAsync(scope, args, ct),
+            "answer_knowledge_question" => await AnswerKnowledgeQuestionFromArgsAsync(scope, args, ct),
             "propose_initial_plan" => await ProposeInitialPlanFromArgsAsync(scope, args, ct),
             "list_codebase_targets" => await ListCodebaseTargetsFromArgsAsync(scope, ct),
             "register_codebase_target" => await RegisterCodebaseFromArgsAsync(scope, args, ct),
@@ -1133,6 +1156,16 @@ public sealed class McpServer
     private async Task<object> ReportWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
     {
         var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+
+        // An agent with only ExecuteWorkflow can finish or fail what it claimed, so a worker never ends a job it cannot
+        // report; reporting someone else's work, or work nobody holds, needs the planning (WriteKnowledge) grant.
+        var capabilities = await McpToolAuthorization.LoadActiveCapabilitiesAsync(
+            _grants, scope.TenantId, scope.ProjectId!, scope.ActorId, ct);
+        if (!capabilities.Contains(DevWeave.Domain.Agents.AgentCapability.WriteKnowledge) &&
+            !(details.Item.ReportedState == ReportedExecutionState.InProgress && details.Item.ReportedBy == scope.ActorId))
+            throw new UnauthorizedTenantException(
+                "An execution agent can only report work it currently holds. Claim it with claim_next_ready_work_item first.");
+
         var reason = RequireString(args, "reason");
         var expectedVersion = OptionalInt(args, "expectedVersion") ?? details.Item.Version;
         var target = ResolveReportedTarget(RequireString(args, "state"), details.Item.ReportedState);
@@ -1142,6 +1175,56 @@ public sealed class McpServer
         var change = await _transitionWorkItem.ReportAsync(
             scope.TenantId, scope.ProjectId!, details.Item.Id, target.Value, scope.ActorId, reason, expectedVersion, ct);
         return MapWorkChange(change);
+    }
+
+    private async Task<object> ListKnowledgeQuestionsFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    {
+        var statusText = OptionalString(args, "status");
+        var status = KnowledgeQuestionStatus.Open;
+        if (!string.IsNullOrWhiteSpace(statusText) &&
+            (!Enum.TryParse(statusText.Trim(), ignoreCase: true, out status) || !Enum.IsDefined(status) || int.TryParse(statusText.Trim(), out _)))
+            throw new ArgumentException($"Unknown status '{statusText}'. Use Open, Answered or Withdrawn.");
+        var itemId = OptionalGuid(args, "knowledgeItemId");
+
+        var list = await _knowledgeQuestions.ListForProjectAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, status,
+            itemId is Guid id ? new KnowledgeItemId(id) : null, withContent: true, ct);
+        return new
+        {
+            status = status.ToString(),
+            questions = list.Select(c => new
+            {
+                id = c.Question.Id.Value,
+                knowledgeItemId = c.Item.Id.Value,
+                itemKey = c.Item.Key,
+                itemTitle = c.Item.Title,
+                typeId = c.Item.TypeId,
+                field = c.Question.Field,
+                question = c.Question.Text,
+                askedAt = c.Question.AskedAt,
+                askedRevisionNumber = c.Revision?.RevisionNumber,
+                currentRevisionNumber = c.Item.CurrentRevisionNumber,
+                itemMovedOn = c.Item.CurrentRevisionId != c.Question.RevisionId,
+                content = c.Revision?.Content,
+                answer = c.Question.Answer,
+                answeredAt = c.Question.AnsweredAt,
+            }).ToArray(),
+        };
+    }
+
+    private async Task<object> AnswerKnowledgeQuestionFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    {
+        var questionId = OptionalGuid(args, "questionId")
+            ?? throw new ArgumentException("questionId is required.");
+        var answered = await _knowledgeQuestions.AnswerAsync(scope.TenantId, scope.ProjectId!, scope.ActorId,
+            new KnowledgeQuestionId(questionId), RequireString(args, "answer"), ct);
+        return new
+        {
+            id = answered.Question.Id.Value,
+            knowledgeItemId = answered.Item.Id.Value,
+            status = answered.Question.Status.ToString(),
+            answeredAt = answered.Question.AnsweredAt,
+            next = "The reviewer sees your answer next to the item and decides. Nothing about the item changed.",
+        };
     }
 
     private async Task<object> ClaimNextReadyWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)

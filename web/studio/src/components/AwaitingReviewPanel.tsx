@@ -81,6 +81,39 @@ function usePendingExpansionCount(): number {
   return pending;
 }
 
+/** Work agents proposed against reviewed requirements; none of it is claimable until a person creates it. */
+function usePendingWorkProposalCount(): number {
+  const { tenantId, project, live } = useWorkspace();
+  const [pending, setPending] = useState(0);
+
+  useEffect(() => {
+    if (!live || !tenantId || !project) {
+      setPending(0);
+      return;
+    }
+
+    let cancelled = false;
+    const load = () => {
+      apiFetch<Array<{ status: string }>>(`/tenants/${tenantId}/projects/${project.id}/plan/work-proposals`)
+        .then((list) => {
+          if (!cancelled) setPending((Array.isArray(list) ? list : []).filter((p) => p.status === 'Proposed').length);
+        })
+        .catch(() => {
+          if (!cancelled) setPending(0);
+        });
+    };
+
+    load();
+    const timer = window.setInterval(load, POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [tenantId, project, live]);
+
+  return pending;
+}
+
 type ReviewItem = {
   key: string;
   count: number;
@@ -98,6 +131,7 @@ export function AwaitingReviewPanel() {
   const { knowledge, workItems, evidence, live, project } = useWorkspace();
   const planProposals = usePendingPlanImports();
   const expansions = usePendingExpansionCount();
+  const proposedWork = usePendingWorkProposalCount();
   const grants = usePendingGrantCount();
 
   const { specDecisions, proposedKnowledge } = useMemo(() => {
@@ -144,6 +178,14 @@ export function AwaitingReviewPanel() {
       hint: 'An expansion stays a suggestion until you accept it into the outline.',
       to: '/plan-outline',
       action: 'Review expansions',
+    },
+    {
+      key: 'work-proposals',
+      count: proposedWork,
+      label: (n) => `${plural(n, 'work item', 'work items')} proposed by agents`,
+      hint: 'Proposed work is not claimable until you create it from the proposal.',
+      to: '/work',
+      action: 'Review proposed work',
     },
     {
       key: 'spec-decisions',

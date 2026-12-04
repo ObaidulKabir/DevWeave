@@ -66,24 +66,44 @@ builder.Services.AddSingleton<DevWeave.Application.Assistant.IAssistantModel>(sp
     var configuration = sp.GetRequiredService<IConfiguration>();
     var assistantOptions = sp.GetRequiredService<DevWeave.Application.Assistant.AssistantOptions>();
 
-    DevWeave.Application.Assistant.IAssistantModel primaryAssistantModel = new DevWeave.Infrastructure.Assistant.AnthropicAssistantModel(
-        configuration["Assistant:ApiKey"] is { Length: > 0 } configuredKey
-            ? configuredKey
-            : Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY"),
-        assistantOptions.Model);
+    var primaryAssistantModel = BuildAssistantGateway(
+        assistantOptions.Provider, assistantOptions.Model, configuration, "Assistant:ApiKey");
 
     if (assistantOptions.Secondary is { IsConfigured: true } secondaryOptions)
     {
-        DevWeave.Application.Assistant.IAssistantModel secondaryAssistantModel = new DevWeave.Infrastructure.Assistant.OpenAiAssistantModel(
-            configuration["Assistant:Secondary:ApiKey"] is { Length: > 0 } configuredSecondaryKey
-                ? configuredSecondaryKey
-                : Environment.GetEnvironmentVariable("OPENAI_API_KEY"),
-            secondaryOptions.Model);
+        var secondaryAssistantModel = BuildAssistantGateway(
+            secondaryOptions.Provider, secondaryOptions.Model, configuration, "Assistant:Secondary:ApiKey");
         return new DevWeave.Application.Assistant.FallbackAssistantModel(primaryAssistantModel, secondaryAssistantModel);
     }
 
     return primaryAssistantModel;
 });
+
+// Which SDK client a gateway uses is driven entirely by its configured Provider name - "anthropic" or "openai" -
+// not by whether it happens to be in the primary or secondary slot, so swapping Provider/Secondary.Provider in
+// configuration (e.g. to run on OpenAI while the Anthropic account has no credit) picks the matching client and
+// the matching model instead of feeding one provider's model name to the other's SDK.
+static DevWeave.Application.Assistant.IAssistantModel BuildAssistantGateway(
+    string provider, string model, IConfiguration configuration, string apiKeyConfigPath)
+{
+    var apiKey = configuration[apiKeyConfigPath] is { Length: > 0 } configuredKey
+        ? configuredKey
+        : Environment.GetEnvironmentVariable(provider switch
+        {
+            "anthropic" => "ANTHROPIC_API_KEY",
+            "openai" => "OPENAI_API_KEY",
+            _ => throw new InvalidOperationException(
+                $"Unknown assistant provider '{provider}' in configuration. Supported providers: anthropic, openai."),
+        });
+
+    return provider switch
+    {
+        "anthropic" => new DevWeave.Infrastructure.Assistant.AnthropicAssistantModel(apiKey, model),
+        "openai" => new DevWeave.Infrastructure.Assistant.OpenAiAssistantModel(apiKey, model),
+        _ => throw new InvalidOperationException(
+            $"Unknown assistant provider '{provider}' in configuration. Supported providers: anthropic, openai."),
+    };
+}
 
 var oidcAuthority = builder.Configuration["Auth:Oidc:Authority"];
 var oidcAudience = builder.Configuration["Auth:Oidc:Audience"];

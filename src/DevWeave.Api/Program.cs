@@ -45,6 +45,18 @@ builder.Services.AddSingleton(new DevWeave.Application.Lifecycle.WorkClaimPolicy
 builder.Services.AddInfrastructure();
 builder.Services.AddScoped<McpServer>();
 
+// The DevWeave assistant. Prices and the billing margin come from configuration ("Assistant"), versioned by effective
+// date. The provider key comes only from the environment (ANTHROPIC_API_KEY or Assistant__ApiKey); without one the
+// assistant reports "not configured" instead of calling out.
+var assistantOptions = builder.Configuration.GetSection(DevWeave.Application.Assistant.AssistantOptions.Section)
+    .Get<DevWeave.Application.Assistant.AssistantOptions>() ?? new DevWeave.Application.Assistant.AssistantOptions();
+builder.Services.AddSingleton(assistantOptions);
+Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton(builder.Services, TimeProvider.System);
+builder.Services.AddSingleton<DevWeave.Application.Assistant.IAssistantModel>(new DevWeave.Infrastructure.Assistant.AnthropicAssistantModel(
+    builder.Configuration["Assistant:ApiKey"] is { Length: > 0 } configuredKey
+        ? configuredKey
+        : Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY")));
+
 var oidcAuthority = builder.Configuration["Auth:Oidc:Authority"];
 var oidcAudience = builder.Configuration["Auth:Oidc:Audience"];
 var agentSigningKey = builder.Configuration["Auth:SigningKey"];
@@ -256,6 +268,7 @@ app.MapWorkPlanningEndpoints();
 // Knowledge item and revision surface (SRS KNW-001..KNW-013, REV-001..REV-008, BR-004..BR-009).
 app.MapKnowledgeEndpoints();
 app.MapKnowledgeQuestionEndpoints();
+app.MapAssistantEndpoints();
 app.MapPlanDesignEndpoints();
 app.MapPlanImportEndpoints();
 

@@ -75,6 +75,9 @@ services:
       ObjectStorage__Endpoint: http://object-storage:9000
       ObjectStorage__Bucket: ${OBJECT_STORAGE__BUCKET:-devweave-artifacts}
       Auth__SigningKey: ${Auth__SigningKey:-devweave-local-dev-signing-key-change-in-production-0123456789}
+      # The DevWeave assistant's model provider key (platform account, billed to tenants). Empty means the assistant
+      # reports "not configured" and never calls out.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports:
       - "${API_PORT:-5080}:8080"
 

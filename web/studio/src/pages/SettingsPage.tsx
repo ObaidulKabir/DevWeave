@@ -1,5 +1,6 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { AssistantSettingsPanel } from '../components/AssistantSettingsPanel';
 import { Panel } from '../components/Panel';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
@@ -59,6 +60,8 @@ export function SettingsPage() {
           </button>
         </div>
       </Panel>
+
+      <AssistantSettingsPanel />
 
       <Panel title="Authorization note" subtitle="UI-07">
         <p className="px-5 py-5 text-sm leading-relaxed text-[var(--muted)]">

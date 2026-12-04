@@ -51,6 +51,7 @@ public static class DependencyInjection
         services.AddScoped<IWorkPlanningRepository, WorkPlanningRepository>();
         services.AddScoped<IPlanDesignRepository, PlanDesignRepository>();
         services.AddScoped<IKnowledgeQuestionRepository, KnowledgeQuestionRepository>();
+        services.AddScoped<IAssistantRepository, AssistantRepository>();
         services.AddScoped<IInitialPlanProposalRepository, InitialPlanProposalRepository>();
         services.AddScoped<IKnowledgeItemRepository, KnowledgeItemRepository>();
         services.AddScoped<IKnowledgeRevisionRepository, KnowledgeRevisionRepository>();

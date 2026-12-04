@@ -1,6 +1,6 @@
 # Proposal: a native design assistant in DevWeave
 
-Status: proposal for review · Date: 2026-12-04
+Status: proposal, decisions recorded · Date: 2026-12-04
 
 ## 1. Summary
 
@@ -12,10 +12,14 @@ seconds, checks a draft before a person reviews it, and drafts improved revision
 customer-connected designing agents rather than replacing them, and it can never approve, lock or change anything on
 its own: every change it suggests becomes real only when a person chooses to use it, and then goes through normal review.
 
-Decisions already made:
+Decisions made (details in section 12):
 
-- The platform pays the model provider and bills the tenant.
+- The platform pays the model provider and bills the tenant the provider cost plus 10%.
 - The model is Claude Sonnet 5 (`claude-sonnet-5`), held in configuration so it can be changed without a release.
+- Everyone with access to a project may use it, for now.
+- It sees content up to Internal by default.
+- A different person must approve revisions drafted with it, by default.
+- It is called "DevWeave assistant" in the product.
 
 ## 2. The problem
 
@@ -148,7 +152,8 @@ Later, once these are trusted: suggesting how to break an item down (as expansio
 | Situation | What the person sees |
 | --- | --- |
 | Assistant turned off | Panel shows "Turned off for this workspace" and, for admins, a link to Settings |
-| Monthly allowance used up | "This month's assistant allowance is used. Ask an admin, or send the question to the designing agent." |
+| Monthly budget used up | "This month's assistant budget is used. Ask an admin, or send the question to the designing agent." |
+| Assisted revision, same person trying to approve | "A different person must approve revisions drafted with the DevWeave assistant." For an admin who works alone: "Turn this off in Settings if you're the only reviewer." |
 | Content above the sharing limit | "This item is Confidential and isn't shared with the assistant." |
 | The record does not answer | "The record doesn't say" plus the handoff to the designing agent |
 | Provider slow or down | A retry button, and the handoff to the designing agent |
@@ -157,11 +162,14 @@ Later, once these are trusted: suggesting how to break an item down (as expansio
 ### 5.4 Admin settings
 
 - On or off for the workspace (off by default), with a plain notice that project content is sent to an outside model
-  provider and is excluded from training.
-- Who may use it: everyone with access, or reviewers only.
-- Highest classification it may see (default Internal).
+  provider, is excluded from training, and is billed at the provider's cost plus 10%.
+- Who may use it: everyone with access to the project (default). Narrower options, such as reviewers only, come later.
+- Highest classification it may see: Internal (default). Confidential needs an admin to opt in; Restricted is never
+  shared.
 - Monthly budget for the workspace, an optional per-person daily limit, and what happens at the limit (warn or stop).
-- Optional: "A different person must approve revisions drafted with the assistant."
+  Until an admin sets a budget, a conservative default cap applies (suggested: $20 a month).
+- "A different person must approve revisions drafted with the DevWeave assistant": on by default. An admin can turn it
+  off, for example in a workspace with a single owner.
 
 ## 6. How it works
 
@@ -221,9 +229,11 @@ All three follow the existing tenant rules: row-level security, audit records an
 - **Provenance:** every answer and suggestion records the revisions it used, and a revision made from a suggestion stays
   labelled as drafted with the assistant.
 - **Audit:** every request records who asked, what was sent, which model answered, and the cost.
-- **Self-approval:** today an owner may approve a revision they wrote. Since an assistant draft could be written and
-  approved by the same person in a minute, the optional "different person must approve" setting covers teams that want a
-  second pair of eyes. Solo owners keep the current behaviour.
+- **Self-approval:** today an owner may approve a revision they wrote. Because an assistant draft could be written and
+  approved by the same person in a minute, a revision saved from an assistant suggestion must be approved by a different
+  Owner or Admin. This is on by default. A workspace with only one Owner or Admin would otherwise be unable to approve
+  assisted revisions at all, so an admin can turn the rule off in Settings, and the decision panel says so when it
+  applies. Revisions written without the assistant keep today's behaviour.
 
 ## 8. Model, cost and billing
 
@@ -234,29 +244,43 @@ switch, not a release.
 
 **Estimated cost per use**, before caching:
 
-| Mode | Assumed tokens in / out | Approximate cost |
-| --- | --- | --- |
-| Explain | 10,000 / 1,000 | $0.03 |
-| Check | 15,000 / 2,000 | $0.05 |
-| Improve | 15,000 / 4,000 | $0.07 |
+| Mode | Assumed tokens in / out | Provider cost | Billed to tenant (+10%) |
+| --- | --- | --- | --- |
+| Explain | 10,000 / 1,000 | $0.030 | $0.033 |
+| Check | 15,000 / 2,000 | $0.050 | $0.055 |
+| Improve | 15,000 / 4,000 | $0.070 | $0.077 |
 
 Caching the stable project context lowers the input part for follow-up questions on the same project. Real numbers
 come from the first weeks of metering.
 
-**Billing.** The platform account pays the provider. Each request writes a usage observation (meter "assistant
-tokens", execution location DevWeave-managed) against the tenant, project and person. Plans get an entitlement rule: a
-monthly allowance, an overage rate, and an action at the limit (warn or stop). The Usage page shows spend by project
-and person, and admins set the budget in Settings. Pricing to tenants (included allowance and margin) is a business
-decision this proposal leaves open.
+**Billing: pass-through plus 10%.** The platform account pays the provider. Each request writes a usage observation
+(meter "assistant tokens", execution location DevWeave-managed) against the tenant, project and person, and records
+two amounts:
+
+- the **provider cost**: tokens in, tokens out, cache writes and cache reads, each at the provider's list rate for that
+  model;
+- the **billed amount**: provider cost × 1.10, rounded to the cent on the invoice, not on each request.
+
+Rules that keep this honest:
+
+- Provider rates and the margin live in configuration with an effective date, so a price change applies from that date
+  and never rewrites past usage.
+- Both amounts are stored on every record, so the margin can be audited and a dispute can be answered line by line.
+- Caching savings pass through: a cached read is billed at the provider's cached-read rate plus 10%.
+- There is no included allowance. The workspace budget, set by an admin (or the default cap), is enforced by an
+  entitlement rule whose limit is the budget and whose action is warn or stop.
+
+The Usage page shows spend by project, person and mode, with the provider cost and the billed amount side by side for
+admins.
 
 ## 9. Delivery plan
 
 | Phase | Delivers | Done when |
 | --- | --- | --- |
-| 0. Foundation | Provider port and gateway, tenant settings (on/off, sharing limit, budget), metering, entitlement rule, audit, assistant identity | An admin can turn it on, usage is recorded per request, and the budget stops requests at the limit |
+| 0. Foundation | Provider port and gateway, tenant settings (on/off, sharing limit, budget), metering with provider cost and billed amount, entitlement rule, audit, assistant identity | An admin can turn it on, each request records its provider cost and its billed amount (cost + 10%), and the budget stops requests at the limit |
 | 1. Explain | Assistant panel, streamed answers with citations, "the record doesn't say" with handoff, conversation history | A reviewer gets a cited answer in under 5 seconds to first word, and the handoff pre-fills a question for the designing agent |
 | 2. Check | Pre-review findings, queue note, decision panel summary | Findings quote the exact text, never block approval, and catch the seeded problems in a test set |
-| 3. Improve | Revision suggestions with diff, reason and schema check, "Use this" into the editor, provenance labels, optional second-approver rule | A used suggestion becomes a normal revision that needs approval and stays labelled |
+| 3. Improve | Revision suggestions with diff, reason and schema check, "Use this" into the editor, provenance labels, the second-approver rule (on by default) | A used suggestion becomes a normal revision that stays labelled, and its author cannot approve it while the rule is on |
 | 4. Later | Breakdown and work suggestions through the existing proposal flows | Suggestions arrive as proposals with the same gates as agent proposals |
 
 Each phase ships behind the workspace setting and is measured before the next starts. Before phase 1 ships, a small
@@ -283,11 +307,22 @@ than guessed.
 | Injection through agent-written content | Content treated as data, and read-and-suggest tools only |
 | Provider outage or slowness | Retry, a clear message, and the designing-agent handoff |
 | Quality shifts when the model changes | Model pinned in configuration and checked against the evaluation set before switching |
+| Provider changes its prices | Rates versioned with effective dates, so billing follows the new price from that date only |
+| A solo owner can't approve assisted revisions | The decision panel explains the rule and links to the setting that turns it off |
 
-## 12. Decisions needed
+## 12. Decisions
 
-1. **Pricing to tenants:** an included monthly allowance per plan plus overage, or pure pass-through with a margin?
-2. **Who may use it by default:** everyone with project access, or reviewers only?
-3. **Default sharing limit:** Internal (recommended), or allow Confidential when an admin opts in?
-4. **Second approver for assistant drafts:** off by default (recommended, for solo owners), or on?
-5. **Name shown in the product:** "DevWeave assistant" (recommended, plain) or a product name.
+Recorded 2026-12-04.
+
+| # | Question | Decision |
+| --- | --- | --- |
+| 1 | Pricing to tenants | Pass-through of the provider cost plus a 10% margin, no included allowance |
+| 2 | Who may use it by default | Everyone with access to the project. Narrower options to be decided later |
+| 3 | Default sharing limit | Internal |
+| 4 | Second approver for assistant-drafted revisions | On by default; an admin can turn it off |
+| 5 | Name shown in the product | "DevWeave assistant" |
+| 6 | Who pays the provider | The platform account, billed to the tenant |
+| 7 | Model | Claude Sonnet 5 (`claude-sonnet-5`), configurable |
+
+Still to decide later: role-based limits on who may use it, and whether Confidential content can be shared when an
+admin opts in.

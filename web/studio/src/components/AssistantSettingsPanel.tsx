@@ -7,7 +7,10 @@ import { Panel } from './Panel';
 interface AssistantSettings {
   enabled: boolean;
   name: string;
+  provider: string;
   model: string;
+  secondaryProvider?: string | null;
+  secondaryModel?: string | null;
   maxClassification: 'Public' | 'Internal' | 'Confidential';
   monthlyBudgetUsd: number | null;
   effectiveMonthlyBudgetUsd: number;
@@ -39,6 +42,7 @@ interface UsageSummary {
 
 interface TestResult {
   reply: string;
+  provider: string;
   model: string;
   outcome: string;
   inputTokens: number;
@@ -46,6 +50,7 @@ interface TestResult {
   providerCostUsd: number;
   billedUsd: number;
   warning?: string | null;
+  failedOverFrom?: string | null;
 }
 
 /** Small amounts keep four decimals so a fraction of a cent doesn't read as $0.00. */
@@ -196,7 +201,12 @@ export function AssistantSettingsPanel() {
               <span className={`rounded-full px-3 py-1 text-xs font-semibold ${settings.enabled ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>
                 {settings.enabled ? 'On for this workspace' : 'Off for this workspace'}
               </span>
-              <span className="text-xs text-[var(--muted)]">Model {settings.model}</span>
+              <span className="text-xs text-[var(--muted)]">
+                Model {settings.model}
+                {settings.secondaryModel ? (
+                  <> · fallback {settings.secondaryModel} (used automatically if {settings.provider} refuses a call)</>
+                ) : null}
+              </span>
               {settings.updatedAt ? <span className="text-xs text-[var(--muted)]">Changed {formatWhen(settings.updatedAt)}</span> : null}
             </div>
 
@@ -339,8 +349,13 @@ export function AssistantSettingsPanel() {
                   <div className="mt-3 space-y-1 text-sm" role="status">
                     <p className="rounded-lg border-l-4 border-teal-500 bg-teal-50/60 px-3 py-2">{test.reply}</p>
                     <p className="text-xs text-[var(--muted)]">
-                      {test.model} · {test.inputTokens + test.outputTokens} tokens · provider cost {usd(test.providerCostUsd)} · billed {usd(test.billedUsd)}
+                      {test.provider}/{test.model} · {test.inputTokens + test.outputTokens} tokens · provider cost {usd(test.providerCostUsd)} · billed {usd(test.billedUsd)}
                     </p>
+                    {test.failedOverFrom ? (
+                      <p className="text-xs text-amber-800" role="alert">
+                        Answered by the fallback provider: {test.failedOverFrom}
+                      </p>
+                    ) : null}
                     {test.warning ? <p className="text-xs text-amber-800">{test.warning}</p> : null}
                   </div>
                 ) : null}

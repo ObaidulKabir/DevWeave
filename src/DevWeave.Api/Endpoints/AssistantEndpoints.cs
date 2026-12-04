@@ -48,6 +48,7 @@ public static class AssistantEndpoints
         ExecuteAsync(() => service.TestAsync(new TenantId(tenantId), AuthenticatedPrincipal.GetId(http), ct), result => Results.Ok(new
         {
             reply = result.Text,
+            provider = result.Provider,
             model = result.Model,
             outcome = result.Outcome.ToString(),
             inputTokens = result.Usage.InputTokens,
@@ -57,6 +58,7 @@ public static class AssistantEndpoints
             providerCostUsd = result.ProviderCostUsd,
             billedUsd = result.BilledUsd,
             warning = result.Warning,
+            failedOverFrom = result.FailedOverFrom,
         }));
 
     private static Task<IResult> GetUsageAsync(Guid tenantId, string? month, HttpContext http, AssistantService service,
@@ -83,6 +85,7 @@ public static class AssistantEndpoints
                 byPerson = summary.ByPerson,
                 byProject = summary.ByProject,
                 byPurpose = summary.ByPurpose,
+                byProvider = summary.ByProvider,
             }));
     }
 
@@ -90,7 +93,10 @@ public static class AssistantEndpoints
     {
         enabled = view.Enabled,
         name = "DevWeave assistant",
+        provider = view.Provider,
         model = view.Model,
+        secondaryProvider = view.SecondaryProvider,
+        secondaryModel = view.SecondaryModel,
         maxClassification = view.MaxClassification.ToString(),
         monthlyBudgetUsd = view.MonthlyBudgetUsd,
         effectiveMonthlyBudgetUsd = view.EffectiveMonthlyBudgetUsd,

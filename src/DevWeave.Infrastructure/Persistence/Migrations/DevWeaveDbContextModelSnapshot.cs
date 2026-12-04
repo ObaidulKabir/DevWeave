@@ -454,6 +454,10 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("EndedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("FailedOverFrom")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.Property<long>("InputTokens")
                         .HasColumnType("bigint");
 
@@ -474,6 +478,13 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid?>("ProjectId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasDefaultValue("anthropic");
 
                     b.Property<decimal>("ProviderCostUsd")
                         .HasPrecision(18, 6)

@@ -13,11 +13,15 @@ namespace DevWeave.Infrastructure.Assistant;
 public sealed class AnthropicAssistantModel : IAssistantModel
 {
     private readonly AnthropicClient? _client;
+    private readonly string _model;
 
-    public AnthropicAssistantModel(string? apiKey)
+    public AnthropicAssistantModel(string? apiKey, string model)
     {
         _client = string.IsNullOrWhiteSpace(apiKey) ? null : new AnthropicClient { ApiKey = apiKey };
+        _model = model;
     }
+
+    public string ProviderName => "anthropic";
 
     public async Task<AssistantModelResult> CompleteAsync(AssistantModelRequest request, CancellationToken ct = default)
     {
@@ -27,7 +31,7 @@ public sealed class AnthropicAssistantModel : IAssistantModel
 
         var parameters = new MessageCreateParams
         {
-            Model = request.Model,
+            Model = _model,
             MaxTokens = request.MaxTokens,
             // The stable instructions and project context go first, marked for caching, so follow-up requests that
             // share them are cheaper and faster.
@@ -47,27 +51,36 @@ public sealed class AnthropicAssistantModel : IAssistantModel
         }
         catch (AnthropicUnauthorizedException ex)
         {
-            throw new AssistantProviderException(AssistantProviderFailure.NotConfigured, "The model provider rejected the configured key.", ex);
+            throw new AssistantProviderException(AssistantProviderFailure.NotConfigured,
+                $"The model provider rejected the configured key: {ex.Message}", ex);
         }
         catch (AnthropicForbiddenException ex)
         {
-            throw new AssistantProviderException(AssistantProviderFailure.NotConfigured, "The configured key may not use this model.", ex);
+            throw new AssistantProviderException(AssistantProviderFailure.NotConfigured,
+                $"The configured key may not use this model: {ex.Message}", ex);
         }
         catch (AnthropicRateLimitException ex)
         {
-            throw new AssistantProviderException(AssistantProviderFailure.RateLimited, "The model provider is busy. Try again in a moment.", ex);
+            throw new AssistantProviderException(AssistantProviderFailure.RateLimited,
+                $"The model provider is busy. Try again in a moment. ({ex.Message})", ex);
         }
         catch (Anthropic5xxException ex)
         {
-            throw new AssistantProviderException(AssistantProviderFailure.Unavailable, "The model provider had a problem. Try again in a moment.", ex);
+            throw new AssistantProviderException(AssistantProviderFailure.Unavailable,
+                $"The model provider had a problem. Try again in a moment. ({ex.Message})", ex);
         }
         catch (AnthropicIOException ex)
         {
-            throw new AssistantProviderException(AssistantProviderFailure.Unavailable, "The model provider could not be reached.", ex);
+            throw new AssistantProviderException(AssistantProviderFailure.Unavailable,
+                $"The model provider could not be reached: {ex.Message}", ex);
         }
         catch (AnthropicApiException ex)
         {
-            throw new AssistantProviderException(AssistantProviderFailure.Rejected, "The model provider refused the request.", ex);
+            // Catches everything else the SDK's typed hierarchy does not have its own branch for, including a
+            // refused request that is really a billing problem ("Your credit balance is too low..."). ex.Message
+            // carries the provider's own wording, which is usually more specific than anything DevWeave could say.
+            throw new AssistantProviderException(AssistantProviderFailure.Rejected,
+                $"The model provider refused the request: {ex.Message}", ex);
         }
 
         var text = string.Concat(response.Content.Select(block => block.Value).OfType<TextBlock>().Select(block => block.Text));
@@ -76,7 +89,7 @@ public sealed class AnthropicAssistantModel : IAssistantModel
             response.Usage.OutputTokens,
             response.Usage.CacheCreationInputTokens ?? 0,
             response.Usage.CacheReadInputTokens ?? 0);
-        return new AssistantModelResult(text, response.StopReason?.ToString() ?? "", usage);
+        return new AssistantModelResult(ProviderName, _model, text, response.StopReason?.ToString() ?? "", usage);
     }
 
     private static MessageParam ToParam(AssistantMessage message) => message.Role == AssistantMessageRole.User

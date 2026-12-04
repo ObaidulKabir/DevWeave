@@ -3,12 +3,17 @@ using DevWeave.Application.Assistant;
 namespace DevWeave.Api.IntegrationTests;
 
 /// <summary>
-/// Stands in for the model provider in tests, so no test ever calls the real API or spends money. Tests set the next
-/// usage or failure and read back what was asked.
+/// Stands in for a model provider gateway in tests, so no test ever calls a real API or spends money. Tests set the
+/// next usage or failure and read back what was asked. Registered twice in the test host (see
+/// <see cref="FakeSecondaryAssistantModel"/>) and composed behind a real <see cref="FallbackAssistantModel"/>, so a
+/// test can make the primary fail and assert the secondary answered, exactly as the live wiring does.
 /// </summary>
-public sealed class FakeAssistantModel : IAssistantModel
+public class FakeAssistantModel : IAssistantModel
 {
     private readonly object _gate = new();
+
+    public virtual string ProviderName => "anthropic";
+    private string DefaultModel => ProviderName == "anthropic" ? "claude-sonnet-5" : "gpt-4o-mini";
 
     public int Calls { get; private set; }
     public AssistantModelRequest? LastRequest { get; private set; }
@@ -38,7 +43,13 @@ public sealed class FakeAssistantModel : IAssistantModel
             LastRequest = request;
             if (NextFailure is { } failure)
                 throw failure;
-            return Task.FromResult(new AssistantModelResult(NextText, NextStopReason, NextUsage));
+            return Task.FromResult(new AssistantModelResult(ProviderName, DefaultModel, NextText, NextStopReason, NextUsage));
         }
     }
+}
+
+/// <summary>The fallback fake, a distinct type purely so the test host can resolve primary and secondary independently.</summary>
+public sealed class FakeSecondaryAssistantModel : FakeAssistantModel
+{
+    public override string ProviderName => "openai";
 }

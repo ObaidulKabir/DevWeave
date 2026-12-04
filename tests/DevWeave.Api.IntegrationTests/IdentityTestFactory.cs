@@ -158,8 +158,12 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
             services.AddSingleton<IQuarantineStore, InMemoryQuarantineStore>();
 
             // Never call the real model provider from tests.
+            // Both fakes are composed behind a real FallbackAssistantModel, so a test that makes the primary throw
+            // exercises the exact same failover path the live API wiring uses, and can assert on the secondary fake.
             services.AddSingleton<FakeAssistantModel>();
-            services.AddSingleton<DevWeave.Application.Assistant.IAssistantModel>(sp => sp.GetRequiredService<FakeAssistantModel>());
+            services.AddSingleton<FakeSecondaryAssistantModel>();
+            services.AddSingleton<DevWeave.Application.Assistant.IAssistantModel>(sp => new DevWeave.Application.Assistant.FallbackAssistantModel(
+                sp.GetRequiredService<FakeAssistantModel>(), sp.GetRequiredService<FakeSecondaryAssistantModel>()));
         });
     }
 

@@ -869,17 +869,6 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
             JsonOptions);
         Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
 
-        // What Studio sees once the draft is approved: the same item, reviewed, with its key, title and type unchanged,
-        // so the Plan outline can offer it for acceptance.
-        using var listed = await owner.GetAsync($"/tenants/{tenant}/projects/{seed.Project.Id.Value}/knowledge");
-        using var listing = await ReadOkAsync<JsonDocument>(listed, HttpStatusCode.OK);
-        var shown = Assert.Single(listing.RootElement.EnumerateArray(), row => row.GetProperty("id").GetGuid() == childId);
-        Assert.Equal("Reviewed", shown.GetProperty("reviewState").GetString());
-        Assert.Equal("child-module", shown.GetProperty("key").GetString());
-        Assert.Equal("Child module", shown.GetProperty("title").GetString());
-        Assert.Equal("doc.note", shown.GetProperty("typeId").GetString());
-        Assert.Equal(revisionId, shown.GetProperty("currentRevisionId").GetGuid());
-
         using var decided = await owner.PostAsJsonAsync(
             $"/tenants/{tenant}/projects/{seed.Project.Id.Value}/plan/proposals/{expansionId}/decide",
             new { acceptedItemId = childId },

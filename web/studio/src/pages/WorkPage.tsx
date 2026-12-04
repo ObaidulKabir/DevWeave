@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DesignChangeGate } from '../components/DesignChangeGate';
-import { ItemPicker } from '../components/ItemPicker';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { WorkProposalsPanel } from '../components/WorkProposalsPanel';
 import { StateBadge } from '../components/StateBadge';

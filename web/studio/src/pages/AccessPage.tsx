@@ -614,31 +614,35 @@ export function AccessPage() {
             <dd className="mt-1 font-mono text-xs text-[var(--muted)]">{project?.id ?? '—'}</dd>
           </div>
           <div className="sm:col-span-2">
-            <dt className="text-xs uppercase tracking-[0.14em] text-[var(--muted)]">Authentication</dt>
-            <dd className="mt-2 space-y-2 text-sm leading-relaxed text-[var(--muted)]">
-              <p>
-                1. Exchange the API key secret for a short-lived agent bearer token:
-              </p>
-              <pre className="overflow-x-auto rounded-lg border border-[var(--line)] bg-white px-3 py-2 font-mono text-[11px] text-[var(--ink)]">
+            <details>
+              <summary className="cursor-pointer text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+                Authentication steps
+              </summary>
+              <div className="mt-2 space-y-2 text-sm leading-relaxed text-[var(--muted)]">
+                <p>1. Exchange the API key secret for a short-lived agent bearer token:</p>
+                <pre className="overflow-x-auto rounded-lg border border-[var(--line)] bg-white px-3 py-2 font-mono text-[11px] text-[var(--ink)]">
 {`POST ${apiOrigin}${authPath()}
 { "secret": "<plainTextSecret>" }`}
-              </pre>
-              <p>
-                2. Call MCP with{' '}
-                <code className="font-mono text-xs text-[var(--ink)]">Authorization: Bearer &lt;accessToken&gt;</code>.
-              </p>
-              <p>
-                3. After <code className="font-mono text-xs text-[var(--ink)]">register_runtime</code>, send{' '}
-                <code className="font-mono text-xs text-[var(--ink)]">X-Runtime-Id: &lt;runtime id&gt;</code> on every
-                subsequent request.
-              </p>
-            </dd>
+                </pre>
+                <p>
+                  2. Call MCP with{' '}
+                  <code className="font-mono text-xs text-[var(--ink)]">Authorization: Bearer &lt;accessToken&gt;</code>.
+                </p>
+                <p>
+                  3. After <code className="font-mono text-xs text-[var(--ink)]">register_runtime</code>, send{' '}
+                  <code className="font-mono text-xs text-[var(--ink)]">X-Runtime-Id: &lt;runtime id&gt;</code> on every
+                  subsequent request.
+                </p>
+              </div>
+            </details>
           </div>
         </dl>
       </Panel>
 
-      <div className="grid gap-6 xl:grid-cols-2">
-        <Panel title="Tenant memberships" subtitle="Humans and agents invited to this tenant (UI-01).">
+      <details className="panel rounded-2xl">
+        <summary className="cursor-pointer px-5 py-4 text-sm font-semibold">Tenant memberships and runtimes</summary>
+      <div className="grid gap-6 border-t border-[var(--line)] px-5 py-5 xl:grid-cols-2">
+        <Panel title="Tenant memberships" subtitle="Humans and agents invited to this tenant.">
           {members.length === 0 ? (
             <EmptyState label="No memberships loaded." />
           ) : (
@@ -677,6 +681,7 @@ export function AccessPage() {
           )}
         </Panel>
       </div>
+      </details>
     </div>
   );
 }

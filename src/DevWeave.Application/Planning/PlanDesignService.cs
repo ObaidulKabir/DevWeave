@@ -27,7 +27,7 @@ public sealed record ExpansionDraft(KnowledgeItem Item, bool Created, bool HasCo
 
 public sealed record ExpansionProposed(PlanExpansionProposal Proposal, ExpansionDraft Draft);
 
-public sealed partial class PlanDesignService(
+public sealed class PlanDesignService(
     IPlanDesignRepository plans,
     IKnowledgeItemRepository items,
     IKnowledgeRevisionRepository revisions,
@@ -41,7 +41,6 @@ public sealed partial class PlanDesignService(
     IContentInspector inspector,
     IAuditRepository audit,
     CreateKnowledgeItem createItem,
-    DevWeave.Application.Lifecycle.CreateWorkItem createWork,
     AddRevision addRevision,
     ISchemaDefinitionRepository schemas,
     ITransactionRunner transactions,

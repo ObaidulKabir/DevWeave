@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -84,16 +84,19 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                 table: "knowledge_type_definitions",
                 column: "IsCanonical");
 
-            // Backfill custom/legacy schema namespaces (for example plan.*) that predate the catalogue.
+            // Backfill custom/legacy schema namespaces (for example plan.*) that predate the catalogue: one type per
+            // namespace, described by its newest version. A namespace published in several versions with different
+            // owners or descriptions must still yield one row, or the insert breaks the primary key.
             migrationBuilder.Sql(
                 """
                 INSERT INTO knowledge_type_definitions ("TypeId", "Owner", "Description", "StorageKind", "LifecyclePolicy", "DefaultClassification", "IsCanonical", "MigrationStrategy", "CreatedAt")
-                SELECT DISTINCT s."Namespace", s."Owner", s."Description", 1, 'independent-review-verification-currency', 2, FALSE, 'custom-schema; retain-across-versions', TIMESTAMPTZ '2026-11-20 00:00:00+00'
+                SELECT DISTINCT ON (s."Namespace") s."Namespace", s."Owner", s."Description", 1, 'independent-review-verification-currency', 2, FALSE, 'custom-schema; retain-across-versions', TIMESTAMPTZ '2026-11-20 00:00:00+00'
                 FROM schema_definitions AS s
                 WHERE NOT EXISTS (
                     SELECT 1
                     FROM knowledge_type_definitions AS t
-                    WHERE t."TypeId" = s."Namespace");
+                    WHERE t."TypeId" = s."Namespace")
+                ORDER BY s."Namespace", s."CreatedAt" DESC, s."Version" DESC;
                 """);
         }
 

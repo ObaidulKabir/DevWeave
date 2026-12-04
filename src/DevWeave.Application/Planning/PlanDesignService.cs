@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Knowledge;
+using DevWeave.Application.Lifecycle;
 using DevWeave.Domain.Agents;
 using DevWeave.Domain.Audit;
 using DevWeave.Domain.Identity;
@@ -27,7 +28,7 @@ public sealed record ExpansionDraft(KnowledgeItem Item, bool Created, bool HasCo
 
 public sealed record ExpansionProposed(PlanExpansionProposal Proposal, ExpansionDraft Draft);
 
-public sealed class PlanDesignService(
+public sealed partial class PlanDesignService(
     IPlanDesignRepository plans,
     IKnowledgeItemRepository items,
     IKnowledgeRevisionRepository revisions,
@@ -41,6 +42,7 @@ public sealed class PlanDesignService(
     IContentInspector inspector,
     IAuditRepository audit,
     CreateKnowledgeItem createItem,
+    CreateWorkItem createWork,
     AddRevision addRevision,
     ISchemaDefinitionRepository schemas,
     ITransactionRunner transactions,

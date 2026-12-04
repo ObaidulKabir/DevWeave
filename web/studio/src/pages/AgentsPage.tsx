@@ -7,7 +7,6 @@ import { ConnectionCheck } from '../components/ConnectionCheck';
 import { slugifyKey } from '../lib/apps';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
-import { slugifyKey } from '../lib/apps';
 import { ApiError, apiFetch, publicApiOrigin } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import type {

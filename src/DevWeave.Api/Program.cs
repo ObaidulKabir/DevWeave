@@ -52,29 +52,38 @@ builder.Services.AddScoped<McpServer>();
 // composed behind one FallbackAssistantModel: every call tries the primary first and only reaches the fallback if
 // the primary refuses for any reason, so an outage or an exhausted account on one provider does not stop the
 // assistant. Without a configured secondary, behavior is exactly the single-provider gateway as before.
-var assistantOptions = builder.Configuration.GetSection(DevWeave.Application.Assistant.AssistantOptions.Section)
-    .Get<DevWeave.Application.Assistant.AssistantOptions>() ?? new DevWeave.Application.Assistant.AssistantOptions();
-builder.Services.AddSingleton(assistantOptions);
+// Both registrations below read IConfiguration from the service provider rather than closing over
+// builder.Configuration directly: WebApplicationFactory-based tests apply their configuration overrides (e.g.
+// AddInMemoryCollection in ConfigureAppConfiguration) while the host is being built, which is after this file's
+// top-level statements run but before the service provider is first used - so a value captured here at
+// builder.Configuration would miss those overrides, while one resolved lazily from DI does not.
+builder.Services.AddSingleton(sp => sp.GetRequiredService<IConfiguration>()
+    .GetSection(DevWeave.Application.Assistant.AssistantOptions.Section)
+    .Get<DevWeave.Application.Assistant.AssistantOptions>() ?? new DevWeave.Application.Assistant.AssistantOptions());
 Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton(builder.Services, TimeProvider.System);
+builder.Services.AddSingleton<DevWeave.Application.Assistant.IAssistantModel>(sp =>
 {
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    var assistantOptions = sp.GetRequiredService<DevWeave.Application.Assistant.AssistantOptions>();
+
     DevWeave.Application.Assistant.IAssistantModel primaryAssistantModel = new DevWeave.Infrastructure.Assistant.AnthropicAssistantModel(
-        builder.Configuration["Assistant:ApiKey"] is { Length: > 0 } configuredKey
+        configuration["Assistant:ApiKey"] is { Length: > 0 } configuredKey
             ? configuredKey
             : Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY"),
         assistantOptions.Model);
 
-    DevWeave.Application.Assistant.IAssistantModel assembledAssistantModel = primaryAssistantModel;
     if (assistantOptions.Secondary is { IsConfigured: true } secondaryOptions)
     {
         DevWeave.Application.Assistant.IAssistantModel secondaryAssistantModel = new DevWeave.Infrastructure.Assistant.OpenAiAssistantModel(
-            builder.Configuration["Assistant:Secondary:ApiKey"] is { Length: > 0 } configuredSecondaryKey
+            configuration["Assistant:Secondary:ApiKey"] is { Length: > 0 } configuredSecondaryKey
                 ? configuredSecondaryKey
                 : Environment.GetEnvironmentVariable("OPENAI_API_KEY"),
             secondaryOptions.Model);
-        assembledAssistantModel = new DevWeave.Application.Assistant.FallbackAssistantModel(primaryAssistantModel, secondaryAssistantModel);
+        return new DevWeave.Application.Assistant.FallbackAssistantModel(primaryAssistantModel, secondaryAssistantModel);
     }
-    builder.Services.AddSingleton(assembledAssistantModel);
-}
+
+    return primaryAssistantModel;
+});
 
 var oidcAuthority = builder.Configuration["Auth:Oidc:Authority"];
 var oidcAudience = builder.Configuration["Auth:Oidc:Audience"];

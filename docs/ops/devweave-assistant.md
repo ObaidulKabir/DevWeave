@@ -27,6 +27,13 @@ This exists because the assistant going down with the primary provider (for exam
 out of credit) would otherwise be a silent outage for every workspace. Remove the `Secondary` block, or leave its
 `Model` empty, to disable failover and run on the primary alone, exactly as before this existed.
 
+**Current state (2026-12-05): OpenAI is primary, Anthropic is secondary.** The Anthropic account has no credit yet, so
+every call going through Anthropic first would fail and add a pointless round-trip before falling back; OpenAI is set
+as `Provider`/`Model` so it answers directly, with Anthropic sitting in `Secondary` ready to take over automatically
+if OpenAI ever has a problem. Once credit is added to the Anthropic account, swap `Provider`/`Model` and `Secondary`
+back (Anthropic primary, OpenAI secondary) to restore the original intent — Claude as the main model, OpenAI as the
+safety net.
+
 ## Model, prices and margin
 
 Configuration section `Assistant` in `src/DevWeave.Api/appsettings.json`:

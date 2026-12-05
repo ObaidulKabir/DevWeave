@@ -356,9 +356,10 @@ public sealed partial class PlanDesignService(
             return new ExpansionDraft(existing, Created: false, HasContent: existing.CurrentRevisionId is not null);
         }
 
+        // The newest active version, compared as numbers so 1.10 comes after 1.9.
         var schema = (await schemas.ListAsync(ct))
             .Where(s => s.IsActive && string.Equals(s.Namespace, proposal.TypeId, StringComparison.Ordinal))
-            .OrderByDescending(s => s.Version, StringComparer.Ordinal)
+            .OrderByDescending(s => s.Version, Comparer<string>.Create(CanonicalKnowledgeCatalogue.CompareVersions))
             .FirstOrDefault()
             ?? throw new NotFoundException(
                 $"No active schema '{proposal.TypeId}' is registered, so a draft Knowledge item cannot be created for the proposal. Use a typeId from list_schemas.");

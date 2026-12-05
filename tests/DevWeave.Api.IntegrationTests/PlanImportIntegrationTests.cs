@@ -14,6 +14,7 @@ using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
 using DevWeave.Domain.Relations;
 using DevWeave.Domain.Schema;
+using DevWeave.Domain.Schema.Templates;
 using DevWeave.Infrastructure.Persistence;
 using DevWeave.Mcp.Protocol;
 using Microsoft.EntityFrameworkCore;
@@ -427,15 +428,55 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
             return document!.RootElement.Clone();
         }
 
+        // The design catalogue is published as MCP resources: the overview and one template per canonical type.
         var resources = await CallAsync(planner, 1, McpMethods.ListResources, new { });
-        Assert.Equal(0, resources.GetProperty("result").GetProperty("resources").GetArrayLength());
+        var resourceUris = resources.GetProperty("result").GetProperty("resources").EnumerateArray()
+            .Select(resource => resource.GetProperty("uri").GetString()).ToArray();
+        Assert.Contains("devweave://catalogue", resourceUris);
+        Assert.Contains("devweave://templates/requirements.functional", resourceUris);
+        Assert.Equal(1 + KnowledgeTemplates.All.Count, resourceUris.Length);
         Assert.Equal("public", resources.GetProperty("result").GetProperty("cacheScope").GetString());
         Assert.Equal("complete", resources.GetProperty("result").GetProperty("resultType").GetString());
         Assert.Equal(0, resources.GetProperty("result").GetProperty("ttlMs").GetInt32());
 
+        var templateResource = await CallAsync(planner, 11, McpMethods.ReadResource, new { uri = "devweave://templates/requirements.functional" });
+        var templateContent = templateResource.GetProperty("result").GetProperty("contents")[0];
+        Assert.Equal("application/json", templateContent.GetProperty("mimeType").GetString());
+        using (var template = JsonDocument.Parse(templateContent.GetProperty("text").GetString()!))
+        {
+            Assert.Equal("requirements.functional", template.RootElement.GetProperty("typeId").GetString());
+            Assert.Contains(template.RootElement.GetProperty("fields").EnumerateArray(),
+                field => field.GetProperty("name").GetString() == "acceptanceCriteria");
+        }
+        var catalogueResource = await CallAsync(planner, 12, McpMethods.ReadResource, new { uri = "devweave://catalogue" });
+        using (var catalogue = JsonDocument.Parse(catalogueResource.GetProperty("result").GetProperty("contents")[0].GetProperty("text").GetString()!))
+            Assert.Equal(KnowledgeTemplates.All.Count, catalogue.RootElement.GetProperty("types").GetArrayLength());
+
+        // Prompts write or review one item from its template.
         var prompts = await CallAsync(planner, 2, McpMethods.ListPrompts, new { });
-        Assert.Equal(0, prompts.GetProperty("result").GetProperty("prompts").GetArrayLength());
+        Assert.Equal(
+            ["draft_knowledge_item", "review_knowledge_item"],
+            prompts.GetProperty("result").GetProperty("prompts").EnumerateArray().Select(prompt => prompt.GetProperty("name").GetString()));
         Assert.Equal("complete", prompts.GetProperty("result").GetProperty("resultType").GetString());
+        var draft = await CallAsync(planner, 13, McpMethods.GetPrompt, new
+        {
+            name = "draft_knowledge_item",
+            arguments = new { typeId = "requirements.functional", idea = "Customers can order a custom cake online" },
+        });
+        var draftText = draft.GetProperty("result").GetProperty("messages")[0].GetProperty("content").GetProperty("text").GetString()!;
+        Assert.Contains("Customers can order a custom cake online", draftText);
+        Assert.Contains("acceptanceCriteria*", draftText);
+        Assert.Contains("Ready to decide when:", draftText);
+        Assert.Contains("is satisfied by", draftText);
+        Assert.Contains("schemaVersion 1.1", draftText);
+        var review = await CallAsync(planner, 14, McpMethods.GetPrompt, new
+        {
+            name = "review_knowledge_item",
+            arguments = new { typeId = "requirements.functional", content = "{\"description\":\"x\"}" },
+        });
+        Assert.Contains("Ready to build when:", review.GetProperty("result").GetProperty("messages")[0].GetProperty("content").GetProperty("text").GetString());
+        var missingArgument = await CallAsync(planner, 15, McpMethods.GetPrompt, new { name = "draft_knowledge_item", arguments = new { typeId = "requirements.functional" } });
+        Assert.Equal(-32602, missingArgument.GetProperty("error").GetProperty("code").GetInt32());
 
         var missingResource = await CallAsync(
             planner, 3, McpMethods.ReadResource, new { uri = "devweave://missing" });
@@ -1248,6 +1289,9 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
 
         using var openNow = await CallToolAsync(agent, url, 5, new { name = "list_knowledge_questions", arguments = new { } });
         Assert.Empty(McpJson.Payload(openNow.RootElement).GetProperty("questions").EnumerateArray());
+        using (var answeredList = await CallToolAsync(agent, url, 51, new { name = "list_knowledge_questions", arguments = new { status = "Answered" } }))
+            Assert.False(Assert.Single(McpJson.Payload(answeredList.RootElement).GetProperty("questions").EnumerateArray())
+                .GetProperty("answeredByAssistant").GetBoolean());
 
         // A withdrawn question can no longer be answered.
         using var second = await owner.PostAsJsonAsync(itemPath, new { text = "Never mind this one" }, JsonOptions);
@@ -1355,6 +1399,15 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         using (var again = await owner.PostAsync(answerPath, null))
             Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
         Assert.Equal(1, model.Calls);
+
+        // The designing agent sees over MCP that the assistant answered, and what it said.
+        using (var listed = await CallToolAsync(agent, url, 3, new { name = "list_knowledge_questions", arguments = new { status = "Answered" } }))
+        {
+            var mine = Assert.Single(McpJson.Payload(listed.RootElement).GetProperty("questions").EnumerateArray(),
+                question => question.GetProperty("id").GetGuid() == questionId);
+            Assert.True(mine.GetProperty("answeredByAssistant").GetBoolean());
+            Assert.Contains("settled payment", mine.GetProperty("answer").GetString(), StringComparison.Ordinal);
+        }
 
         // It is billed like any other assistant call, under its own purpose.
         using var usage = await ReadOkAsync<JsonDocument>(

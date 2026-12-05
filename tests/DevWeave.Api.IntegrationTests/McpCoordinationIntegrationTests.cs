@@ -114,6 +114,14 @@ public sealed class McpCoordinationIntegrationTests : IClassFixture<IdentityTest
         Assert.Contains("register_codebase_target", instructions, StringComparison.Ordinal);
         Assert.Contains("report_work_item", instructions, StringComparison.Ordinal);
         Assert.Contains("list_work_items", instructions, StringComparison.Ordinal);
+        // The design catalogue: templates, versions, facets, relation wording and assistant answers.
+        Assert.Contains("get_template", instructions, StringComparison.Ordinal);
+        Assert.Contains("devweave://templates/", instructions, StringComparison.Ordinal);
+        Assert.Contains("draft_knowledge_item", instructions, StringComparison.Ordinal);
+        Assert.Contains("isLatest", instructions, StringComparison.Ordinal);
+        Assert.Contains("facets", instructions, StringComparison.Ordinal);
+        Assert.Contains("inversePhrase", instructions, StringComparison.Ordinal);
+        Assert.Contains("answeredByAssistant", instructions, StringComparison.Ordinal);
 
         // 4. Register Runtime
         var registration = new RuntimeRegistration(agent.Id, "DotNetRuntime", "1.0", new List<string>(), "session-1");

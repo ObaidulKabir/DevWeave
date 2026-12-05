@@ -127,10 +127,10 @@ public sealed class McpServer
                 McpMethods.Initialize => HandleInitialize(request),
                 McpMethods.ListTools => await HandleListToolsAsync(scope, ct),
                 McpMethods.CallTool => await HandleCallToolAsync(scope, runtimeId, request, ct),
-                McpMethods.ListResources => HandleListResources(),
-                McpMethods.ReadResource => throw new NotFoundException("No MCP resources are published by this server."),
-                McpMethods.ListPrompts => HandleListPrompts(),
-                McpMethods.GetPrompt => throw new NotFoundException("No MCP prompts are published by this server."),
+                McpMethods.ListResources => McpCatalogue.ListResources(),
+                McpMethods.ReadResource => McpCatalogue.ReadResource(RequireParam(request, "uri")),
+                McpMethods.ListPrompts => McpCatalogue.ListPrompts(),
+                McpMethods.GetPrompt => McpCatalogue.GetPrompt(RequireParam(request, "name"), PromptArguments(request)),
                 McpMethods.SendMessage => await HandleSendMessageAsync(scope, runtimeId, request, ct),
                 McpMethods.ReplayMessages => await HandleReplayAsync(scope, request, ct),
                 _ => throw new InvalidOperationException($"Method not found: {request.Method}")
@@ -201,8 +201,8 @@ public sealed class McpServer
             "Empty-project Knowledge, Relations, outline, and Work are published only through propose_initial_plan " +
             "plus Owner approval in Studio Plan import. send_project_message is a Coordination log and never " +
             "materializes those tabs. Procedure: (1) read_plan_outline — if empty, import here; " +
-            "(2) list_schemas and copy typeId plus schemaVersion from an active published schema — if schemas is " +
-            "empty, stop and ask the Owner to register and publish schemas (agents cannot); " +
+            "(2) list_schemas and copy typeId plus the schemaVersion marked isLatest, then get_template for each type you use — " +
+            "if schemas is empty, stop and ask the Owner to register and publish schemas (agents cannot); " +
             "(3) list_relation_types when submitting relations — use an active code; sourceRef and targetRef must " +
             "be knowledge refs from this bundle, never file paths; " +
             "(4) propose_initial_plan with a unique idempotencyKey, requireEmptyProject true when the outline is " +
@@ -239,7 +239,19 @@ public sealed class McpServer
             "C10 integrate — request_integration queues a reference, it does not merge; " +
             "C11 production — there is no deploy tool; deploy only after a human has verified and approved in Studio or the API. " +
             "C12 refused — -32009 conflict, -32004 not-found, -32003 forbidden, -32602 invalid, -32601 unknown tool; do not retry a conflict. " +
-            "A second device must register its own runtime and must not heartbeat a lease held elsewhere."
+            "A second device must register its own runtime and must not heartbeat a lease held elsewhere. " +
+            "Design catalogue: Knowledge items and relations are the design. Every canonical type has a template — call " +
+            "get_template(typeId) or read the MCP resource devweave://templates/{typeId} (devweave://catalogue lists them) " +
+            "before writing an item: it says what the type is for and not for, gives each field's help and an example, a " +
+            "checklist, the relations it usually has, what makes it ready to decide and ready to build, and a worked example. " +
+            "The prompts draft_knowledge_item and review_knowledge_item write or check one item from its template. " +
+            "New items use the isLatest schemaVersion; an item keeps the version it was created with, and its revisions use it. " +
+            "Content may carry optional facets when its schema has them: priority (must, should, could, won't), value (low, " +
+            "medium, high), effort (XS to XL), confidence, owner, dueBy (YYYY-MM-DD) and tags; set priority on every requirement. " +
+            "list_relation_types gives each code's phrase and inversePhrase (a component satisfies a requirement; the " +
+            "requirement is satisfied by the component) and the types allowed at each end. People review items in Studio " +
+            "through a form labelled by the template, and may have the DevWeave assistant answer their questions about an " +
+            "item; list_knowledge_questions marks those answeredByAssistant."
         };
     }
 
@@ -264,23 +276,42 @@ public sealed class McpServer
         return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
     }
 
-    // The compatibility metadata is deliberately explicit. It is harmless to standard MCP clients and
-    // prevents strict 2026-07-28 client models from treating optional discovery metadata as absent.
-    private static object HandleListResources() => new
+    private static JsonElement ParamsObject(JsonRpcRequest request)
     {
-        resources = Array.Empty<object>(),
-        cacheScope = "public",
-        resultType = "complete",
-        ttlMs = 0,
-    };
+        if (request.Params is null)
+            return default;
+        var element = request.Params is JsonElement json ? json : JsonSerializer.SerializeToElement(request.Params);
+        if (element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return default;
+        if (element.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException($"{request.Method} params must be an object.");
+        return element;
+    }
 
-    private static object HandleListPrompts() => new
+    private static string RequireParam(JsonRpcRequest request, string name)
     {
-        prompts = Array.Empty<object>(),
-        cacheScope = "public",
-        resultType = "complete",
-        ttlMs = 0,
-    };
+        var parameters = ParamsObject(request);
+        if (parameters.ValueKind != JsonValueKind.Object ||
+            !parameters.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String ||
+            string.IsNullOrWhiteSpace(value.GetString()))
+            throw new ArgumentException($"{request.Method} requires {name}.");
+        return value.GetString()!.Trim();
+    }
+
+    /// <summary>A prompt's arguments: MCP sends them as strings; other scalars are read as their text.</summary>
+    private static IReadOnlyDictionary<string, string> PromptArguments(JsonRpcRequest request)
+    {
+        var parameters = ParamsObject(request);
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (parameters.ValueKind != JsonValueKind.Object ||
+            !parameters.TryGetProperty("arguments", out var arguments) || arguments.ValueKind != JsonValueKind.Object)
+            return result;
+        foreach (var argument in arguments.EnumerateObject())
+            result[argument.Name] = argument.Value.ValueKind == JsonValueKind.String
+                ? argument.Value.GetString()!
+                : argument.Value.GetRawText();
+        return result;
+    }
 
     private async Task<object> HandleListToolsAsync(AuthorizedScope scope, CancellationToken ct)
     {
@@ -396,23 +427,23 @@ public sealed class McpServer
             new[] { "baselineId" }),
         NamedTool("read_plan_outline", "Read the published project outline, revision-pinned Work links, and your own proposals within your ReadKnowledge grant and classification ceiling. Items above the ceiling are omitted (not errored). A newer requirement revision does not move a work link; the link stays on the previous revision until a human re-pins it. If the outline is empty, submit design with propose_initial_plan — do not post it on Coordination.",
             new { }, Array.Empty<string>()),
-        NamedTool("propose_plan_expansion", "Submit a child Knowledge idea under an already published parent for human review on Plan outline. The call also creates the matching Knowledge item as an unreviewed draft (same key, title and typeId, with content seeded from your rationale where the type's schema allows), so a person can review it straight away on the Knowledge page and then accept the proposal against it; the response's draft says where it is and what is missing. Nothing is approved, and the parent is not revised. The typeId must be an active schema from list_schemas, and the key must not already belong to an item with a different title or type. Refused while the parent's current revision is not human-reviewed. Use propose_initial_plan instead when the project outline is empty. Requires WriteKnowledge grant within your classification ceiling",
+        NamedTool("propose_plan_expansion", "Submit a child Knowledge idea under an already published parent for human review on Plan outline. The call also creates the matching Knowledge item as an unreviewed draft (same key, title and typeId, with content seeded from your rationale where the type's schema allows), so a person can review it straight away on the Knowledge page and then accept the proposal against it; the response's draft says where it is and what is missing. Nothing is approved, and the parent is not revised. The typeId must be an active schema from list_schemas (read its template with get_template first, and write the rationale so a person can fill the template's required fields from it); the draft uses the type's newest active schema version. The key must not already belong to an item with a different title or type. Refused while the parent's current revision is not human-reviewed. Use propose_initial_plan instead when the project outline is empty. Requires WriteKnowledge grant within your classification ceiling",
             new { parentItemId = UuidProp(), key = StringProp(), title = StringProp(), typeId = StringProp(), rationale = StringProp() },
             new[] { "parentItemId", "key", "title", "typeId", "rationale" }),
         NamedTool("propose_work_item", "Propose one unit of claimable work against a published, human-reviewed outline item, for a person to create from the Work page. Nothing becomes work or claimable until they accept it; accepting creates the work item, pins it to the revision you wrote against and wires its dependencies in one step. Use read_plan_outline for the outline items and list_work_items for existing work. dependsOn lists work item ids this one must wait for; the control plane also adds the work already linked to items your item depends on (depends_on relations), and the response shows which dependencies you named and which were inferred. Size the work so one agent can finish and check it in a sitting (1-4 hours), with acceptance checks in the description. Refused if the item is not reviewed, the work key already exists or is already proposed, or a dependency is unknown. If the requirement is revised before a person decides, the proposal can only be rejected and you propose again. Requires WriteKnowledge grant within your classification ceiling",
             new { knowledgeItemId = UuidProp(), key = StringProp(), title = StringProp(), description = StringProp(), dependsOn = new { type = "array", items = UuidProp() } },
             new[] { "knowledgeItemId", "key", "title", "description" }),
-        NamedTool("list_knowledge_questions", "List the questions reviewers have asked about Knowledge items in this project, so you can answer them before they approve. Each question names the item (key, title, type), the revision the reviewer was reading (with its content, so you need not look it up), the field they asked about if any, and whether the item has moved on since (currentRevisionNumber is newer than askedRevisionNumber). Defaults to open questions; pass status Answered or Withdrawn, or knowledgeItemId to narrow. Items above your classification ceiling are omitted. Requires ReadKnowledge or WriteKnowledge",
+        NamedTool("list_knowledge_questions", "List the questions reviewers have asked about Knowledge items in this project, so you can answer them before they approve. Each question names the item (key, title, type), the revision the reviewer was reading (with its content, so you need not look it up), the field they asked about if any, and whether the item has moved on since (currentRevisionNumber is newer than askedRevisionNumber). Defaults to open questions; pass status Answered or Withdrawn, or knowledgeItemId to narrow. A reviewer can ask the DevWeave assistant to answer instead of waiting for you: that closes the question and it is listed as Answered with answeredByAssistant true, so read Answered questions to see what was said about your design and correct it through the reviewer if it is wrong. Items above your classification ceiling are omitted. Requires ReadKnowledge or WriteKnowledge",
             new { knowledgeItemId = UuidProp(), status = StringProp("Open (default), Answered or Withdrawn.") },
             Array.Empty<string>()),
-        NamedTool("answer_knowledge_question", "Answer a reviewer's open question about a Knowledge item, in plain text a person can act on: say what the item means, why you chose it, and what you would change if the reviewer disagrees. Answering never changes the item or approves anything; if the design should change, say what and let the reviewer decide (they can reject with a reason, or you can raise a plan expansion proposal). An answered question cannot be answered again. Requires WriteKnowledge",
+        NamedTool("answer_knowledge_question", "Answer a reviewer's open question about a Knowledge item, in plain text a person can act on: say what the item means, why you chose it, and what you would change if the reviewer disagrees. Answering never changes the item or approves anything; if the design should change, say what and let the reviewer decide (they can reject with a reason, or you can raise a plan expansion proposal). An answered question cannot be answered again, including one the DevWeave assistant already answered. Requires WriteKnowledge",
             new { questionId = UuidProp(), answer = StringProp("The answer, up to 4000 characters.") },
             new[] { "questionId", "answer" }),
         NamedTool("propose_initial_plan",
             "Publish a Knowledge/outline/Relations/Work bundle for Owner approval. This is the only MCP path that can populate those Studio tabs. send_project_message never creates plan records. " +
             "Procedure: call read_plan_outline (empty tree => import here, including an existing git product DevWeave has not recorded); call list_schemas and copy typeId/schemaVersion (if schemas is empty, stop — the Owner must publish schemas); call list_relation_types for relationTypeCode if you include relations (endpoints must be knowledge refs, not file paths); call this tool; then tell the Owner to open Studio → Plan import → Approve and materialize. An empty outline can still hide an existing knowledge key; that key is refused. Success returns id with status Proposed. You cannot approve your own proposal. Proposal status is Proposed, Approved, or Rejected — there is no Done. Default requireEmptyProject is true. A project has one outline root, so false does not add another tree or edit an existing requirement. A changed requirement is a new human revision; this tool has no revision field, and work links stay on the previous revision. Work items have no status field; they materialize as Planned / NotStarted. After approval, record how much of an existing build is finished with report_work_item (done, InProgress, or NotStarted) and read work.completion_estimate from get_project_metrics. That estimate is not verification. " +
             "Break the requirements down properly before you propose, because agents will later take the work with claim_next_ready_work_item in dependency order: one work item per piece an agent can finish and check in a sitting (aim for 1-4 hours, never above the 8-hour claim limit); a description that says what is delivered and how it is verified; dependsOnRefs wherever one item truly needs another finished first, and none where it does not, so independent items can run in parallel; a workLink from every work item to the requirement it delivers; and work for every requirement. The response includes a breakdown (items ready at the start, longest chain, critical path, requirement coverage) with advisory warnings: fix what you can and propose again under a new idempotencyKey. " +
-            "Each knowledge item needs ref, key, title, typeId, schemaVersion, classification (Public|Internal|Confidential|Restricted within your ceiling), representationKind (Text|StructuredData|Diagram|Chart|Document|Media|ExternalReference; never SourceCode), content, and reason. Outline needs exactly one root with parentRef null; every itemRef is a knowledge ref. Work priority is Low|Normal|High|Critical. workLinks.knowledgeRef must be in the outline. Optional codebaseTargets[] record git-host identity only (provider, repositoryId, targetBranch, baseCommitSha). Requires WriteKnowledge on a Planning agent.",
+            "Write each item from its type's template (get_template, or the prompt draft_knowledge_item): use the isLatest schemaVersion, fill the required fields, set facets.priority on requirements, meet the template's checklist, and add the relations it usually has where the other item is in the bundle. Each knowledge item needs ref, key, title, typeId, schemaVersion, classification (Public|Internal|Confidential|Restricted within your ceiling), representationKind (Text|StructuredData|Diagram|Chart|Document|Media|ExternalReference; never SourceCode), content, and reason. Outline needs exactly one root with parentRef null; every itemRef is a knowledge ref. Work priority is Low|Normal|High|Critical. workLinks.knowledgeRef must be in the outline. Optional codebaseTargets[] record git-host identity only (provider, repositoryId, targetBranch, baseCommitSha). Requires WriteKnowledge on a Planning agent.",
             new
             {
                 idempotencyKey = StringProp("Stable client key. Repeating the same key with the same bundle returns the existing proposal."),
@@ -429,10 +460,10 @@ public sealed class McpServer
                             key = StringProp("Stable knowledge key unique in the project."),
                             title = StringProp(),
                             typeId = StringProp("Must match list_schemas.typeId (schema namespace). Do not invent values."),
-                            schemaVersion = StringProp("Must match list_schemas.schemaVersion."),
+                            schemaVersion = StringProp("Must match list_schemas.schemaVersion. Use the version marked isLatest."),
                             classification = StringProp("Public, Internal, Confidential, or Restricted. Must not exceed the agent grant ceiling."),
                             representationKind = StringProp("Text, StructuredData, Diagram, Chart, Document, Media, or ExternalReference. SourceCode is refused."),
-                            content = StringProp("Item body as a JSON-encoded string that conforms to the type's list_schemas.contentSchema (see exampleContent), for example \"{\\\"statement\\\":\\\"...\\\"}\". Plain prose is rejected. Not source code or secrets. Max 100000 characters."),
+                            content = StringProp("Item body as a JSON-encoded string that conforms to the type's list_schemas.contentSchema (see exampleContent and the template's example), for example \"{\\\"statement\\\":\\\"...\\\"}\". May include an optional facets object (priority, value, effort, confidence, owner, dueBy, tags) when the schema has one. Plain prose is rejected. Not source code or secrets. Max 100000 characters."),
                             reason = StringProp("Why this item belongs in the initial plan."),
                             description = StringProp("Optional longer summary."),
                         },
@@ -522,7 +553,7 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("get_template", "Read the template for a Knowledge type: what it is for and not for, each field with a label, help, example and whether it is required, the shared facets (priority, value, effort, confidence, owner, dueBy, tags), a quality checklist, the relations it usually has, what makes it ready to decide and ready to build, a complete worked example, and the JSON Schema for new items. Use it to choose the right type and to write an item a person can approve without asking what you meant.",
             new { typeId = StringProp() }, new[] { "typeId" }),
-        NamedTool("list_relation_types", "List active relation types for plan-import relations. Call before propose_initial_plan if you include relations. Use code as relationTypeCode. sourceRef and targetRef must be knowledge refs from the same bundle, not file paths.",
+        NamedTool("list_relation_types", "List active relation types for plan-import relations. Call before propose_initial_plan if you include relations. Use code as relationTypeCode. Each type gives phrase (how it reads from the source: a component satisfies a requirement) and inversePhrase (from the target: the requirement is satisfied by the component), and allowedSourceTypeIds / allowedTargetTypeIds (empty means any type); a relation whose endpoints break those rules is refused. A template's typicalRelations (get_template) say which relations a type usually has. sourceRef and targetRef must be knowledge refs from the same bundle, not file paths.",
             new { }, Array.Empty<string>()),
         NamedTool("get_project_metrics", "Read authorized project metrics, including closed-loop verification, traceability, and evidence-backed completion. Each dimension is separate. For an existing build, work.completion_estimate is reported-complete work items divided by all work items, and work.reported_completed_count is that numerator. closedloop.evidence_backed_completion counts only items a human has verified. Reported completion is an estimate and is not verification. Read-only. Requires ReadKnowledge.",
             new { }, Array.Empty<string>()),
@@ -1240,6 +1271,7 @@ public sealed class McpServer
                 content = c.Revision?.Content,
                 answer = c.Question.Answer,
                 answeredAt = c.Question.AnsweredAt,
+                answeredByAssistant = c.AnsweredByAssistant,
             }).ToArray(),
         };
     }

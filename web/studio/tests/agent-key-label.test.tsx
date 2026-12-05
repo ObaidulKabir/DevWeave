@@ -1,23 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { agentKeyTitle, defaultKeyLabel, isGenericKeyLabel } from '../src/lib/agentKeyLabel';
+import { agentKeyTitle, defaultKeyLabel, isGenericKeyLabel, keyPurposeForRelation } from '../src/lib/agentKeyLabel';
 
 const agent = { email: 'AGAgent@prospectbd.com', alias: null as string | null };
 
 describe('agentKeyTitle', () => {
-  it('pairs the agent with a generic key label', () => {
-    expect(agentKeyTitle(agent, 'mcp-planning')).toBe('AGAgent@prospectbd.com · planning');
-    expect(agentKeyTitle(agent, 'mcp-runtime')).toBe('AGAgent@prospectbd.com · runtime');
-    expect(agentKeyTitle({ email: agent.email, alias: 'Builder' }, 'mcp-execution')).toBe('Builder · execution');
+  it('shows Planning, Execution, or Solo instead of the mcp preset names', () => {
+    expect(agentKeyTitle(agent, 'mcp-planning')).toBe('Planning');
+    expect(agentKeyTitle(agent, 'mcp-execution')).toBe('Execution');
+    expect(agentKeyTitle(agent, 'mcp-solo')).toBe('Solo');
+    expect(agentKeyTitle(agent, 'AGAgent@prospectbd.com · planning')).toBe('Planning');
   });
 
-  it('keeps a custom label and does not repeat an agent that is already in the name', () => {
-    expect(agentKeyTitle(agent, 'laptop')).toBe('AGAgent@prospectbd.com · laptop');
-    expect(agentKeyTitle(agent, 'AGAgent@prospectbd.com · runtime')).toBe('AGAgent@prospectbd.com · runtime');
+  it('shows the agent relation for an mcp-runtime key', () => {
+    expect(agentKeyTitle(agent, 'mcp-runtime', 'Design')).toBe('Planning');
+    expect(agentKeyTitle(agent, 'mcp-runtime', 'Execution')).toBe('Execution');
+    expect(agentKeyTitle(agent, 'mcp-runtime', 'Solo')).toBe('Solo');
+    expect(agentKeyTitle(agent, 'mcp-runtime', 'Other')).toBe('Runtime');
+    expect(agentKeyTitle(agent, 'mcp-runtime')).toBe('Runtime');
   });
 
-  it('names a new key after the agent', () => {
-    expect(defaultKeyLabel(agent, 'runtime')).toBe('AGAgent@prospectbd.com · runtime');
+  it('keeps a custom label', () => {
+    expect(agentKeyTitle(agent, 'laptop')).toBe('laptop');
     expect(isGenericKeyLabel('mcp-solo')).toBe(true);
     expect(isGenericKeyLabel('laptop')).toBe(false);
+  });
+
+  it('names a new key from the agent relation', () => {
+    expect(keyPurposeForRelation('Design')).toBe('planning');
+    expect(keyPurposeForRelation('Solo')).toBe('solo');
+    expect(defaultKeyLabel(agent, keyPurposeForRelation('Execution'))).toBe('AGAgent@prospectbd.com · execution');
   });
 });

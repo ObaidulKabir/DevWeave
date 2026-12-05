@@ -31,6 +31,8 @@ export function KnowledgeQuestions({
   busy,
   onAsk,
   onWithdraw,
+  assistantEnabled = false,
+  onAskAssistant,
 }: {
   item: KnowledgeItem;
   current: KnowledgeRevision | null;
@@ -41,6 +43,9 @@ export function KnowledgeQuestions({
   busy: boolean;
   onAsk: (field: string, text: string) => Promise<boolean>;
   onWithdraw: (question: KnowledgeQuestion) => void;
+  /** The DevWeave assistant is on for this workspace, so a waiting question can be answered now. */
+  assistantEnabled?: boolean;
+  onAskAssistant?: (question: KnowledgeQuestion) => void;
 }) {
   const [field, setField] = useState(prefillField);
   const [text, setText] = useState('');
@@ -72,6 +77,7 @@ export function KnowledgeQuestions({
           <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
             The agent reads your question the next time it checks in and answers here, in text. Its answer never changes
             the item or approves it, so you still decide. Ask before you approve if anything is unclear.
+            {assistantEnabled ? ' Not willing to wait? Once asked, the DevWeave assistant can answer it straight away.' : ''}
           </p>
         </div>
 
@@ -152,6 +158,17 @@ export function KnowledgeQuestions({
                   {q.status === 'Open' ? (
                     <div className="mt-2 flex flex-wrap items-center gap-3">
                       <p className="text-xs text-[var(--muted)]">No answer yet. You can still decide, but the agent has not responded.</p>
+                      {assistantEnabled && onAskAssistant && canAsk ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary px-3 py-1 text-xs"
+                          disabled={busy}
+                          onClick={() => onAskAssistant(q)}
+                          title="The DevWeave assistant reads the revision you asked about and answers now. It is billed like any assistant call."
+                        >
+                          {busy ? 'Answering…' : 'Answer now with the DevWeave assistant'}
+                        </button>
+                      ) : null}
                       <button type="button" className="text-xs font-semibold text-[var(--signal)] hover:underline" disabled={busy} onClick={() => onWithdraw(q)}>
                         Withdraw
                       </button>

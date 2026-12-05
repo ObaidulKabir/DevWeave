@@ -1,7 +1,9 @@
 using System.Text;
 using System.Text.Json;
 using DevWeave.Application.Abstractions;
+using DevWeave.Application.Assistant;
 using DevWeave.Domain.Agents;
+using DevWeave.Domain.Assistant;
 using DevWeave.Domain.Audit;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Knowledge;
@@ -17,7 +19,8 @@ public sealed record KnowledgeQuestionContext(
 
 /// <summary>
 /// Review questions between a person and the agent that designed an item. A reviewer asks about a revision (or one
-/// field of it); an agent with the planning grant reads the open questions and answers in text. An answer never changes
+/// field of it); an agent with the planning grant reads the open questions and answers in text, or a reviewer asks the
+/// DevWeave assistant to answer one straight away. Whichever answers first closes the question. An answer never changes
 /// the item, so approving still rests on what the reviewer read, not on a promise.
 /// </summary>
 public sealed class KnowledgeQuestionService(
@@ -31,8 +34,12 @@ public sealed class KnowledgeQuestionService(
     IAgentCredentialRepository credentials,
     IContentInspector inspector,
     IAuditRepository audit,
-    IUnitOfWork uow)
+    IUnitOfWork uow,
+    IAssistantRepository assistantSettings,
+    AssistantService assistant)
 {
+    public const string AssistantPurpose = "knowledge-question";
+
     public async Task<KnowledgeQuestion> AskAsync(TenantId tenant, PrincipalId actor, KnowledgeItemId itemId,
         string? field, string text, CancellationToken ct = default)
     {
@@ -114,6 +121,71 @@ public sealed class KnowledgeQuestionService(
         }), ct);
         await uow.SaveChangesAsync(ct);
         return new KnowledgeQuestionContext(question, item, null);
+    }
+
+    /// <summary>
+    /// A reviewer asks the DevWeave assistant to answer an open question now instead of waiting for the designing agent.
+    /// The assistant reads only the revision the question was asked about, within the workspace's classification limit,
+    /// and the call is priced, billed and audited like any other assistant call. Its answer closes the question.
+    /// </summary>
+    public async Task<KnowledgeQuestion> AnswerWithAssistantAsync(TenantId tenant, PrincipalId actor, KnowledgeItemId itemId,
+        KnowledgeQuestionId questionId, CancellationToken ct = default)
+    {
+        var item = await RequireItemAsync(tenant, itemId, ct);
+        var (principal, _) = await AuthorizeAsync(tenant, item.ProjectId, actor, write: true, ct);
+        if (principal.Type != PrincipalType.Human)
+            throw new UnauthorizedTenantException("Only a person asks the DevWeave assistant to answer.");
+        var question = await questions.GetByIdAsync(tenant, item.ProjectId, questionId, ct);
+        if (question is null || question.KnowledgeItemId != itemId)
+            throw new NotFoundException("Question was not found for this item.");
+        if (question.Status != KnowledgeQuestionStatus.Open)
+            throw new ConflictException("The question is no longer open.");
+
+        var settings = await assistantSettings.GetSettingsAsync(tenant, ct);
+        if (settings is not { Enabled: true, AssistantPrincipalId: { } assistantId })
+            throw new AssistantDisabledException(
+                "The DevWeave assistant is turned off for this workspace. An Owner or Admin can turn it on in Settings, or wait for the designing agent.");
+        if (item.Classification > settings.MaxClassification)
+            throw new ConflictException(
+                $"This item is {item.Classification}, above what the DevWeave assistant may see ({settings.MaxClassification}). Wait for the designing agent to answer.");
+
+        var revision = await revisions.GetByIdAsync(tenant, question.RevisionId, ct)
+            ?? throw new NotFoundException("The revision this question is about was not found.");
+
+        var system =
+            "You are the DevWeave assistant. A reviewer is deciding whether to approve one item in a software project's " +
+            "design, and has a question about it. Answer using only the item below. If the item does not say, answer that " +
+            "it does not say, and do not invent details or decisions. Do not approve, reject or rewrite the item. " +
+            "Answer in plain text, in at most about 150 words.";
+        var about = question.Field is { } field ? $"The question is about the \"{field}\" field.\n" : "";
+        var prompt =
+            $"Item {item.Key}: {item.Title} (type {item.TypeId}, revision {revision.RevisionNumber})\n" +
+            (string.IsNullOrWhiteSpace(item.Description) ? "" : $"Description: {item.Description}\n") +
+            $"Content:\n{revision.Content}\n\n{about}Question: {question.Text}";
+
+        var result = await assistant.RunAsync(tenant, item.ProjectId, actor, AssistantPurpose, system,
+            [new AssistantMessage(AssistantMessageRole.User, prompt)], maxTokens: 600, effort: null, ct);
+        if (result.Outcome == AssistantOutcome.Refused || string.IsNullOrWhiteSpace(result.Text))
+            throw new ConflictException("The DevWeave assistant did not answer this question. Wait for the designing agent instead.");
+
+        var answer = result.Text.Trim();
+        if (answer.Length > KnowledgeQuestion.MaxAnswerLength)
+            answer = answer[..(KnowledgeQuestion.MaxAnswerLength - 1)].TrimEnd() + "…";
+        await InspectAsync(answer, ct);
+
+        question.RecordAnswer(assistantId, answer);
+        await audit.AddAsync(Record(tenant, actor, "knowledge.question.answered", question, new
+        {
+            projectId = item.ProjectId.Value,
+            knowledgeItemId = item.Id.Value,
+            revisionId = question.RevisionId.Value,
+            answeredBy = "assistant",
+            assistant = assistantId.Value,
+            provider = result.Provider,
+            model = result.Model,
+        }), ct);
+        await uow.SaveChangesAsync(ct);
+        return question;
     }
 
     public async Task<KnowledgeQuestion> WithdrawAsync(TenantId tenant, PrincipalId actor, KnowledgeItemId itemId,

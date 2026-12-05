@@ -108,6 +108,7 @@ public static class AssistantEndpoints
         billedThisMonthUsd = view.BilledThisMonthUsd,
         canManage = view.CanManage,
         updatedAt = view.UpdatedAt,
+        assistantPrincipalId = view.AssistantPrincipalId?.Value,
     };
 
     private static async Task<IResult> ExecuteAsync<T>(Func<Task<T>> action, Func<T, IResult> success)

@@ -27,7 +27,8 @@ public sealed record AssistantSettingsView(
     decimal MarginRate,
     decimal BilledThisMonthUsd,
     bool CanManage,
-    DateTimeOffset? UpdatedAt);
+    DateTimeOffset? UpdatedAt,
+    PrincipalId? AssistantPrincipalId);
 
 public sealed record AssistantSettingsChange(
     bool Enabled,
@@ -298,7 +299,8 @@ public sealed class AssistantService(
         var secondary = options.Secondary is { IsConfigured: true } s ? s : null;
         return new AssistantSettingsView(settings.Enabled, options.Provider, options.Model, secondary?.Provider, secondary?.Model,
             settings.MaxClassification, settings.MonthlyBudgetUsd, settings.EffectiveMonthlyBudgetUsd, settings.DailyLimitPerPersonUsd,
-            settings.AtLimit, settings.RequireSecondApprover, margin, spent, canManage, settings.UpdatedAt);
+            settings.AtLimit, settings.RequireSecondApprover, margin, spent, canManage, settings.UpdatedAt,
+            settings.AssistantPrincipalId);
     }
 
     /// <summary>Any active human member may see the settings; returns whether they may also change them.</summary>

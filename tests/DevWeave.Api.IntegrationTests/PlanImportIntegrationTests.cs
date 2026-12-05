@@ -80,6 +80,55 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
     }
 
     [Fact]
+    public async Task Approval_attaches_a_nested_outline_parents_before_children()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+
+        // "delivery" sits at position 1 under the root and has a position-0 child of its own. Ordering every
+        // non-root node by position across all depths attached "faq" before "delivery" and approval failed with
+        // "Parent is not in this project's outline." Children are also listed before their parents here.
+        var outline = new (string Item, string? Parent, int Position)[]
+        {
+            ("faq", "delivery", 0),
+            ("returns", "delivery", 1),
+            ("delivery", "shop", 1),
+            ("card", "pay", 0),
+            ("pay", "shop", 0),
+            ("shop", null, 0),
+        };
+        using var proposed = await CallToolAsync(agent, McpUrl(seed), 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = Core(
+                $"nested-{suffix}",
+                outline.Select(n => Note(n.Item, key: $"{n.Item}-{suffix}")).ToArray(),
+                outline.Select(n => (object)new { itemRef = n.Item, parentRef = n.Parent, position = n.Position }).ToArray(),
+                relations: new object[]
+                {
+                    new { sourceRef = "faq", targetRef = "pay", relationTypeCode = "references" },
+                }),
+        });
+        var proposalId = McpJson.Payload(proposed.RootElement).GetProperty("id").GetGuid();
+
+        await ApproveImportAsync(seed, proposalId);
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        var refsById = (await db.KnowledgeItems.Where(i => i.ProjectId == seed.Project.Id).ToListAsync())
+            .ToDictionary(i => i.Id, i => i.Key[..^(suffix.Length + 1)]);
+        var nodes = await db.PlanOutlineNodes.Where(n => n.ProjectId == seed.Project.Id).ToListAsync();
+        var attached = nodes
+            .Select(n => (Item: refsById[n.ItemId], Parent: n.ParentItemId is null ? null : refsById[n.ParentItemId], n.Position))
+            .OrderBy(n => n.Item, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(outline.OrderBy(n => n.Item, StringComparer.Ordinal).ToArray(), attached);
+        Assert.All(nodes, n => Assert.Equal("shop", refsById[n.RootItemId]));
+        Assert.Equal(1, await db.Relationships.CountAsync(r => r.ProjectId == seed.Project.Id));
+    }
+
+    [Fact]
     public async Task Execution_agent_cannot_propose_initial_plan_and_planning_agent_cannot_request_assignment()
     {
         var seed = await SeedAsync(planning: true, execution: true);

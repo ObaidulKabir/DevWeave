@@ -9,6 +9,8 @@ namespace DevWeave.Domain.Agents;
 /// </summary>
 public sealed class AgentCredential
 {
+    public const int MaxLabelLength = 200;
+
     public AgentCredentialId Id { get; }
     public TenantId TenantId { get; }
     public PrincipalId AgentId { get; }

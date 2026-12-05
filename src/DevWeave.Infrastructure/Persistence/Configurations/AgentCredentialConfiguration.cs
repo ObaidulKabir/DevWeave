@@ -27,7 +27,7 @@ internal sealed class AgentCredentialConfiguration : IEntityTypeConfiguration<Ag
 
         builder.Property(c => c.Label)
             .IsRequired()
-            .HasMaxLength(200);
+            .HasMaxLength(AgentCredential.MaxLabelLength);
 
         builder.Property(c => c.SecretHash)
             .IsRequired()

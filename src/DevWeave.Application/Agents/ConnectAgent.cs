@@ -34,12 +34,39 @@ public static class AgentPresets
         return found;
     }
 
-    public static string DefaultLabel(string preset) => preset.Trim().ToLowerInvariant() switch
+    /// <summary>
+    /// Names a key after the agent and the purpose, for example "Builder · planning".
+    /// The old preset words (mcp-planning, mcp-runtime, and the rest) do not identify an agent.
+    /// </summary>
+    public static string KeyLabel(string agentName, string purpose)
     {
-        "planning" => "mcp-planning",
-        "execution" => "mcp-execution",
-        _ => "mcp-solo",
-    };
+        var name = agentName.Trim();
+        var role = string.IsNullOrWhiteSpace(purpose) ? "runtime" : purpose.Trim();
+        var label = string.IsNullOrEmpty(name) ? role : $"{name} · {role}";
+        return label.Length <= AgentCredential.MaxLabelLength
+            ? label
+            : label[..AgentCredential.MaxLabelLength];
+    }
+
+    public static string DisplayName(Principal agent) =>
+        string.IsNullOrWhiteSpace(agent.Alias) ? agent.Email : agent.Alias.Trim();
+
+    /// <summary>Planning writes knowledge, execution runs workflow, and both together is solo.</summary>
+    public static string Purpose(IReadOnlyCollection<AgentCapability> capabilities)
+    {
+        var design = capabilities.Contains(AgentCapability.WriteKnowledge);
+        var execution = capabilities.Contains(AgentCapability.ExecuteWorkflow);
+        if (design && execution) return "solo";
+        if (design) return "planning";
+        if (execution) return "execution";
+        return "runtime";
+    }
+
+    public static bool IsGenericLabel(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return true;
+        return label.Trim().ToLowerInvariant() is "mcp-planning" or "mcp-execution" or "mcp-solo" or "mcp-runtime";
+    }
 }
 
 /// <summary>What to connect: an existing agent or a new one (exactly one), to a project, with these capabilities.</summary>
@@ -119,7 +146,10 @@ public sealed class ConnectAgent(
             await EnsureProjectMembershipAsync(tenantId, command.ProjectId, agent.Id, innerCt);
             await EnsureGrantsAsync(tenantId, actorId, agent.Id, command, innerCt);
 
-            var credential = await issueCredential.ExecuteAsync(tenantId, agent.Id, command.Label, command.ExpiresAt, innerCt);
+            var label = AgentPresets.IsGenericLabel(command.Label)
+                ? AgentPresets.KeyLabel(AgentPresets.DisplayName(agent), AgentPresets.Purpose(command.Capabilities))
+                : command.Label.Trim();
+            var credential = await issueCredential.ExecuteAsync(tenantId, agent.Id, label, command.ExpiresAt, innerCt);
 
             var now = DateTimeOffset.UtcNow;
             var inForce = (await grants.ListForAgentAsync(tenantId, agent.Id, innerCt))

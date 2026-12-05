@@ -45,7 +45,10 @@ public sealed class IssueAgentCredential
         var plainText = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
         var hash = _hasher.Hash(plainText);
 
-        var credential = AgentCredential.Issue(tenantId, agentId, label, hash, expiresAt);
+        var storedLabel = AgentPresets.IsGenericLabel(label)
+            ? AgentPresets.KeyLabel(AgentPresets.DisplayName(agent), "runtime")
+            : label.Trim();
+        var credential = AgentCredential.Issue(tenantId, agentId, storedLabel, hash, expiresAt);
 
         await _credentials.AddAsync(credential, ct);
         await _unitOfWork.SaveChangesAsync(ct);

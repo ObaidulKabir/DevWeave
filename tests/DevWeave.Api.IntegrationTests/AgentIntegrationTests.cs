@@ -227,7 +227,7 @@ public sealed class AgentIntegrationTests : IClassFixture<IdentityTestFactory>
         Assert.Equal(5, first.Grants.Count);
         Assert.All(first.Grants, g => Assert.Equal(AgentGrantStatus.Approved, g.Status));
         Assert.False(string.IsNullOrWhiteSpace(first.Credential.PlainTextSecret));
-        Assert.Equal("mcp-solo", first.Credential.Label);
+        Assert.Equal("solo@alphacorp.com · solo", first.Credential.Label);
         Assert.Equal($"/tenants/{tenant.Id}/agent-credentials/{first.Credential.Id}/authenticate", first.ExchangePath);
         Assert.Equal($"/tenants/{tenant.Id}/projects/{project.Id}/mcp/rpc", first.McpPath);
 

@@ -4,6 +4,7 @@ import { EmptyState, Panel, Row } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { createTenantApplication, slugifyKey } from '../lib/apps';
 import { agentConnectionPaste } from '../lib/agentConnection';
+import { agentKeyTitle, defaultKeyLabel, isGenericKeyLabel } from '../lib/agentKeyLabel';
 import { apiFetch, publicApiOrigin } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import type {
@@ -25,10 +26,10 @@ const AGENT_PRESETS = {
   // than one agent acts on the same project.
   Combined: [...new Set<string>([...PLANNING_CAPABILITIES, ...EXECUTION_CAPABILITIES])] as readonly string[],
 };
-const PRESET_LABELS: Record<keyof typeof AGENT_PRESETS, string> = {
-  Planning: 'mcp-planning',
-  Execution: 'mcp-execution',
-  Combined: 'mcp-solo',
+const PRESET_PURPOSE: Record<keyof typeof AGENT_PRESETS, string> = {
+  Planning: 'planning',
+  Execution: 'execution',
+  Combined: 'solo',
 };
 
 type AgentPreset = keyof typeof AGENT_PRESETS;
@@ -64,7 +65,7 @@ export function AccessPage() {
   const [confirmNewAgent, setConfirmNewAgent] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<KeyTestResult | null>(null);
-  const [keyLabel, setKeyLabel] = useState('mcp-planning');
+  const [keyLabel, setKeyLabel] = useState('');
   const [agentPreset, setAgentPreset] = useState<AgentPreset>('Planning');
   const [issued, setIssued] = useState<AgentCredentialIssued | null>(null);
   const [localNote, setLocalNote] = useState<string | null>(null);
@@ -206,7 +207,7 @@ export function AccessPage() {
               : null,
           projectId: project.id,
           preset: agentPreset,
-          label: keyLabel.trim() || null,
+          label: isGenericKeyLabel(keyLabel) ? null : keyLabel.trim(),
         }),
       });
       return { agent: connected.agent, credential: connected.credential, preset: agentPreset };
@@ -217,7 +218,7 @@ export function AccessPage() {
     setConfirmNewAgent(false);
     setAgentMode('existing');
     setTestResult(null);
-    setKeyLabel(PRESET_LABELS[result.preset]);
+    setKeyLabel('');
     // Refresh the list first so the new agent exists before it is selected.
     await loadAgents();
     setSelectedAgentId(result.agent.id);
@@ -262,6 +263,18 @@ export function AccessPage() {
       setTesting(false);
     }
   }
+
+  const suggestedKeyLabel = useMemo(() => {
+    const email =
+      agentMode === 'new'
+        ? agentEmail.trim() || `mcp-${slugifyKey(project?.key ?? '') || 'agent'}@agents.devweave.local`
+        : selectedAgent?.email;
+    if (!email) return '';
+    return defaultKeyLabel(
+      { email, alias: agentMode === 'existing' ? selectedAgent?.alias : null },
+      PRESET_PURPOSE[agentPreset],
+    );
+  }, [agentMode, agentEmail, project?.key, selectedAgent, agentPreset]);
 
   async function copyText(text: string, what: string) {
     try {
@@ -468,11 +481,7 @@ export function AccessPage() {
                 className="field mt-1"
                 disabled={!live || busy}
                 value={agentPreset}
-                onChange={(event) => {
-                  const next = event.target.value as AgentPreset;
-                  setAgentPreset(next);
-                  setKeyLabel(PRESET_LABELS[next]);
-                }}
+                onChange={(event) => setAgentPreset(event.target.value as AgentPreset)}
               >
                 <option value="Combined">Solo / pilot — one key for planning and execution</option>
                 <option value="Planning">Planning — design / propose_initial_plan</option>
@@ -486,11 +495,14 @@ export function AccessPage() {
               <input
                 id="key-label"
                 className="field mt-1"
-                required
+                placeholder={suggestedKeyLabel}
                 disabled={!live || busy}
                 value={keyLabel}
                 onChange={(event) => setKeyLabel(event.target.value)}
               />
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Leave blank to name the key after the agent{suggestedKeyLabel ? `: ${suggestedKeyLabel}` : ''}.
+              </p>
             </div>
             <button
               type="submit"
@@ -592,7 +604,7 @@ export function AccessPage() {
               {credentials.map((credential) => (
                 <Row
                   key={credential.id}
-                  title={credential.label}
+                  title={selectedAgent ? agentKeyTitle(selectedAgent, credential.label) : credential.label}
                   subtitle={`${maskSecret(credential.id)} · created ${formatWhen(credential.createdAt)}`}
                   meta={
                     <div className="flex flex-col items-end gap-2">

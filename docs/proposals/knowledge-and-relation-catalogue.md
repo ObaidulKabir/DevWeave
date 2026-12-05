@@ -1,220 +1,356 @@
 # Proposal: the design catalogue — knowledge types, relations and templates
 
-Status: proposal, decisions needed (section 10) · Date: 2026-12-06
+Status: proposal, revision 2, decisions needed (section 14) · Date: 2026-12-06
 
 ## 1. Summary
 
-Everything DevWeave knows about an application is a Knowledge item of some type, joined to other items by relations.
-That vocabulary is the language people, designing agents and the DevWeave assistant use to describe a product, so it
-decides how good every design in DevWeave can be.
+Knowledge items and the relations between them are the basic elements of every design in DevWeave. People decide by
+reading them, agents build from them, and the DevWeave assistant writes them. The catalogue of types and relations
+therefore has to pass two tests, for any kind of software:
 
-Today the vocabulary is thin. There are 18 types and 11 relations, the types are mostly bare field names, and only
-the functional requirement has a proper form in Studio; every other type is edited as raw JSON. Nothing tells a person
-or an agent when to use a type, what a good one looks like, or which relations it should have.
+- **Enough to decide:** a person can approve, reject or choose between options from what is recorded, without asking
+  the author what they meant.
+- **Enough to build:** an agent can implement a piece of work from the recorded items and their relations alone,
+  without inventing data shapes, contracts, behaviour or rules.
 
-This proposal:
+Today's catalogue (18 types, 11 relations, mostly bare field names) passes neither, and it is shaped around web
+applications. This proposal replaces it with a model in three layers, plus relations and readiness rules:
 
-1. Surveys the types and relations that established practice uses to design software (section 3).
-2. Organises them into **8 categories and 29 knowledge types**: 18 core types every application needs, and 11
-   extended ones (section 4).
-3. Defines **21 core relations** (9 existing, 12 new) and 2 extended ones, each with a meaning, an inverse label
-   and endpoint rules (section 6).
-4. Defines one **template format** per type that both audiences read from the same source: Studio builds a guided
-   form from it, and agents and the assistant receive it through MCP (sections 5 and 7).
+1. **Common facets** on every item: priority, value, effort, confidence, owner and more, so any item can be weighed.
+2. **37 universal types** in 10 categories, 22 of them core, that every kind of software uses.
+3. **9 domain packs** with 40 specialised types for mobile, data and analytics, AI and ML, embedded and IoT, security
+   and compliance, infrastructure, integration, games, and commerce. A project turns on only the packs it needs.
+4. **33 relations** in 10 groups, each with a meaning, an inverse label, endpoint rules and its own attributes (the
+   protocol of a `uses`, the operations of a `writes`).
+5. **Readiness rules** in every template: what makes an item ready to decide and ready to build, checked over its
+   fields and its relations.
+6. **Two views** built on all of this: the decision view a person sees before approving, and the implementation
+   bundle an agent receives with a piece of work.
 
-Existing items stay valid: current types are enriched with optional fields only, and existing relations keep working.
+One template per type carries all of it, and Studio, agents and the assistant read the same template. Existing items
+stay valid.
 
-## 2. Where DevWeave is today
+## 2. The two tests
+
+| A person deciding needs | Provided by |
+| --- | --- |
+| What it is and why it exists | The item's content; `contributes_to` a goal, `serves` a persona, `derived_from` its source |
+| How much it matters, costs and is believed | Facets: priority, value, effort, confidence |
+| What the choices were, and against which criteria | Decision: criteria, options with pros and cons, chosen option, reversibility |
+| What could go wrong | Risks that `threaten` it, and what `mitigates` them |
+| What it changes or breaks | The impact view: everything that depends on, satisfies, is based on or is governed by it |
+| What is still undecided | Open questions linked to it, and its readiness gaps |
+| Whether it is ready to approve | "Ready to decide" rules |
+
+| An agent implementing needs | Provided by |
+| --- | --- |
+| The behaviour to build and how to know it is done | Functional requirement with acceptance criteria and error cases; `verifies` test cases |
+| The data, exactly | Entity attributes with types and rules; data store schema; code lists; `reads` / `writes` with operations |
+| The contracts | Interface operations with inputs, outputs, errors, authentication, versioning |
+| The behaviour over time | State machines and flows (runtime sequences, processes, scheduled jobs) |
+| Who may do what | Roles and their `grants` |
+| The rules it must follow | Business rules; constraints, decisions and specifications that `govern` it; the bound technology stack |
+| Where it runs and how it is configured | `runs_on` deployment nodes and environments; configuration items |
+| The quality it must reach | Quality requirements with measurable targets and scenarios |
+| Whether it may start | "Ready to build" rules |
+
+## 3. Where DevWeave is today
 
 | Finding | Effect |
 | --- | --- |
-| 18 types: 15 stored as Knowledge items, 3 mapped onto work, activity and evidence records | Reasonable coverage of requirements, architecture and delivery |
-| No type for personas, the business domain (terms, entities, rules), screens, test cases, or open questions | Agents put these in notes, free text or the wrong type, so they cannot be traced or checked |
-| Schemas are field names without descriptions, examples or guidance | An agent guesses what `scope` or `status` should contain; a person sees an empty JSON editor |
-| Only the functional requirement has a form in Studio | Reviewers and editors read and write JSON for every other type |
-| 11 relations; only `satisfies`, `implements` and `validates` restrict their endpoints | Agents pick relations loosely, and the graph cannot answer "what is affected if this changes?" reliably |
-| `satisfies` and `implements` overlap; `approved_by` and `generated_by` record provenance DevWeave already tracks | The same meaning is expressed two ways, and design links mix with bookkeeping |
-| No inverse labels ("is satisfied by") and no descriptions on relations | The "Connected to" panel cannot read naturally from both ends |
-| The `validates` rule names a type `plan.test` that does not exist | Test-like items have no valid way to validate anything |
+| 18 types: 15 stored as Knowledge items, 3 mapped onto work, activity and evidence records | Requirements, architecture and delivery are covered; most else is not |
+| No common facts for weighing items (priority, value, effort, confidence) | Owners compare items they cannot rank |
+| No behaviour types (state machines, flows, jobs), physical data stores, roles, configuration | Agents invent lifecycles, schemas, permissions and settings |
+| No types for mobile, data, AI, embedded, security, infrastructure or integration work | Those projects record their design in notes, or not at all |
+| Schemas are field names without descriptions, examples or guidance | An agent guesses what `scope` or `status` should contain |
+| Only the functional requirement has a form in Studio | Every other type is edited as raw JSON |
+| Relations have no attributes, descriptions or inverse labels; only 3 restrict their endpoints | "Uses" cannot say how, "depends on" cannot say how strongly, and the graph cannot answer "what is affected?" reliably |
+| `satisfies` and `implements` overlap; `approved_by` and `generated_by` duplicate provenance DevWeave already keeps | Two ways to say one thing, and bookkeeping mixed into design |
+| The `validates` rule names a type `plan.test` that does not exist | Tests have no valid way to be linked |
 
-## 3. What established practice uses
-
-The catalogue below is assembled from the vocabularies teams already use. Each source contributes the parts it is
-strongest at.
+## 4. What established practice uses
 
 | Source | What it contributes |
 | --- | --- |
-| Requirements engineering (ISO/IEC/IEEE 29148, Volere) | Functional and non-functional requirements, constraints, rationale, source, priority |
-| ISO/IEC 25010:2023 | The quality characteristics a non-functional requirement belongs to: functional suitability, performance efficiency, compatibility, interaction capability, reliability, security, maintainability, flexibility, safety |
-| arc42 | The sections of an architecture: goals, constraints, context, building blocks, runtime, deployment, crosscutting concepts, decisions, quality, risks and technical debt, glossary |
-| C4 model | People, software systems, containers and components, joined by "uses" with a technology |
-| Architecture decision records (Nygard, MADR) | Context, decision drivers, options with pros and cons, outcome, consequences, status, supersession |
-| Domain-driven design | Ubiquitous language (glossary), entities, invariants, domain events |
+| Requirements engineering (ISO/IEC/IEEE 29148, Volere) | Functional and quality requirements, constraints, rationale, source, priority |
+| ISO/IEC 25010:2023 | Quality characteristics: functional suitability, performance efficiency, compatibility, interaction capability, reliability, security, maintainability, flexibility, safety |
+| Quality attribute scenarios (ATAM) | Source, stimulus, environment, response, response measure |
+| arc42 and ISO/IEC/IEEE 42010 | Goals, constraints, context, building blocks, runtime, deployment, crosscutting concepts, decisions, risks, glossary |
+| C4 model | People, systems, containers, components, deployment nodes; "uses" with a technology |
+| Decision records (Nygard, MADR) | Context, drivers, options with pros and cons, outcome, consequences, status, supersession |
+| Domain-driven design | Ubiquitous language, entities, invariants, domain events |
 | Business analysis (BABOK) | Business rules as their own kind of knowledge |
-| Use cases (Cockburn), user stories and Given/When/Then | Actor, goal, main and alternative flows; story form; testable acceptance criteria |
-| UX practice | Personas, journeys, screens with their states |
-| Goal modelling (KAOS, i*) | Goal refinement, contribution to goals, obstacles, conflicts |
-| SysML requirement relations | contain, derive, satisfy, verify, refine, trace |
-| OSLC requirements and quality | satisfied by, implemented by, validated by, elaborated by |
-| Risk management (ISO 31000) | Likelihood, impact, treatment (avoid, reduce, transfer, accept), owner, early warning |
-| Operations practice (ITIL, SRE) | Environments, incidents, runbooks |
+| Use cases, user stories, Given/When/Then | Actors, goals, flows, story form, testable criteria |
+| UML and BPMN | State machines, sequences, business processes |
+| UX practice | Personas, journeys, screens and their states, content |
+| Goal modelling (KAOS, i*) | Goal refinement, contribution, obstacles, conflicts |
+| SysML and OSLC | contain, derive, satisfy, verify, refine, trace; satisfied, implemented, validated by |
+| Risk (ISO 31000), threat modelling (STRIDE) | Likelihood, impact, treatment; assets, threats, controls |
+| Access control (RBAC, ABAC) | Roles, permissions on resources and actions, conditions |
+| Data practice (lineage, data contracts) | Sources, datasets, pipelines, quality rules, metric definitions |
+| ML practice (model cards, evaluations) | Model purpose, inputs, limits; evaluation datasets, metrics and thresholds; guardrails |
+| Functional safety (ISO 26262, IEC 61508) | Hazards, safety goals, integrity levels |
+| Operations (ITIL, SRE) | Environments, configuration, service level objectives, alerts, runbooks, incidents, recovery |
 
-Two distinctions from this practice matter for the relations: **verification** asks "did we build it right?" (a test
-checks a requirement) and **validation** asks "did we build the right thing?" (users confirm a goal or assumption).
-And **refinement** (the same intent in more detail) is different from **derivation** (a new item deduced from
-another).
+## 5. The model
 
-## 4. The catalogue
+```mermaid
+flowchart TB
+    F[Common facets<br/>on every item] --> U[Universal types<br/>37, in 10 categories]
+    U --> P[Domain packs<br/>turned on per project]
+    U --- R[Relations<br/>33, with attributes]
+    P --- R
+    U --> T[One template per type<br/>fields, guidance, readiness rules]
+    P --> T
+    T --> V1[Decision view<br/>for people]
+    T --> V2[Implementation bundle<br/>for agents]
+```
 
-Eight categories follow the path from why the product exists to how it is run. ★ marks the 18 core types.
+- **Facets** are the same on every item, so anything can be ranked, filtered and rolled up.
+- **Universal types** are domain-neutral. A component can be a web service, firmware or a mobile app; an interface
+  can be REST, a message topic, an SDK call, a command line or an I²C bus. A `kind` field keeps them precise without
+  multiplying types.
+- **Domain packs** add the concepts a general type cannot carry well (a dataset's lineage, a model's evaluation, a
+  hazard's integrity level). A project turns a pack on in its settings, the same way the specification catalogue
+  already offers packs.
+- **Relations** connect items across all layers and carry their own attributes.
+- **Readiness rules** turn the graph into a checklist for approving and for building.
 
-| Category | Types | Answers |
+## 6. Common facets
+
+Every item, whatever its type, may carry these. Lifecycle, review, verification and currency states already exist on
+every item and are not repeated.
+
+| Facet | Values | Used for |
 | --- | --- | --- |
-| **1. Strategy and scope** | ★ product vision *(new)* · ★ goal · ★ persona *(new)* · ★ assumption | Why build it, for whom, and what we are betting on |
-| **2. Domain** | ★ term *(new)* · ★ entity *(new)* · ★ business rule *(new)* · domain event *(new)* | What the business world looks like, in its own words |
-| **3. Requirements** | ★ functional requirement · ★ quality requirement · ★ constraint · use case *(new)* | What the product must do and how well |
-| **4. Experience** | ★ screen *(new)* · journey *(new)* · feedback | How people use it |
-| **5. Architecture** | ★ external system *(new)* · ★ component · ★ interface · ★ decision · technical specification | How it is built and why that way |
-| **6. Quality and risk** | ★ test case *(new)* · ★ risk · ★ open question *(new)* | How we know it works, what could go wrong, what is undecided |
-| **7. Delivery and operations** | release · environment *(new)* · deployment · runbook *(new)* · incident | How it ships and runs |
-| **8. Learning** | lesson | What we learned |
+| priority | must, should, could, won't | Scope decisions; what is built first |
+| value | low, medium, high | Weighing against effort |
+| effort | XS, S, M, L, XL | Sizing; rolls up across a plan |
+| confidence | low, medium, high | How sure the author is; low confidence invites a question or a spike |
+| owner | free text (a person, role or team) | Who answers for it |
+| dueBy | date | When it is needed |
+| tags | list | Filtering |
 
-Work items, activity reports and test results stay as they are: records with their own pages, not Knowledge
-templates.
+## 7. Universal types
 
-## 5. Templates by type
+★ marks the 22 core types. Each row gives the type id, what to use it for, a suggested key prefix, and its fields
+(required fields marked *, lists written `field[]`). "Enriched" means an existing type gains optional fields only;
+"new" types do not exist today.
 
-Each template has a key prefix (suggested, not enforced), required fields (marked *), optional fields, and a one-line
-"use it for". Fields in a list are written `field[]`. "Enriched" means an existing type gains optional fields only.
+### 7.1 Strategy and scope
 
-### 5.1 Strategy and scope
-
-| Type (id) | Use it for | Prefix | Fields |
+| Type | Use it for | Prefix | Fields |
 | --- | --- | --- | --- |
-| ★ Product vision (`strategy.vision`, new) | The one-page statement of the product; one per application | VIS | problem*, targetUsers*, valueProposition*, inScope[], outOfScope[], successMeasures[], alternatives[] |
-| ★ Goal (`strategy.goal`, enriched) | An outcome the product must achieve | GOAL | statement*, rationale, successMeasures[] (measure, baseline, target, by), priority, owner, targetDate |
-| ★ Persona (`strategy.persona`, new) | A kind of user or stakeholder the design serves | PER | name*, role*, goals[]*, painPoints[], context, skillsAndAccessibility, quote |
-| ★ Assumption (`strategy.assumption`, enriched) | Something believed true but not yet proven | ASM | statement*, source, confidence (low, medium, high), howToValidate, validationOwner, dueDate, status (unvalidated, confirmed, refuted) |
+| ★ Product vision `strategy.vision` (new) | The one-page statement of the product; one per application | VIS | problem*, targetUsers*, valueProposition*, inScope[], outOfScope[], successMeasures[], alternatives[] |
+| ★ Goal `strategy.goal` (enriched) | An outcome the product must achieve | GOAL | statement*, rationale, successMeasures[] (measure, baseline, target, by) |
+| ★ Persona `strategy.persona` (new) | A kind of person the design serves | PER | name*, role*, goals[]*, painPoints[], context, skillsAndAccessibility, quote |
+| ★ Assumption `strategy.assumption` (enriched) | Something believed true, not yet proven | ASM | statement*, source, howToValidate, status (unvalidated, confirmed, refuted) |
 
-### 5.2 Domain
+### 7.2 Decisions
 
-| Type (id) | Use it for | Prefix | Fields |
+| Type | Use it for | Prefix | Fields |
 | --- | --- | --- | --- |
-| ★ Term (`domain.term`, new) | A word with a precise meaning in this business | TERM | term*, definition*, synonyms[], examples[], notToBeConfusedWith[] |
-| ★ Entity (`domain.entity`, new) | A thing the system keeps data about | ENT | name*, description*, attributes[]* (name, type, required, description), identifier, lifecycleStates[], invariants[], associations[] (entity, multiplicity, description) |
-| ★ Business rule (`domain.business-rule`, new) | A policy or calculation the business imposes, independent of screens and code | RULE | statement*, kind (validation, calculation, policy, authorisation), rationale, examples[] (given, then), exceptions[], source |
-| Domain event (`domain.event`, new) | Something that happened that others react to, named in the past tense | EVT | name*, meaning*, trigger, payload[], producers, consumers |
+| ★ Decision `architecture.decision` (enriched) | A significant choice and why | ADR | context*, decision*, status (proposed, accepted, deprecated, superseded), criteria[] (name, weight), options[] (option, pros[], cons[], score), chosenOption, consequences[], reversibility (easy, costly, one-way), reviewBy, confirmation |
+| ★ Open question `governance.open-question` (new) | Something that must be decided but is not yet | Q | question*, whyItMatters*, options[], blocking (yes, no), status (open, answered, deferred) |
 
-### 5.3 Requirements
+### 7.3 Domain
 
-| Type (id) | Use it for | Prefix | Fields |
+| Type | Use it for | Prefix | Fields |
 | --- | --- | --- | --- |
-| ★ Functional requirement (`requirements.functional`, enriched) | One observable behaviour | REQ | description*, acceptanceCriteria[]* (id, statement, optional given/when/then), story (asA, iWant, soThat), priority (must, should, could, won't), rationale, source |
-| ★ Quality requirement (`requirements.nonfunctional`, enriched) | A measurable quality, such as response time or availability | NFR | statement*, qualityAttribute* (the nine ISO 25010 characteristics), metric*, target*, condition*, verificationMethod*, evidencePolicy, owner, rationale, source |
-| ★ Constraint (`requirements.constraint`, enriched) | A limit the design must respect: law, budget, platform, deadline | CON | constraintType* (technical, legal, regulatory, business, organisational, schedule, budget), statement*, rationale, scope, source |
-| Use case (`requirements.use-case`, new) | A goal an actor reaches through several steps | UC | actor*, goal*, trigger, preconditions[], mainFlow[]*, alternativeFlows[] (at step, condition, steps), postconditions[] |
+| ★ Term `domain.term` (new) | A word with a precise meaning in this business | TERM | term*, definition*, synonyms[], examples[], notToBeConfusedWith[] |
+| ★ Entity `domain.entity` (new) | A thing the system keeps data about | ENT | name*, description*, attributes[]* (name, type, required, unique, rules, sensitive, description), identifier, invariants[], associations[] (entity, multiplicity, description), retention |
+| ★ Business rule `domain.business-rule` (new) | A policy or calculation the business imposes, independent of screens and code | RULE | statement*, kind (validation, calculation, policy, authorisation, inference), rationale, examples[]* (given, then), exceptions[], source |
+| Domain event `domain.event` (new) | Something that happened that others react to, named in the past tense | EVT | name*, meaning*, payload[], trigger |
+| Code list `domain.code-list` (new) | A fixed set of values: statuses, categories, countries | CL | name*, values[]* (code, label, description, active), source, changePolicy |
 
-### 5.4 Experience
+### 7.4 Requirements
 
-| Type (id) | Use it for | Prefix | Fields |
+| Type | Use it for | Prefix | Fields |
 | --- | --- | --- | --- |
-| ★ Screen (`experience.screen`, new) | A page or view and what it lets the user do | SCR | purpose*, primaryUser, keyContent[]*, actions[]* (label, result), states[] (empty, loading, error, success), navigation (from, to), accessibilityNotes |
-| Journey (`experience.journey`, new) | A persona's path to a goal across steps and channels | JRN | persona*, goal*, stages[]* (stage, action, touchpoint, painPoint, opportunity), outcome |
-| Feedback (`experience.feedback`) | What a user or stakeholder said | FB | unchanged |
+| ★ Functional requirement `requirements.functional` (enriched) | One observable behaviour | REQ | description*, acceptanceCriteria[]* (id, statement, or given/when/then), story (asA, iWant, soThat), errorCases[] (situation, expected behaviour), rationale, source |
+| ★ Quality requirement `requirements.nonfunctional` (enriched) | A measurable quality: speed, availability, accessibility, security | NFR | statement*, qualityAttribute* (ISO 25010), metric*, target*, condition*, verificationMethod*, scenario (source, stimulus, environment, response, measure), evidencePolicy, rationale, source |
+| ★ Constraint `requirements.constraint` (enriched) | A limit the design must respect | CON | constraintType* (technical, legal, regulatory, business, organisational, schedule, budget, platform), statement*, rationale, scope, source |
+| Use case `requirements.use-case` (new) | A goal an actor reaches through several steps | UC | actor*, goal*, trigger, preconditions[], mainFlow[]*, alternativeFlows[] (at step, condition, steps), postconditions[] |
 
-### 5.5 Architecture
+### 7.5 Behaviour
 
-| Type (id) | Use it for | Prefix | Fields |
+| Type | Use it for | Prefix | Fields |
 | --- | --- | --- | --- |
-| ★ External system (`architecture.external-system`, new) | A system outside the product that it depends on: payments, email, maps | EXT | name*, purpose*, provider, interfaceSummary, reliabilityExpectations, costNotes |
-| ★ Component (`architecture.component`, enriched) | A part of the product that runs or is deployed: web app, service, database, queue | CMP | name*, responsibility*, kind (web app, mobile app, service, function, database, queue, file store, library), technology, scalingNotes, interfaces[], dependencies[] |
-| ★ Interface (`architecture.interface`, enriched) | A contract between components or systems | API | protocol*, operations[] (name, input, output, errors), authentication, schemaReference, version, owner |
-| ★ Decision (`architecture.decision`, enriched) | A significant choice and why | ADR | context*, decision*, status (proposed, accepted, deprecated, superseded), decisionDrivers[], alternatives[] (option, pros[], cons[]), consequences[], confirmation |
-| Technical specification (`specification.technical`, enriched) | Detailed rules a part must follow, including crosscutting concerns such as security, logging, error handling and data retention | SPEC | purpose*, normativeContent*, concern, scope, references[] |
+| ★ State machine `behaviour.state-machine` (new) | The lifecycle of an order, a device, a document, a screen | SM | subject*, states[]* (name, meaning, initial, final), transitions[]* (from, to, event, guard, action), invariants[] |
+| ★ Flow `behaviour.flow` (new) | Steps over time: a user flow, a runtime sequence between parts, a business process, a scheduled or batch job | FLOW | kind* (user flow, runtime sequence, business process, scheduled job, batch), trigger*, participants[]*, steps[]* (by, action, data, next, condition), outcomes[], errorHandling, schedule |
 
-### 5.6 Quality and risk
+### 7.6 Experience
 
-| Type (id) | Use it for | Prefix | Fields |
+| Type | Use it for | Prefix | Fields |
 | --- | --- | --- | --- |
-| ★ Test case (`verification.test-case`, new) | A planned check that something works | TC | objective*, level* (unit, integration, end-to-end, manual, performance, security, accessibility), steps[]* (action, expected), preconditions[], testData, automated |
-| ★ Risk (`governance.risk`, enriched) | Something uncertain that would hurt if it happened | RISK | description*, cause, likelihood (low, medium, high), impact (low, medium, high), response (avoid, reduce, transfer, accept), mitigation, earlyWarning, owner, status |
-| ★ Open question (`governance.open-question`, new) | Something that must be decided but is not yet | Q | question*, whyItMatters*, options[], owner, neededBy, status (open, answered, deferred) |
+| ★ Screen `experience.screen` (new) | A page, view or terminal screen and what it lets the user do | SCR | platform (web, iOS, Android, desktop, TV, kiosk, terminal), purpose*, keyContent[]*, actions[]* (label, result), states[] (empty, loading, error, success, offline), navigation (from, to), accessibilityNotes |
+| Journey `experience.journey` (new) | A persona's path to a goal across steps and channels | JRN | persona*, goal*, stages[]* (stage, action, touchpoint, painPoint, opportunity), outcome |
+| Message `experience.message` (new) | Text the product sends or shows: email, SMS, push, in-app, error message | MSG | channel*, trigger*, audience, subject, body*, variables[], tone, localisation |
+| Feedback `experience.feedback` | What a user or stakeholder said | FB | unchanged |
 
-### 5.7 Delivery and operations
+### 7.7 Architecture and data
 
-| Type (id) | Use it for | Prefix | Fields |
+| Type | Use it for | Prefix | Fields |
 | --- | --- | --- | --- |
-| Release (`delivery.release`) | A version that ships a set of changes | REL | unchanged |
-| Environment (`delivery.environment`, new) | A place the product runs: development, staging, production | ENV | name*, purpose*, hosting, url, dataPolicy (real, masked, synthetic), accessNotes |
-| Deployment (`delivery.deployment`) | A record that a release reached an environment | DEP | unchanged |
-| Runbook (`operation.runbook`, new) | What to do when a known situation happens | RUN | situation*, steps[]*, verification, rollback, escalation |
-| Incident (`operation.incident`) | Something that went wrong in operation | INC | unchanged |
+| ★ External system `architecture.external-system` (new) | A system outside the product that it depends on | EXT | name*, purpose*, provider, interfaceSummary, limits (rates, quotas), reliabilityExpectations, costNotes |
+| ★ Component `architecture.component` (enriched) | A part that runs or ships: app, service, function, worker, library, firmware module | CMP | name*, responsibility*, kind (web app, mobile app, desktop app, command line, library or SDK, service, function, worker, gateway, firmware), technology, statefulness, scaling |
+| ★ Interface `architecture.interface` (enriched) | A contract: REST, GraphQL, gRPC, message topic, SDK, command line, file format, hardware bus | API | protocol*, operations[] (name, input, output, errors), authentication, versioning, rateLimits, idempotency, schemaReference |
+| ★ Data store `architecture.data-store` (new) | Where data physically lives and its shape | DS | kind* (relational, document, key-value, search, object storage, cache, time series, file, ledger), technology, schemaOutline (tables or collections, keys, indexes), retention, backup, sizing |
+| Deployment node `architecture.node` (new) | Where components run: cloud service, cluster, server, serverless, device, browser, phone | NODE | kind*, provider, region, capacity |
+| Technical specification `specification.technical` (enriched) | Detailed rules for a part, including crosscutting concerns: security, logging, errors, internationalisation, data retention | SPEC | purpose*, normativeContent*, concern, scope, references[] |
 
-### 5.8 Learning
+### 7.8 Security and access
 
-| Type (id) | Use it for | Prefix | Fields |
+| Type | Use it for | Prefix | Fields |
 | --- | --- | --- | --- |
-| Lesson (`learning.lesson`) | What we learned and why it matters | LES | unchanged |
+| ★ Role `security.role` (new) | What a kind of user or system may do | ROLE | name*, description*, permissions[]* (resource, actions[], condition), assignment (who gets it), separationOfDuties |
 
-## 6. Relations
+### 7.9 Quality and verification
 
-Every relation reads naturally from both ends ("REQ-ORDER **is verified by** TC-ORDER-1"). "Any" means any Knowledge
-type. Symmetric relations read the same both ways.
+| Type | Use it for | Prefix | Fields |
+| --- | --- | --- | --- |
+| ★ Test case `verification.test-case` (new) | A planned check that something works | TC | objective*, level* (unit, integration, contract, end-to-end, manual, performance, security, accessibility, usability), steps[]* (action, expected), preconditions[], testData, criteriaCovered[], automated |
+| ★ Risk `governance.risk` (enriched) | Something uncertain that would hurt if it happened | RISK | description*, category (product, technical, security, legal, schedule, cost, safety), cause, likelihood, impact, response (avoid, reduce, transfer, accept), mitigation, earlyWarning, status |
 
-### 6.1 Why it exists (motivation and traceability)
+### 7.10 Delivery and operations
 
-| Code | Reads | Inverse | Meaning | From → to |
+| Type | Use it for | Prefix | Fields |
+| --- | --- | --- | --- |
+| Environment `delivery.environment` (new) | A place the product runs: development, test, staging, production | ENV | name*, purpose*, url, dataPolicy (real, masked, synthetic), accessNotes |
+| Configuration item `operation.configuration` (new) | A setting or feature flag and its values per environment | CFG | name*, purpose*, type, default, perEnvironment[], secret (the value is never stored, only where it lives), changeRisk |
+| Release `delivery.release` | A version that ships a set of changes | REL | unchanged |
+| Deployment `delivery.deployment` | A record that a release reached an environment | DEP | unchanged |
+| Runbook `operation.runbook` (new) | What to do when a known situation happens | RUN | situation*, steps[]*, verification, rollback, escalation |
+| Incident `operation.incident` | Something that went wrong in operation | INC | unchanged |
+| Lesson `learning.lesson` | What was learned and why it matters | LES | unchanged |
+
+Work items, activity reports and test results stay records with their own pages, not Knowledge templates.
+
+## 8. Domain packs
+
+A pack adds types; relations are shared. Field lists are settled when a pack is built.
+
+| Pack | Types it adds |
+| --- | --- |
+| **Mobile and devices** | device capability (camera, location, biometrics, notifications, with why the app needs it) · offline and sync policy (what works offline, conflict resolution) · store listing and channel (store, beta channel, review notes) |
+| **Data and analytics** | data source · dataset (schema, owner, refresh, retention) · pipeline (steps, schedule, inputs, outputs) · data quality rule · metric definition (formula, grain, owner) · report or dashboard |
+| **AI and ML** | model (purpose, provider or trained, inputs, outputs, known limits) · prompt or instruction · evaluation (dataset, metric, threshold) · guardrail (what must never happen, how it is enforced) · agent tool (contract, permissions) · ML feature |
+| **Embedded and IoT** | hardware part (board, microcontroller, sensor, actuator) · signal (unit, range, rate, source) · timing budget (deadline, period, jitter) · power budget · hazard · safety goal (integrity level) |
+| **Security and compliance** | asset (including personal data) · threat (STRIDE category, attacker, entry point) · security control (preventive, detective; standard reference) · compliance obligation (regulation, clause, evidence needed) · processing record (purpose, lawful basis, retention) |
+| **Infrastructure and operations** | infrastructure resource · service level objective (indicator, target, window) · alert (condition, severity, runbook) · backup and recovery (recovery point, recovery time) · cost budget |
+| **Integration** | message contract (event or command schema, version, channel) · data mapping (source field, target field, transformation) |
+| **Games** | mechanic · level or scene · asset · economy item |
+| **Commerce and SaaS** | plan and entitlement · pricing rule · legal document (terms, privacy notice) |
+
+### Coverage
+
+| Kind of software | Mostly uses | Packs |
+| --- | --- | --- |
+| Web and SaaS applications | entities, screens, flows, roles, interfaces, data stores | Commerce and SaaS; Security and compliance |
+| Mobile applications | screens, state machines, messages, configuration | Mobile and devices |
+| Desktop applications | screens, components, configuration | — |
+| Command line tools, libraries, SDKs | interfaces (command line, SDK), components (library), test cases | — |
+| APIs and developer platforms | interfaces, roles, quality requirements, decisions | Integration |
+| Data and analytics systems | entities, data stores, flows (batch, scheduled) | Data and analytics |
+| AI and ML features, AI agents | components, interfaces, quality requirements, risks | AI and ML; Data and analytics |
+| Embedded and IoT | components (firmware), interfaces (buses), state machines, quality requirements | Embedded and IoT |
+| Games | screens, state machines, business rules | Games |
+| Enterprise integration and workflow | flows (business process), external systems, interfaces | Integration |
+| Infrastructure and platform engineering | nodes, environments, configuration, runbooks | Infrastructure and operations |
+| Regulated and safety-critical systems | constraints, risks, test cases, decisions | Security and compliance; Embedded and IoT |
+
+## 9. Relations
+
+Every relation reads naturally from both ends ("REQ-ORDER **is verified by** TC-ORDER-1"), has endpoint rules, and may
+carry attributes. "Any" means any Knowledge type, including pack types.
+
+### 9.1 Why it exists
+
+| Code | Reads / inverse | Meaning | From → to | Attributes |
 | --- | --- | --- | --- | --- |
-| `contributes_to` *(new)* | contributes to | is advanced by | Advances a goal or one of its success measures | requirement, use case, screen, component, decision → goal, vision |
-| `serves` *(new)* | serves | is served by | Exists for this kind of user | goal, requirement, use case, journey, screen → persona |
-| `derived_from` | is derived from | gives rise to | A new item deduced from another (a constraint from a law, a quality requirement from a risk) | any → any |
-| `refines` *(new)* | refines | is refined by | The same intent in more detail (a sub-goal, a use case broken into requirements) | same category → same category |
-| `based_on` *(new)* | is based on | underpins | Relies on an assumption; if it is refuted, this needs review | any → assumption |
+| `contributes_to` *(new)* | contributes to / is advanced by | Advances a goal or a success measure | requirement, use case, screen, component, decision → goal, vision | measure |
+| `serves` *(new)* | serves / is served by | Exists for this kind of person | goal, requirement, use case, journey, screen → persona | — |
+| `derived_from` | is derived from / gives rise to | A new item deduced from another | any → any | — |
+| `refines` *(new)* | refines / is refined by | The same intent in more detail | same family → same family | — |
+| `based_on` *(new)* | is based on / underpins | Relies on an assumption; if refuted, needs review | any → assumption | — |
 
-### 6.2 How it is built (design and structure)
+### 9.2 Structure
 
-| Code | Reads | Inverse | Meaning | From → to |
+| Code | Reads / inverse | Meaning | From → to | Attributes |
 | --- | --- | --- | --- | --- |
-| `satisfies` | satisfies | is satisfied by | A design element meets a requirement | component, interface, decision, specification, screen → functional, quality, constraint, business rule, use case |
-| `implements` | implements | is implemented by | A component realises a contract or specification | component → interface, specification |
-| `exposes` *(new)* | exposes | is exposed by | A component offers an interface | component → interface |
-| `uses` *(new)* | uses | is used by | Talks to at run time; put the protocol in the reason | component → component, interface, external system |
-| `manages` *(new)* | manages | is managed by | Is the source of truth for this data | component → entity |
-| `contains` | contains | is part of | Structural composition (a system and its components, an entity and its parts) | component → component; entity → entity |
-| `associates_with` *(new, symmetric)* | is associated with | is associated with | Two entities are related; multiplicity lives on the entity | entity ↔ entity |
-| `depends_on` | depends on | is needed by | Cannot be done, or is not valid, without the other | any → any |
+| `contains` | contains / is part of | Structural composition | component → component; entity → entity; node → node | — |
+| `associates_with` *(new, symmetric)* | is associated with | Two entities are related | entity ↔ entity | multiplicity, roles |
+| `depends_on` | depends on / is needed by | Cannot be done, or is not valid, without the other | any → any | strength (blocks, needs, prefers) |
 
-### 6.3 How we know (verification and validation)
+### 9.3 Behaviour
 
-| Code | Reads | Inverse | Meaning | From → to |
+| Code | Reads / inverse | Meaning | From → to | Attributes |
 | --- | --- | --- | --- | --- |
-| `verifies` *(new)* | verifies | is verified by | A test checks that this is met | test case → functional, quality, constraint, business rule, interface, use case |
-| `validates` | validates | is validated by | Evidence from people confirms (or refutes) that this is right | feedback, lesson → goal, assumption, requirement, journey, persona |
+| `triggers` *(new)* | triggers / is triggered by | Starts a flow or a transition | event, persona, external system, screen, flow → flow, state machine, use case | condition, schedule |
+| `participates_in` *(new)* | takes part in / involves | Has a role in a flow or use case | persona, component, external system, role → flow, use case | role |
+| `emits` *(new)* | emits / is emitted by | Produces a domain event | component, flow, use case → domain event | — |
+| `reacts_to` *(new)* | reacts to / is handled by | Does something when the event happens | component, flow, business rule → domain event | — |
 
-### 6.4 What could go wrong, and what is settled
+### 9.4 Data
 
-| Code | Reads | Inverse | Meaning | From → to |
+| Code | Reads / inverse | Meaning | From → to | Attributes |
 | --- | --- | --- | --- | --- |
-| `threatens` *(new)* | threatens | is threatened by | A risk endangers this | risk → goal, requirement, component, release |
-| `mitigates` *(new)* | mitigates | is mitigated by | Reduces a risk's likelihood or impact | decision, requirement, component, test case, runbook → risk |
-| `resolves` *(new)* | resolves | is resolved by | Settles an open question | decision → open question |
-| `conflicts_with` *(symmetric)* | conflicts with | conflicts with | Both cannot hold; needs a decision | any ↔ any |
-| `supersedes` | supersedes | is superseded by | Replaces an earlier item of the same type | decision, specification, release → the same type |
-| `references` | references | is referenced by | Related, when no other relation fits. Use sparingly | any → any |
+| `reads` *(new)* | reads / is read by | Uses this data | component, flow, screen → entity, data store | — |
+| `writes` *(new)* | writes / is written by | Creates or changes this data | component, flow, screen → entity, data store | operations (create, update, delete), sourceOfTruth |
+| `stores` *(new)* | stores / is stored in | Physically holds this data | data store → entity | — |
+| `flows_to` *(new)* | flows to / receives from | Data moves from one to the other | data store, component, external system, pack data types → the same | frequency, format |
 
-### 6.5 Extended
+### 9.5 Realisation
 
-| Code | Reads | Inverse | Meaning | From → to |
+| Code | Reads / inverse | Meaning | From → to | Attributes |
 | --- | --- | --- | --- | --- |
-| `emits` *(new)* | emits | is emitted by | Produces a domain event | component, use case → domain event |
-| `reacts_to` *(new)* | reacts to | triggers | Does something when the event happens | component, business rule → domain event |
+| `satisfies` | satisfies / is satisfied by | A design element meets a requirement | component, interface, data store, decision, specification, screen, flow, state machine → requirement types, business rule, use case | — |
+| `implements` | implements / is implemented by | A component realises a contract or specification | component → interface, specification, state machine | — |
+| `exposes` *(new)* | exposes / is exposed by | A component offers an interface | component, external system → interface | — |
+| `uses` *(new)* | uses / is used by | Calls or talks to at run time | component → component, interface, external system, data store | protocol, mode (sync, async), purpose |
 
-### 6.6 Retired from the design vocabulary
+### 9.6 Deployment
 
-`approved_by` and `generated_by` record provenance, which DevWeave already keeps on every revision and review. They
-stay valid for existing edges but are no longer offered to agents or in Studio.
+| Code | Reads / inverse | Meaning | From → to | Attributes |
+| --- | --- | --- | --- | --- |
+| `runs_on` *(new)* | runs on / hosts | Is deployed to | component, data store → node, environment | instances, environment |
 
-### 6.7 Which relation to use
+### 9.7 Governance
+
+| Code | Reads / inverse | Meaning | From → to | Attributes |
+| --- | --- | --- | --- | --- |
+| `governs` *(new)* | governs / is governed by | Applies to this, and must be followed when building it | decision, constraint, specification, business rule, quality requirement → component, interface, data store, screen, flow, entity | — |
+
+### 9.8 Security
+
+| Code | Reads / inverse | Meaning | From → to | Attributes |
+| --- | --- | --- | --- | --- |
+| `grants` *(new)* | grants access to / is accessible to | A role may act on this | role → screen, interface, entity, flow, data store | actions, condition |
+| `holds` *(new)* | holds / is held by | A kind of person has this role | persona, external system → role | — |
+| `protects` *(new)* | protects / is protected by | Guards an asset | decision, component, specification, pack control → entity, data store, component, pack asset | — |
+
+### 9.9 Risk and resolution
+
+| Code | Reads / inverse | Meaning | From → to | Attributes |
+| --- | --- | --- | --- | --- |
+| `threatens` *(new)* | threatens / is threatened by | Endangers this | risk, pack threat or hazard → any | — |
+| `mitigates` *(new)* | mitigates / is mitigated by | Reduces a risk's likelihood or impact | decision, requirement, component, test case, runbook, pack control → risk, pack threat or hazard | — |
+| `resolves` *(new)* | resolves / is resolved by | Settles an open question | decision → open question | — |
+| `conflicts_with` *(symmetric)* | conflicts with | Both cannot hold; needs a decision | any ↔ any | — |
+
+### 9.10 Verification and lifecycle
+
+| Code | Reads / inverse | Meaning | From → to | Attributes |
+| --- | --- | --- | --- | --- |
+| `verifies` *(new)* | verifies / is verified by | A test checks that this is met | test case, pack evaluation → requirement types, business rule, interface, use case, state machine, flow | criteria |
+| `validates` | validates / is validated by | People's evidence confirms or refutes it | feedback, lesson → goal, assumption, requirement, journey, persona | outcome (confirms, refutes) |
+| `supersedes` | supersedes / is superseded by | Replaces an earlier item of the same type | decision, specification, release, interface → the same type | — |
+| `references` | references / is referenced by | Related, when nothing else fits. Use sparingly | any → any | — |
+
+**Retired from the design vocabulary:** `approved_by` and `generated_by` record provenance, which DevWeave already
+keeps on every revision and review. Existing edges stay readable.
+
+### 9.11 Which relation to use
 
 | If you mean | Use |
 | --- | --- |
@@ -223,50 +359,77 @@ stay valid for existing edges but are no longer offered to agents or in Studio.
 | "This design meets that requirement" | `satisfies` |
 | "This component fulfils that contract" | `implements` |
 | "This calls that at run time" | `uses` |
+| "This rule or decision must be followed when building that" | `governs` |
 | "This cannot happen until that is done" | `depends_on` |
-| "A test proves this" | `verifies` (test → item) |
+| "A test proves this" | `verifies` |
 | "Users confirmed this is right" | `validates` |
 | "Where this sits in the plan" | the plan outline, not a relation |
 
-## 7. The template format
+## 10. Readiness
 
-Every type has one template, owned by the platform and versioned. It contains:
+Every template defines two levels, checked over fields and relations. They are advice in Studio and for the assistant,
+and the input to the decision view and the implementation bundle.
+
+| Type | Ready to decide | Ready to build |
+| --- | --- | --- |
+| Functional requirement | description; at least one testable criterion; priority; `contributes_to` a goal or `serves` a persona | also: `is satisfied by` a component, screen or flow; `is verified by` a test case; error cases recorded; no open blocking question; no unresolved conflict |
+| Component | responsibility; kind | also: technology, or a governing specification; its interfaces exposed and used; data it reads and writes; `runs_on` a node or environment; governing decisions accepted |
+| Interface | protocol; purpose | also: every operation has input, output and errors; authentication; versioning; `is verified by` a test case |
+| Entity | description; attributes named | also: every attribute typed; identifier; `is stored in` a data store; invariants recorded |
+| Screen | purpose; key content | also: actions with results; empty, loading and error states; `grants` from the roles that may see it; `satisfies` a requirement |
+| Decision | context; at least two options with pros and cons; criteria | accepted; `resolves` its question, or `governs` the items it applies to |
+| Quality requirement | measurable target and condition | also: verification method; `governs` the components it constrains |
+
+## 11. Views
+
+**Decision view (for a person).** When a person reviews an item, a plan, or a decision, DevWeave shows on one page:
+its facets; for a decision, the options scored against the criteria; the risks that threaten it and what mitigates
+them; open questions linked to it; readiness gaps; and the impact list: everything that depends on, satisfies, is
+based on or is governed by it, so approving or changing it shows its consequences first.
+
+**Implementation bundle (for an agent).** When an agent claims a work item linked to an item, it receives that item
+and, following the relations:
+
+| From the item | It receives |
+| --- | --- |
+| A functional requirement | its acceptance criteria and error cases; the components, screens and flows that satisfy it; the test cases that verify it; the business rules, constraints, decisions and quality requirements that govern those; the entities they read and write, with their stores; the roles that may use it; the terms used |
+| A component | its responsibility; the interfaces it exposes and uses, with operations; the data it reads and writes; its state machines and flows; everything that governs it; where it runs; its configuration |
+| An interface | its operations; the component that implements it; the entities in its inputs and outputs; the roles granted on it; its tests |
+
+The bundle is capped in size, and anything above the agent's classification limit is left out, as today.
+
+## 12. The template format
+
+Every type, universal or pack, has one template, owned by the platform and versioned. It contains:
 
 | Part | Example: functional requirement |
 | --- | --- |
 | Name, category, prefix | "Functional requirement", Requirements, REQ |
-| Use it for / not for | One observable behaviour. Not for how fast or reliable something must be: use a quality requirement |
-| Fields | Each with a label, help text, an example, whether it is required, and how to enter it (text, long text, list, table, choice) |
-| Quality checklist | Each criterion is observable and testable. No vague words such as "fast", "easy", "user-friendly". One behaviour per requirement. Has a priority |
-| Typical relations | `contributes_to` a goal, `serves` a persona, `is satisfied by` a component or screen, `is verified by` a test case, `is based on` an assumption |
+| Use it for / not for | One observable behaviour. For how fast or reliable, use a quality requirement |
+| Fields | Each with a label, help text, an example, whether it is required, and how it is entered (text, long text, list, table, choice) |
+| Facets | The common facets, the same on every type |
+| Quality checklist | Each criterion is observable and testable; no vague words such as "fast" or "easy"; one behaviour per requirement |
+| Typical relations | `contributes_to` a goal, `serves` a persona, `is satisfied by` a component or screen, `is verified by` a test case, `is governed by` business rules |
+| Readiness | Ready to decide and ready to build, as in section 10 |
 | Worked example | A complete, filled-in requirement |
-| Version | 1.1 (adds the optional story and Given/When/Then fields to 1.0) |
+| Version | 1.1 adds story, Given/When/Then and error cases to 1.0 |
 
-**One source, three readers.**
-
-```mermaid
-flowchart LR
-    T[Type template<br/>schema with labels, help and examples<br/>+ purpose, checklist, relations, example]
-    T --> S[Studio<br/>guided form, help beside each field,<br/>checklist while editing]
-    T --> A[Agents over MCP<br/>list_schemas, get_template]
-    T --> D[DevWeave assistant<br/>planning chat, Check mode]
-    T --> V[Validation<br/>same JSON Schema on save]
-```
+**One source, every reader.**
 
 - **The schema** uses only standard JSON Schema keywords. Labels, help text and examples are the standard `title`,
   `description` and `examples` keywords, so validation is unchanged and any agent that reads JSON Schema understands
-  them.
-- **The guidance** (use it for, not for, checklist, typical relations, worked example, input hints) sits beside the
-  schema in the type definition, not inside it, so it can never affect validation.
-- **Studio** builds a form from the template for every type, with help text beside each field and the checklist
-  shown while editing. The JSON editor stays available for experts.
-- **Agents** get the catalogue summary from `list_schemas` (each type's name, category and "use it for", so they can
-  pick the right type) and the full template from a new `get_template` tool. `list_relation_types` returns each
-  relation's meaning, inverse label and endpoints.
-- **The DevWeave assistant** uses the same templates to build items in the planning chat and to check items against
-  the checklist.
+  them. The facets are a shared part included in every schema.
+- **The guidance** (use it for, not for, checklist, typical relations, readiness, worked example, input hints) sits
+  beside the schema in the type definition, so it can never affect validation.
+- **Studio** builds a guided form for every type from its template, with help beside each field, the checklist and
+  readiness while editing, and inverse labels in "Connected to". The JSON editor stays for experts.
+- **Agents** get the catalogue summary from `list_schemas` (name, category, use it for), the full template from a new
+  `get_template` tool, each relation's meaning, inverse, endpoints and attributes from `list_relation_types`, and the
+  implementation bundle with their claimed work.
+- **The DevWeave assistant** builds items from the templates in the planning chat and checks them against the
+  checklist and readiness.
 
-How the functional requirement form would look:
+How a functional requirement's form would look:
 
 ```
 ┌ Functional requirement ──────────────────────────────────────────────┐
@@ -279,47 +442,49 @@ How the functional requirement form would look:
 │ └──────────────────────────────────────────────────────────────────┘ │
 │ What the system does, in the user's words.                           │
 │                                                                      │
-│ As a / I want / so that (optional)                                   │
-│                                                                      │
 │ Acceptance criteria *                                    [+ Add]     │
 │  AC-1  Given an available date, when I order, I get a confirmation   │
 │  AC-2  Dates less than two days away cannot be chosen                │
+│ Error cases                                              [+ Add]     │
+│  Payment declined → the order is kept for 30 minutes, then released  │
 │                                                                      │
-│ Priority   ( Must ) ( Should ) ( Could ) ( Won't )                   │
+│ Priority ( Must ) ( Should ) ( Could )  Value ( High )  Effort ( M ) │
 │                                                                      │
-│ Checklist  ✓ testable criteria   ✓ one behaviour   ! no priority yet │
+│ Ready to decide ✓    Ready to build: needs a test case, a screen     │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-## 8. Compatibility
+## 13. Compatibility and delivery
 
-- **Existing items stay valid.** Enriched types are published as version 1.1 with optional fields only; items saved
-  against 1.0 keep validating against 1.0, and their next revision may use 1.1.
-- **New types** are published as version 1.0 alongside the existing ones.
-- **Relations.** New relation types are added. Tightened endpoint rules (for example `implements` becoming
-  component → interface or specification) apply to new edges only; existing edges remain and are listed so they can
-  be reviewed.
-- **The `plan.test` rule** is replaced by the new test case type.
-- **Tenant extensions** (a tenant adding its own types or fields) are left for later, the way the specification
-  catalogue already supports overlays.
+**Compatibility.** Existing types are enriched as version 1.1 with optional fields only, so every saved item still
+validates. New types start at 1.0. New relation types are added; stricter endpoint rules (for example `implements`
+becoming component → interface, specification or state machine) apply to new edges only, and existing edges are
+listed for review. Relation attributes are optional and empty on existing edges. The `plan.test` rule is replaced by
+the test case type. Tenant extensions come later, as the specification catalogue's overlays do today.
 
-## 9. Delivery plan
+**Delivery.**
 
 | Phase | Delivers | Done when |
 | --- | --- | --- |
-| 1. Template format | The template structure; labels, help and examples on the 15 existing schemas (1.1); `get_template`; richer `list_schemas` and `list_relation_types` | An agent can choose a type and fill it correctly from the template alone |
-| 2. Studio forms | A form generated from any template, with help and checklist; inverse labels in "Connected to" | No type needs the JSON editor for ordinary editing |
-| 3. Core additions | The 9 new core types and the new relations with their endpoint rules | A planning chat can describe a whole application in the catalogue |
-| 4. Extended additions | The 5 new extended types and the extended relations | — |
-| 5. Use the graph | Impact views built on the relations: a refuted assumption flags everything based on it; a changed requirement lists what satisfies and verifies it | A change shows its consequences before anyone approves it |
+| 1. Template format and facets | Template structure, shared facets, labels and help on the 15 existing schemas (1.1), `get_template`, richer `list_schemas` | An agent picks a type and fills it correctly from the template alone |
+| 2. Studio forms | A guided form for any template; inverse labels; readiness shown | No type needs the JSON editor for ordinary editing |
+| 3. Core universal types and relations | The 13 new core types; the 24 new relations with endpoint rules; relation attributes | A planning chat can describe a whole application in the catalogue |
+| 4. Readiness and views | Readiness checks; the decision view with impact; the implementation bundle on claimed work | An agent builds a work item from its bundle with no follow-up questions in a test set |
+| 5. Extended universal types | The 9 new extended types | — |
+| 6. Packs | Packs built in the order decided (section 14), each switchable per project | A project in that domain records its design without notes or workarounds |
 
-## 10. Decisions needed
+Phase 3 adds relation attributes to relationships: a small schema per relation type, checked when a relationship is
+created, like content is checked against a type's schema.
+
+## 14. Decisions needed
 
 | # | Question | Recommendation |
 | --- | --- | --- |
-| 1 | Adopt the 8 categories, with 18 core and 11 extended types? | Yes |
-| 2 | Enrich existing types in place (version 1.1, optional fields only) rather than replace them? | Yes, so no existing item breaks |
-| 3 | Adopt the 21 core relations (and the 2 extended ones) with inverse labels and endpoint rules? | Yes |
-| 4 | Narrow `implements` to component → interface or specification, and use `satisfies` for design → requirement? | Yes, for new edges; existing edges kept |
-| 5 | Retire `approved_by` and `generated_by` from the design vocabulary? | Yes; provenance is already recorded |
-| 6 | Platform-owned templates only for now, tenant extensions later? | Yes |
+| 1 | Adopt the three layers: common facets, universal types, domain packs? | Yes. It covers most software without a hundred types for everyone |
+| 2 | Facets inside each item's content (a shared schema part) rather than new columns on every item? | Yes for now: no database change; indexed later if filtering needs it |
+| 3 | Adopt the 37 universal types (22 core) and the 33 relations? | Yes |
+| 4 | Give relations their own attributes, checked against a schema per relation type? | Yes. Without them "uses" and "writes" cannot tell an agent enough to build |
+| 5 | Readiness rules: advice only first, or a gate that stops an agent claiming work that is not ready to build? | Advice first, then a gate an Owner can turn on per project |
+| 6 | Which packs first? | Security and compliance, then Data and analytics, then AI and ML, then Mobile and devices |
+| 7 | Enrich existing types in place (version 1.1, optional fields only)? | Yes, so no existing item breaks |
+| 8 | Narrow `implements`, and retire `approved_by` and `generated_by` from the design vocabulary? | Yes, for new edges; existing edges kept |

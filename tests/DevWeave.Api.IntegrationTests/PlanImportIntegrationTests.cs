@@ -884,11 +884,13 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         var url = McpUrl(seed);
 
         using var schemas = await CallToolAsync(planner, url, 1, new { name = "list_schemas", arguments = new { } });
-        var functional = Assert.Single(
-            McpJson.Payload(schemas.RootElement).GetProperty("schemas").EnumerateArray(),
-            schema => schema.GetProperty("typeId").GetString() == "requirements.functional");
-        Assert.Equal("1.0", functional.GetProperty("schemaVersion").GetString());
-        Assert.True(functional.GetProperty("isCanonical").GetBoolean());
+        var functional = McpJson.Payload(schemas.RootElement).GetProperty("schemas").EnumerateArray()
+            .Where(schema => schema.GetProperty("typeId").GetString() == "requirements.functional")
+            .ToArray();
+        Assert.Equal(["1.0", "1.1"], functional.Select(schema => schema.GetProperty("schemaVersion").GetString()));
+        Assert.All(functional, schema => Assert.True(schema.GetProperty("isCanonical").GetBoolean()));
+        Assert.Equal("1.1", Assert.Single(functional, schema => schema.GetProperty("isLatest").GetBoolean())
+            .GetProperty("schemaVersion").GetString());
 
         using var relations = await CallToolAsync(planner, url, 2, new { name = "list_relation_types", arguments = new { } });
         var satisfies = Assert.Single(

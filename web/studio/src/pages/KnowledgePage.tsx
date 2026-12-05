@@ -240,6 +240,36 @@ export function KnowledgePage() {
     if (result) await loadQuestions();
   }
 
+  // Whether the DevWeave assistant can answer a waiting question now, instead of the designing agent later.
+  const [assistantEnabled, setAssistantEnabled] = useState(false);
+  useEffect(() => {
+    if (!live || !tenantId) {
+      setAssistantEnabled(false);
+      return;
+    }
+    let cancelled = false;
+    apiFetch<{ enabled?: boolean }>(`/tenants/${tenantId}/assistant/settings`)
+      .then((settings) => {
+        if (!cancelled) setAssistantEnabled(Boolean(settings?.enabled));
+      })
+      .catch(() => {
+        if (!cancelled) setAssistantEnabled(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [live, tenantId]);
+
+  async function answerWithAssistant(question: KnowledgeQuestion) {
+    if (!itemBase) return;
+    const answered = await run(() =>
+      apiFetch<KnowledgeQuestion>(`${itemBase}/${question.id}/assistant-answer`, { method: 'POST' }),
+    );
+    if (!answered) return;
+    setNotice('The DevWeave assistant answered. Its answer never changes the item, so you still decide.');
+    await loadQuestions();
+  }
+
   const current = revisions.find((entry) => entry.id === selected?.currentRevisionId) ?? null;
   const viewed = revisions.find((entry) => entry.id === viewedId) ?? current;
   const viewingOlder = Boolean(viewed && current && viewed.id !== current.id);
@@ -664,6 +694,8 @@ export function KnowledgePage() {
                       busy={busy}
                       onAsk={askQuestion}
                       onWithdraw={withdrawQuestion}
+                      assistantEnabled={assistantEnabled}
+                      onAskAssistant={answerWithAssistant}
                     />
                   ) : reviews.length === 0 ? (
                     <p className="text-sm text-[var(--muted)]">No one has approved or rejected a revision of this item yet.</p>

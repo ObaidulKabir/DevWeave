@@ -1225,6 +1225,97 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
     }
 
     [Fact]
+    public async Task A_reviewer_has_the_DevWeave_assistant_answer_a_waiting_question_instead_of_the_designing_agent()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+        using var plan = await CallToolAsync(agent, url, 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = Core($"assistant-answer-{Guid.NewGuid():N}", new[] { Note("root", content: """{"summary":"Checkout first, refunds later"}""") },
+                new object[] { new { itemRef = "root", parentRef = (string?)null, position = 0 } }),
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+        Guid rootId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            rootId = (await db.PlanOutlineNodes.SingleAsync(n => n.ProjectId == seed.Project.Id)).ItemId.Value;
+        }
+
+        var tenant = seed.Tenant.Id.Value;
+        var itemPath = $"/tenants/{tenant}/knowledge/{rootId}/questions";
+        using var asked = await owner.PostAsJsonAsync(itemPath, new { field = "summary", text = "Why do refunds wait?" }, JsonOptions);
+        var questionId = (await ReadOkAsync<JsonDocument>(asked, HttpStatusCode.Created)).RootElement.GetProperty("id").GetGuid();
+        var answerPath = $"{itemPath}/{questionId}/assistant-answer";
+
+        var model = _factory.Services.GetRequiredService<FakeAssistantModel>();
+        model.Reset();
+
+        // While the assistant is off the question keeps waiting for the designing agent, and nothing is sent.
+        using (var off = await owner.PostAsync(answerPath, null))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, off.StatusCode);
+            Assert.Contains("turned off", await off.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
+        Assert.Equal(0, model.Calls);
+
+        // Only a workspace Owner or Admin turns the assistant on.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            var workspaceOwner = Membership.Invite(seed.Tenant.Id, seed.Owner.Id, MembershipRole.Owner);
+            workspaceOwner.Activate();
+            db.Add(workspaceOwner);
+            await db.SaveChangesAsync();
+        }
+        using (var on = await owner.PutAsJsonAsync($"/tenants/{tenant}/assistant/settings", new
+               {
+                   enabled = true, maxClassification = "Confidential", monthlyBudgetUsd = 5m, dailyLimitPerPersonUsd = (decimal?)null,
+                   atLimit = "Stop", requireSecondApprover = false,
+               }, JsonOptions))
+            Assert.Equal(HttpStatusCode.OK, on.StatusCode);
+        using var settings = await ReadOkAsync<JsonDocument>(await owner.GetAsync($"/tenants/{tenant}/assistant/settings"), HttpStatusCode.OK);
+        var assistantId = settings.RootElement.GetProperty("assistantPrincipalId").GetGuid();
+
+        // Agents cannot ask the assistant on a person's behalf through the REST surface.
+        using (var byAgent = await agent.PostAsync(answerPath, null))
+            Assert.Equal(HttpStatusCode.Forbidden, byAgent.StatusCode);
+
+        model.NextText = "Refunds depend on a settled payment, which checkout has to deliver first.";
+        using var answered = await owner.PostAsync(answerPath, null);
+        using var answeredBody = await ReadOkAsync<JsonDocument>(answered, HttpStatusCode.OK);
+        Assert.Equal("Answered", answeredBody.RootElement.GetProperty("status").GetString());
+        Assert.Equal(assistantId, answeredBody.RootElement.GetProperty("answeredBy").GetGuid());
+        Assert.Contains("settled payment", answeredBody.RootElement.GetProperty("answer").GetString(), StringComparison.Ordinal);
+
+        // The model saw the revision the reviewer read, the field asked about, and the question itself.
+        Assert.Equal(1, model.Calls);
+        var sent = Assert.Single(model.LastRequest!.Messages).Text;
+        Assert.Contains("Checkout first, refunds later", sent, StringComparison.Ordinal);
+        Assert.Contains("\"summary\" field", sent, StringComparison.Ordinal);
+        Assert.Contains("Why do refunds wait?", sent, StringComparison.Ordinal);
+
+        // First answer wins: the designing agent can no longer answer it, and asking the assistant again is refused.
+        await AssertRefusedAsync(agent, url, 2, new { questionId, answer = "Late" }, -32009, "conflict", "no longer open", "answer_knowledge_question");
+        using (var again = await owner.PostAsync(answerPath, null))
+            Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Equal(1, model.Calls);
+
+        // It is billed like any other assistant call, under its own purpose.
+        using var usage = await ReadOkAsync<JsonDocument>(
+            await owner.GetAsync($"/tenants/{tenant}/assistant/usage"), HttpStatusCode.OK);
+        Assert.Contains(usage.RootElement.GetProperty("byPurpose").EnumerateArray(),
+            line => line.GetProperty("key").GetString() == "knowledge-question" && line.GetProperty("calls").GetInt32() == 1);
+
+        // A question nobody asked for this item is not found.
+        using (var missing = await owner.PostAsync($"{itemPath}/{Guid.NewGuid()}/assistant-answer", null))
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
     public async Task Changing_a_requirement_leaves_the_work_link_on_the_previous_revision()
     {
         var seed = await SeedAsync(planning: true, execution: false);

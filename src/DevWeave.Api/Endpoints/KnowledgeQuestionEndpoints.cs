@@ -1,5 +1,6 @@
 using DevWeave.Api.Security;
 using DevWeave.Application.Abstractions;
+using DevWeave.Application.Assistant;
 using DevWeave.Application.Knowledge;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Knowledge;
@@ -23,6 +24,7 @@ public static class KnowledgeQuestionEndpoints
         group.MapGet("/knowledge/{itemId:guid}/questions", ListForItemAsync);
         group.MapPost("/knowledge/{itemId:guid}/questions", AskAsync);
         group.MapPost("/knowledge/{itemId:guid}/questions/{questionId:guid}/withdraw", WithdrawAsync);
+        group.MapPost("/knowledge/{itemId:guid}/questions/{questionId:guid}/assistant-answer", AnswerWithAssistantAsync);
         group.MapGet("/projects/{projectId:guid}/knowledge-questions", ListForProjectAsync);
         return endpoints;
     }
@@ -41,6 +43,11 @@ public static class KnowledgeQuestionEndpoints
     private static Task<IResult> WithdrawAsync(Guid tenantId, Guid itemId, Guid questionId, HttpContext http,
         KnowledgeQuestionService service, CancellationToken ct) =>
         ExecuteAsync(() => service.WithdrawAsync(new(tenantId), AuthenticatedPrincipal.GetId(http), new(itemId), new(questionId), ct),
+            question => Results.Ok(Map(question)));
+
+    private static Task<IResult> AnswerWithAssistantAsync(Guid tenantId, Guid itemId, Guid questionId, HttpContext http,
+        KnowledgeQuestionService service, CancellationToken ct) =>
+        ExecuteAsync(() => service.AnswerWithAssistantAsync(new(tenantId), AuthenticatedPrincipal.GetId(http), new(itemId), new(questionId), ct),
             question => Results.Ok(Map(question)));
 
     private static Task<IResult> ListForProjectAsync(Guid tenantId, Guid projectId, string? status, HttpContext http,
@@ -80,6 +87,19 @@ public static class KnowledgeQuestionEndpoints
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
         catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "The question changed while you were working." }); }
         catch (ProhibitedContentException) { return Results.UnprocessableEntity(new { error = "The text was rejected by content policy." }); }
+        catch (AssistantDisabledException ex) { return Results.Conflict(new { error = ex.Message, kind = "disabled" }); }
+        catch (AssistantLimitReachedException ex) { return Results.Json(new { error = ex.Message, kind = "limit" }, statusCode: StatusCodes.Status429TooManyRequests); }
+        catch (AssistantPricingException ex) { return Results.Json(new { error = ex.Message, kind = "not-priced" }, statusCode: StatusCodes.Status503ServiceUnavailable); }
+        catch (AssistantProviderException ex)
+        {
+            var status = ex.Failure switch
+            {
+                AssistantProviderFailure.RateLimited => StatusCodes.Status429TooManyRequests,
+                AssistantProviderFailure.Rejected => StatusCodes.Status502BadGateway,
+                _ => StatusCodes.Status503ServiceUnavailable,
+            };
+            return Results.Json(new { error = ex.Message, kind = $"provider-{ex.Failure.ToString().ToLowerInvariant()}" }, statusCode: status);
+        }
         catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
         catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
     }

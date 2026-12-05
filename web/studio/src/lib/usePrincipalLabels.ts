@@ -13,10 +13,12 @@ export function usePrincipalLabels(): (id?: string | null) => string {
   const { principalId } = useAuth();
   const { tenantId, live, members } = useWorkspace();
   const [agents, setAgents] = useState<AgentPrincipal[]>([]);
+  const [assistantId, setAssistantId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!live || !tenantId) {
       setAgents([]);
+      setAssistantId(null);
       return;
     }
     let cancelled = false;
@@ -27,6 +29,13 @@ export function usePrincipalLabels(): (id?: string | null) => string {
       .catch(() => {
         if (!cancelled) setAgents([]);
       });
+    apiFetch<{ assistantPrincipalId?: string | null }>(`/tenants/${tenantId}/assistant/settings`)
+      .then((settings) => {
+        if (!cancelled) setAssistantId(settings?.assistantPrincipalId ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setAssistantId(null);
+      });
     return () => {
       cancelled = true;
     };
@@ -36,12 +45,13 @@ export function usePrincipalLabels(): (id?: string | null) => string {
     (id?: string | null) => {
       if (!id || /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(id)) return 'Studio';
       if (id === principalId) return 'You';
+      if (assistantId && id === assistantId) return 'DevWeave assistant';
       const agent = agents.find((entry) => entry.id === id);
       if (agent) return `${agent.email.split('@')[0]} (agent)`;
       const member = members.find((entry) => entry.principalId === id);
       if (member) return `A project ${member.role.toLowerCase()}`;
       return shortId(id);
     },
-    [principalId, agents, members],
+    [principalId, agents, members, assistantId],
   );
 }

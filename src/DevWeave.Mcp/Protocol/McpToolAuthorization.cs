@@ -21,6 +21,7 @@ public static class McpToolAuthorization
         ["list_codebase_targets"] = [AgentCapability.ReadKnowledge, AgentCapability.ExecuteWorkflow],
         ["register_codebase_target"] = [AgentCapability.WriteKnowledge],
         ["list_schemas"] = [AgentCapability.ReadKnowledge],
+        ["get_template"] = [AgentCapability.ReadKnowledge, AgentCapability.WriteKnowledge],
         // Plan-import authors need the active relation vocabulary even when they do not traverse edges.
         ["list_relation_types"] = [AgentCapability.TraverseRelations, AgentCapability.WriteKnowledge],
         ["list_work_items"] = [AgentCapability.ReadKnowledge],

@@ -25,13 +25,13 @@ public sealed class CanonicalKnowledgeCatalogueTests
         Assert.All(schemas, schema =>
         {
             Assert.Equal(SchemaStatus.Published, schema.Status);
-            Assert.Equal(CanonicalKnowledgeCatalogue.SchemaVersion, schema.Version);
+            Assert.Contains(schema.Version, new[] { CanonicalKnowledgeCatalogue.SchemaVersion, "1.1" });
             Assert.Equal(
-                CanonicalKnowledgeCatalogue.StableSchemaId(schema.Namespace),
+                CanonicalKnowledgeCatalogue.StableSchemaId(schema.Namespace, schema.Version),
                 schema.Id);
         });
         Assert.Equal(
             schemas.Length,
-            schemas.Select(schema => schema.Namespace).Distinct(StringComparer.Ordinal).Count());
+            schemas.Select(schema => (schema.Namespace, schema.Version)).Distinct().Count());
     }
 }

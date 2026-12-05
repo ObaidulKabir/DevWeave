@@ -13,6 +13,7 @@ import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
 import { diffContent } from '../lib/content';
 import { formatWhen } from '../lib/format';
+import { latestPerType, type SchemaChoice } from '../lib/useActiveSchemas';
 import { usePrincipalLabels } from '../lib/usePrincipalLabels';
 import type {
   KnowledgeItem,
@@ -26,11 +27,6 @@ import { useWorkspace } from '../workspace/WorkspaceContext';
 
 type Filter = 'review' | 'approved' | 'rejected' | 'all';
 type Tab = 'read' | 'changes' | 'questions' | 'history';
-
-interface SchemaChoice {
-  namespace: string;
-  version: string;
-}
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'review', label: 'Needs review' },
@@ -120,7 +116,7 @@ export function KnowledgePage() {
   useEffect(() => {
     apiFetch<SchemaChoice[]>('/schemas/discover')
       .then((list) => {
-        const loaded = Array.isArray(list) ? list : [];
+        const loaded = Array.isArray(list) ? latestPerType(list) : [];
         setSchemas(loaded);
         setForm((current) => {
           if (current.typeId !== 'plan.requirement') return current;

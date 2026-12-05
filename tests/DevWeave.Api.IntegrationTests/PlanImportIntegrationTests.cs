@@ -884,11 +884,13 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         var url = McpUrl(seed);
 
         using var schemas = await CallToolAsync(planner, url, 1, new { name = "list_schemas", arguments = new { } });
-        var functional = Assert.Single(
-            McpJson.Payload(schemas.RootElement).GetProperty("schemas").EnumerateArray(),
-            schema => schema.GetProperty("typeId").GetString() == "requirements.functional");
-        Assert.Equal("1.0", functional.GetProperty("schemaVersion").GetString());
-        Assert.True(functional.GetProperty("isCanonical").GetBoolean());
+        var functional = McpJson.Payload(schemas.RootElement).GetProperty("schemas").EnumerateArray()
+            .Where(schema => schema.GetProperty("typeId").GetString() == "requirements.functional")
+            .ToArray();
+        Assert.Equal(["1.0", "1.1"], functional.Select(schema => schema.GetProperty("schemaVersion").GetString()));
+        Assert.All(functional, schema => Assert.True(schema.GetProperty("isCanonical").GetBoolean()));
+        Assert.Equal("1.1", Assert.Single(functional, schema => schema.GetProperty("isLatest").GetBoolean())
+            .GetProperty("schemaVersion").GetString());
 
         using var relations = await CallToolAsync(planner, url, 2, new { name = "list_relation_types", arguments = new { } });
         var satisfies = Assert.Single(
@@ -1362,6 +1364,72 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         // A question nobody asked for this item is not found.
         using (var missing = await owner.PostAsync($"{itemPath}/{Guid.NewGuid()}/assistant-answer", null))
             Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
+    public async Task Agents_and_Studio_read_one_template_and_new_items_use_its_version_with_facets()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+
+        // An agent reads the template: what the type is for, fields with help, facets, readiness and a valid example.
+        using var templateDoc = await CallToolAsync(agent, url, 1, new { name = "get_template", arguments = new { typeId = "requirements.functional" } });
+        var template = McpJson.Payload(templateDoc.RootElement);
+        Assert.Equal("Functional requirement", template.GetProperty("name").GetString());
+        Assert.Equal("1.1", template.GetProperty("schemaVersion").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(template.GetProperty("notFor").GetString()));
+        var fields = template.GetProperty("fields").EnumerateArray().ToArray();
+        var criteria = fields.Single(f => f.GetProperty("name").GetString() == "acceptanceCriteria");
+        Assert.True(criteria.GetProperty("required").GetBoolean());
+        Assert.Equal("table", criteria.GetProperty("input").GetString());
+        Assert.Contains(fields, f => f.GetProperty("name").GetString() == "errorCases" && !f.GetProperty("required").GetBoolean());
+        Assert.Contains(template.GetProperty("facets").EnumerateArray(), f => f.GetProperty("name").GetString() == "priority");
+        Assert.NotEmpty(template.GetProperty("readyToBuild").EnumerateArray());
+        Assert.True(template.GetProperty("contentSchema").GetProperty("properties").TryGetProperty("facets", out _));
+        var example = template.GetProperty("example").GetRawText();
+
+        await AssertRefusedAsync(agent, url, 2, new { typeId = "no.such.type" }, -32004, "not-found", "Templates exist for", "get_template");
+
+        // list_schemas keeps 1.0 for existing items but marks 1.1 as the version for new ones.
+        using var schemasDoc = await CallToolAsync(agent, url, 3, new { name = "list_schemas", arguments = new { } });
+        var listed = McpJson.Payload(schemasDoc.RootElement);
+        var functional = listed.GetProperty("schemas").EnumerateArray()
+            .Where(s => s.GetProperty("typeId").GetString() == "requirements.functional").ToArray();
+        Assert.False(functional.Single(s => s.GetProperty("schemaVersion").GetString() == "1.0").GetProperty("isLatest").GetBoolean());
+        var latest = functional.Single(s => s.GetProperty("schemaVersion").GetString() == "1.1");
+        Assert.True(latest.GetProperty("isLatest").GetBoolean());
+        Assert.Contains("errorCases", latest.GetProperty("exampleContent").GetString(), StringComparison.Ordinal);
+        var type = listed.GetProperty("knowledgeTypes").EnumerateArray().Single(t => t.GetProperty("typeId").GetString() == "requirements.functional");
+        Assert.Equal("Functional requirement", type.GetProperty("name").GetString());
+        Assert.Equal("1.1", type.GetProperty("latestSchemaVersion").GetString());
+
+        // Studio reads the same templates over REST, and discovery marks the version to offer.
+        using var all = await ReadOkAsync<JsonDocument>(await owner.GetAsync("/schemas/templates"), HttpStatusCode.OK);
+        Assert.Equal(CanonicalKnowledgeCatalogue.SchemaDocuments.Count, all.RootElement.GetArrayLength());
+        using (var one = await owner.GetAsync("/schemas/templates/requirements.functional"))
+            Assert.Equal(HttpStatusCode.OK, one.StatusCode);
+        using (var none = await owner.GetAsync("/schemas/templates/no.such.type"))
+            Assert.Equal(HttpStatusCode.NotFound, none.StatusCode);
+        using var discovered = await ReadOkAsync<JsonDocument>(await owner.GetAsync("/schemas/discover"), HttpStatusCode.OK);
+        Assert.Contains(discovered.RootElement.EnumerateArray(), s =>
+            s.GetProperty("namespace").GetString() == "requirements.functional" &&
+            s.GetProperty("version").GetString() == "1.1" && s.GetProperty("isLatest").GetBoolean());
+
+        // A new item on 1.1 takes the worked example with its facets; a facet outside its choices is refused.
+        var tenant = seed.Tenant.Id.Value;
+        using var created = await owner.PostAsJsonAsync($"/tenants/{tenant}/projects/{seed.Project.Id.Value}/knowledge",
+            new CreateKnowledgeItemRequest($"REQ-{Guid.NewGuid():N}"[..12], "Order a custom cake", Classification.Internal,
+                RepresentationKind.StructuredData, "requirements.functional", "1.1", seed.Owner.Id.Value), JsonOptions);
+        var itemId = (await ReadOkAsync<JsonDocument>(created, HttpStatusCode.Created)).RootElement.GetProperty("id").GetGuid();
+        using (var bad = await owner.PostAsJsonAsync($"/tenants/{tenant}/knowledge/{itemId}/revisions",
+                   new AddRevisionRequest(0, "1.1", example.Replace("\"must\"", "\"urgent\"", StringComparison.Ordinal),
+                       seed.Owner.Id.Value, "First draft", null, null), JsonOptions))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, bad.StatusCode);
+        using (var good = await owner.PostAsJsonAsync($"/tenants/{tenant}/knowledge/{itemId}/revisions",
+                   new AddRevisionRequest(0, "1.1", example, seed.Owner.Id.Value, "First draft", null, null), JsonOptions))
+            Assert.Equal(HttpStatusCode.Created, good.StatusCode);
     }
 
     [Fact]

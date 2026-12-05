@@ -678,7 +678,8 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         foreach (var (id, content, expectedHint) in new[]
         {
             (1, "Plain prose, not JSON.", "JSON-encoded object"),
-            (2, "{\"unexpected\":true}", string.Empty),
+            // {"type":"object"} accepts any JSON object. A JSON array does not.
+            (2, "[]", string.Empty),
         })
         {
             using var document = await CallToolAsync(agent, url, id, new

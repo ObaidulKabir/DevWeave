@@ -896,6 +896,7 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         var satisfies = Assert.Single(
             McpJson.Payload(relations.RootElement).GetProperty("relationTypes").EnumerateArray(),
             relation => relation.GetProperty("code").GetString() == "satisfies");
+        Assert.Equal("is satisfied by", satisfies.GetProperty("inversePhrase").GetString());
         Assert.Contains(satisfies.GetProperty("allowedSourceTypeIds").EnumerateArray(), type => type.GetString() == "architecture.decision");
         Assert.Contains(satisfies.GetProperty("allowedTargetTypeIds").EnumerateArray(), type => type.GetString() == "requirements.functional");
 

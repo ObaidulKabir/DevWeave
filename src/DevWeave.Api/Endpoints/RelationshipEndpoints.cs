@@ -306,7 +306,9 @@ public static class RelationshipEndpoints
             type.AllowedTargetTypeIds,
             type.Direction,
             type.Cardinality,
-            type.Status);
+            type.Status,
+            RelationPhrases.Phrase(type.Code),
+            RelationPhrases.Inverse(type.Code));
 
     private static TraversalResponse Map(TraversalResult result) =>
         new(

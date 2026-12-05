@@ -1,14 +1,9 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { humanizeKey } from '../lib/content';
+import { describeEdge, useRelationPhrases } from '../lib/catalogue';
 import type { KnowledgeItem } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { StateBadge } from './StateBadge';
-
-/** "depends_on" -> "depends on". */
-function phrase(code: string): string {
-  return humanizeKey(code).toLowerCase();
-}
 
 /**
  * What a reviewer needs to judge an item without opening five other pages: why an agent proposed it, where it sits in
@@ -16,6 +11,7 @@ function phrase(code: string): string {
  */
 export function KnowledgeContext({ item }: { item: KnowledgeItem }) {
   const { knowledge, outline, relationships, workItems } = useWorkspace();
+  const phrases = useRelationPhrases();
   const byId = new Map(knowledge.map((entry) => [entry.id, entry]));
   const label = (id: string) => {
     const found = byId.get(id);
@@ -74,9 +70,11 @@ export function KnowledgeContext({ item }: { item: KnowledgeItem }) {
         <ul className="space-y-1 text-sm">
           {edges.map((edge) => {
             const outgoing = edge.sourceItemId === item.id;
+            const other = outgoing ? edge.targetItemId : edge.sourceItemId;
+            const { lead, trail } = describeEdge(edge.relationTypeCode, outgoing, phrases);
             return (
               <li key={edge.id}>
-                {outgoing ? <>This {phrase(edge.relationTypeCode)} {itemLink(edge.targetItemId)}</> : <>{itemLink(edge.sourceItemId)} {phrase(edge.relationTypeCode)} this</>}
+                {lead ? <>{lead} {itemLink(other)}</> : <>{itemLink(other)} {trail}</>}
               </li>
             );
           })}

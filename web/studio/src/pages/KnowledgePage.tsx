@@ -11,8 +11,10 @@ import { RevisionDiff } from '../components/RevisionDiff';
 import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
-import { diffContent } from '../lib/content';
+import { useSchemaDocument, useTemplates } from '../lib/catalogue';
+import { diffContent, sameContent } from '../lib/content';
 import { formatWhen } from '../lib/format';
+import { buildForm } from '../lib/schemaForm';
 import { latestPerType, type SchemaChoice } from '../lib/useActiveSchemas';
 import { usePrincipalLabels } from '../lib/usePrincipalLabels';
 import type {
@@ -35,13 +37,6 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'All' },
 ];
 
-const EMPTY_CONTENT = `{
-  "description": "",
-  "acceptanceCriteria": [
-    { "id": "AC-1", "statement": "" }
-  ]
-}`;
-
 function matchesFilter(item: KnowledgeItem, filter: Filter): boolean {
   if (filter === 'all') return true;
   if (filter === 'review') return item.state === 'Proposed' && Boolean(item.currentRevisionId);
@@ -60,8 +55,10 @@ export function KnowledgePage() {
   const [search, setSearch] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [schemas, setSchemas] = useState<SchemaChoice[]>([]);
+  const templates = useTemplates();
   const [form, setForm] = useState({ key: '', title: '', description: '', typeId: 'plan.requirement', schemaVersion: '1.0' });
-  const [editorContent, setEditorContent] = useState(EMPTY_CONTENT);
+  // Blank until the editor fills in the item's required fields from its schema.
+  const [editorContent, setEditorContent] = useState('');
   const [editorReason, setEditorReason] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [confirmApprove, setConfirmApprove] = useState(false);
@@ -79,6 +76,33 @@ export function KnowledgePage() {
 
   const selectedId = params.get('item');
   const selected = knowledge.find((item) => item.id === selectedId) ?? null;
+  // The selected item's fields, labelled as its template names them, for reading its content.
+  const selectedSchema = useSchemaDocument(selected?.typeId, selected?.schemaVersion);
+  const readForm = useMemo(
+    () =>
+      selectedSchema.status === 'ready'
+        ? buildForm(selectedSchema.value, templates.find((template) => template.typeId === selected?.typeId) ?? null)
+        : null,
+    [selectedSchema, templates, selected?.typeId],
+  );
+  const chosenTemplate = templates.find((template) => template.typeId === form.typeId) ?? null;
+  const typeGroups = useMemo(() => {
+    const groups = new Map<string, { value: string; label: string }[]>();
+    for (const schema of schemas) {
+      const template = templates.find((entry) => entry.typeId === schema.namespace);
+      const group = template?.category ?? 'Other types';
+      const option = {
+        value: `${schema.namespace}@${schema.version}`,
+        label: template ? `${template.name} (${schema.namespace} v${schema.version})` : `${schema.namespace} · v${schema.version}`,
+      };
+      groups.set(group, [...(groups.get(group) ?? []), option]);
+    }
+    // Categories in the catalogue's order, then types without a template.
+    const rank = (group: string) => (group === 'Other types' ? templates.length : templates.findIndex((entry) => entry.category === group));
+    return [...groups.entries()]
+      .sort(([a], [b]) => rank(a) - rank(b))
+      .map(([group, options]) => ({ group, options: options.sort((x, y) => x.label.localeCompare(y.label)) }));
+  }, [schemas, templates]);
 
   const counts = useMemo(
     () => ({
@@ -288,6 +312,7 @@ export function KnowledgePage() {
   const nextToReview = knowledge.find((item) => matchesFilter(item, 'review') && item.id !== selected?.id) ?? null;
   const canDecide = live && !busy && selected?.state === 'Proposed' && Boolean(selected.currentRevisionId);
   const rejectMissingReason = touchedReject && !reviewComment.trim();
+  const unchanged = Boolean(current && sameContent(editorContent, current.content));
 
   async function createItem(event: FormEvent) {
     event.preventDefault();
@@ -311,7 +336,7 @@ export function KnowledgePage() {
       setKnowledge((list) => [created, ...list]);
       setFilter('all');
       select(created.id);
-      setEditorContent(EMPTY_CONTENT);
+      setEditorContent('');
       setEditorOpen(true);
       setForm((value) => ({ ...value, key: '', title: '', description: '' }));
       setNotice('Item created. Add its first revision below.');
@@ -352,7 +377,7 @@ export function KnowledgePage() {
   }
 
   function startEdit() {
-    setEditorContent(current ? current.content : EMPTY_CONTENT);
+    setEditorContent(current ? current.content : '');
     setEditorOpen(true);
   }
 
@@ -540,12 +565,20 @@ export function KnowledgePage() {
                     {!schemas.some((s) => s.namespace === form.typeId && s.version === form.schemaVersion) ? (
                       <option value={`${form.typeId}@${form.schemaVersion}`}>{form.typeId} v{form.schemaVersion}</option>
                     ) : null}
-                    {schemas.map((s) => (
-                      <option key={`${s.namespace}@${s.version}`} value={`${s.namespace}@${s.version}`}>
-                        {s.namespace} · v{s.version}
-                      </option>
+                    {typeGroups.map(({ group, options }) => (
+                      <optgroup key={group} label={group}>
+                        {options.map((option) => (
+                          <option key={option.value} value={option.value}>{option.label}</option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
+                  {chosenTemplate ? (
+                    <span className="block text-[11px] font-normal leading-relaxed text-[var(--muted)]">
+                      {chosenTemplate.useFor}
+                      {chosenTemplate.notFor ? <> Not for: {chosenTemplate.notFor}</> : null}
+                    </span>
+                  ) : null}
                 </label>
               ) : (
                 <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
@@ -655,6 +688,7 @@ export function KnowledgePage() {
                   ) : tab === 'read' ? (
                     <ContentView
                       raw={viewed.content}
+                      form={readForm}
                       changed={changes}
                       onAsk={(field) => {
                         setAskField(field);
@@ -782,15 +816,15 @@ export function KnowledgePage() {
                 </div>
                 <button type="button" className="text-xs font-semibold text-[var(--muted)] hover:underline" onClick={() => setEditorOpen(false)}>Cancel</button>
               </div>
-              <ContentEditor value={editorContent} onChange={setEditorContent} />
+              <ContentEditor typeId={selected.typeId} schemaVersion={selected.schemaVersion} value={editorContent} onChange={setEditorContent} />
               <label className="block space-y-1 text-xs font-semibold" htmlFor="revision-reason">
                 <span>What changed and why</span>
                 <input id="revision-reason" required className="field font-normal" placeholder="e.g. Clarified the empty-title rule" value={editorReason} onChange={(e) => setEditorReason(e.target.value)} />
               </label>
-              <button className="btn btn-primary" disabled={!live || busy || !editorReason.trim() || editorContent === current?.content}>
+              <button className="btn btn-primary" disabled={!live || busy || !editorReason.trim() || !editorContent.trim() || unchanged}>
                 Save revision
               </button>
-              {current && editorContent === current.content ? <p className="text-xs text-[var(--muted)]">No changes yet.</p> : null}
+              {unchanged ? <p className="text-xs text-[var(--muted)]">No changes yet.</p> : null}
             </form>
           ) : null}
         </div>

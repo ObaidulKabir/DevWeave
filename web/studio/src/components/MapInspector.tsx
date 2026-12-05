@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
+import { describeEdge, relationWords, useRelationPhrases } from '../lib/catalogue';
 import { humanizeKey, knowledgeTypeLabel } from '../lib/content';
 import type { KnowledgeItem, KnowledgeRevision, Relationship, WorkItem } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
@@ -8,10 +9,6 @@ import { ContentView } from './ContentView';
 import { StateBadge } from './StateBadge';
 
 export type MapSelection = { kind: 'knowledge' | 'relation' | 'work'; id: string };
-
-function phrase(code: string) {
-  return humanizeKey(code).toLowerCase();
-}
 
 function KnowledgePeek({
   item,
@@ -45,6 +42,7 @@ function KnowledgeReading({
   onSelect: (selection: MapSelection) => void;
 }) {
   const { tenantId, live, knowledge, outline, relationships, workItems } = useWorkspace();
+  const phrases = useRelationPhrases();
   const [revision, setRevision] = useState<KnowledgeRevision | null>(null);
   const [revisionStatus, setRevisionStatus] = useState<'idle' | 'loading' | 'ready' | 'empty' | 'error'>('idle');
 
@@ -168,9 +166,10 @@ function KnowledgeReading({
               return (
                 <li key={edge.id}>
                   <p className="mb-1 text-xs text-[var(--muted)]">
-                    {outgoing
-                      ? `This ${phrase(edge.relationTypeCode)} the item below`
-                      : `The item below ${phrase(edge.relationTypeCode)} this`}
+                    {(() => {
+                      const { lead, trail } = describeEdge(edge.relationTypeCode, outgoing, phrases);
+                      return lead ? `${lead} the item below` : `The item below ${trail}`;
+                    })()}
                   </p>
                   {other ? (
                     <KnowledgePeek item={other} onOpen={() => onSelect({ kind: 'knowledge', id: other.id })} />
@@ -231,6 +230,7 @@ function RelationReading({
   onSelect: (selection: MapSelection) => void;
 }) {
   const { knowledge } = useWorkspace();
+  const phrases = useRelationPhrases();
   const source = knowledge.find((item) => item.id === relation.sourceItemId);
   const target = knowledge.find((item) => item.id === relation.targetItemId);
   return (
@@ -238,7 +238,7 @@ function RelationReading({
       <p className="leading-relaxed">
         <span className="font-semibold">{source?.title ?? 'Unknown item'}</span>
         {' '}
-        <span className="text-[var(--muted)]">{phrase(relation.relationTypeCode)}</span>
+        <span className="text-[var(--muted)]">{phrases.get(relation.relationTypeCode)?.phrase ?? relationWords(relation.relationTypeCode)}</span>
         {' '}
         <span className="font-semibold">{target?.title ?? 'Unknown item'}</span>
       </p>

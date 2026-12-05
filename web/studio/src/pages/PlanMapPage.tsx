@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { StateBadge } from '../components/StateBadge';
-import type { KnowledgeItem, Relationship, WorkItem } from '../lib/types';
+import { MapInspector } from '../components/MapInspector';
+import { humanizeKey, knowledgeTypeLabel } from '../lib/content';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 type Selection = { kind: 'knowledge' | 'relation' | 'work'; id: string } | null;
@@ -15,6 +15,7 @@ type MapNode = {
   kind: 'knowledge' | 'relation' | 'work';
   accent: string;
   depth?: number;
+  detail?: string;
 };
 type Position = { x: number; y: number };
 type Positions = Record<string, Position>;
@@ -100,7 +101,9 @@ function MapCard({
   onSelect: () => void;
   onDragStart: (clientX: number, clientY: number) => void;
 }) {
-  const label = `${node.kind}: ${node.key}, ${node.title}. ${node.subtitle}. Drag to reposition.`;
+  const label = node.detail
+    ? `${node.kind}: ${node.key}, ${node.title}. ${node.detail}`
+    : `${node.kind}: ${node.key}, ${node.title}. ${node.subtitle}. Drag to reposition.`;
   return (
     <g
       role="button"
@@ -245,11 +248,13 @@ export function PlanMapPage() {
 
     const knowledgeNodes: MapNode[] = knowledge.map((item) => {
       const depth = Math.min(depthById.get(item.id) ?? 0, 4);
+      const description = item.description?.trim().replace(/\s+/g, ' ') ?? '';
       return {
         id: item.id,
         key: item.key,
         title: item.title,
-        subtitle: `${item.typeId} · ${item.state}`,
+        subtitle: description || `${knowledgeTypeLabel(item.typeId)} · ${item.state}`,
+        detail: description || undefined,
         x: KNOWLEDGE_ORIGIN_X + depth * (NODE_W + DEPTH_GAP),
         y: yById.get(item.id) ?? PAD_TOP,
         kind: 'knowledge' as const,
@@ -266,16 +271,21 @@ export function PlanMapPage() {
       return source?.y ?? target?.y ?? PAD_TOP;
     });
     const relationYs = packYs(preferredRelationYs, ROW, PAD_TOP);
-    const relationNodes: MapNode[] = visibleRelations.map((relation, index) => ({
-      id: relation.id,
-      key: relation.relationTypeCode,
-      title: relation.status === 'Revoked' ? 'Revoked relation' : 'Directed relation',
-      subtitle: relation.status,
-      x: relationX,
-      y: relationYs[index] ?? PAD_TOP + index * ROW,
-      kind: 'relation',
-      accent: '#525ba3',
-    }));
+    const relationNodes: MapNode[] = visibleRelations.map((relation, index) => {
+      const source = knowledgeById.get(relation.sourceItemId);
+      const target = knowledgeById.get(relation.targetItemId);
+      const revoked = relation.status.toLowerCase() === 'revoked';
+      return {
+        id: relation.id,
+        key: relation.relationTypeCode,
+        title: humanizeKey(relation.relationTypeCode),
+        subtitle: `${source?.key ?? '…'} → ${target?.key ?? '…'}${revoked ? ' · revoked' : ''}`,
+        x: relationX,
+        y: relationYs[index] ?? PAD_TOP + index * ROW,
+        kind: 'relation' as const,
+        accent: '#525ba3',
+      };
+    });
     const relationNodeById = new Map(relationNodes.map((node) => [node.id, node]));
 
     const linkedKnowledgeY = (workId: string) => {
@@ -310,11 +320,13 @@ export function PlanMapPage() {
       for (const item of items) {
         const preferred = linkedKnowledgeY(item.id);
         const y = preferred == null ? workCursor : Math.max(workCursor, preferred);
+        const description = item.description?.trim().replace(/\s+/g, ' ') ?? '';
         workNodes.push({
           id: item.id,
           key: item.key,
           title: item.title,
-          subtitle: `report ${item.reportedState} · verify ${item.verificationState}`,
+          subtitle: description || `report ${item.reportedState} · verify ${item.verificationState}`,
+          detail: description || undefined,
           x: workX,
           y,
           kind: 'work',
@@ -496,12 +508,6 @@ export function PlanMapPage() {
       ? layout.visibleRelations.find((item) => item.id === selection.id)
       : workItems.find((item) => item.id === selection?.id);
   const activeSelection = selectedRecord ? selection : null;
-  const knowledgeParent = selection?.kind === 'knowledge'
-    ? (() => {
-        const parentId = outlineNodes.find((node) => node.itemId === selection.id)?.parentItemId;
-        return parentId ? knowledge.find((item) => item.id === parentId) ?? null : null;
-      })()
-    : null;
 
   useEffect(() => {
     if (!selectedRecord) return;
@@ -537,8 +543,8 @@ export function PlanMapPage() {
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">Project planning diagram</p>
         <h2 className="font-display mt-2 text-2xl font-bold">Plan map: {project?.name ?? 'current project'}</h2>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
-          Knowledge is laid out as an outline tree (depth left → right). Select a card to read its details in the inspector beside the map while the neighborhood stays focused.
-          Drag cards to clear crossings. Layout changes stay in this browser session only.
+          Knowledge is laid out as an outline tree, left to right. Each card shows the start of its description. Click a card to read the full description, the current revision, and the items around it.
+          Drag a card when a line crosses it. Layout changes stay in this browser session only.
         </p>
         {!live && <p className="mt-3 text-xs text-amber-800">Preview mode has no persisted plan. Connect a live tenant to display its records.</p>}
         {outlineError ? (
@@ -615,8 +621,8 @@ export function PlanMapPage() {
             {knowledge.length} knowledge · {layout.visibleRelations.length} relations · {milestones.length} milestones · {workItems.length} work
             <span className="ml-2">
               {fullscreen
-                ? 'Fullscreen · Esc to exit · select a card for details beside the map.'
-                : 'Drag cards to rearrange · select a card to read its details beside the map.'}
+                ? 'Fullscreen · Esc to exit · click a card to read its description.'
+                : 'Click a card to read its description · drag a card to move it.'}
             </span>
           </span>
           <div className="ml-auto flex flex-wrap items-center gap-1" role="group" aria-label="Map view controls">
@@ -810,112 +816,11 @@ export function PlanMapPage() {
           aria-live="polite"
           aria-label={selectedRecord ? 'Selected record details' : 'How to read this map'}
         >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--signal)]">
-                {selection?.kind === 'knowledge' ? 'Knowledge' : selection?.kind === 'relation' ? 'Relation' : selection?.kind === 'work' ? 'Work' : 'Inspector'}
-              </p>
-              <h3 className="font-display mt-1 text-lg font-bold leading-snug">
-                {selectedRecord
-                  ? ('title' in selectedRecord ? selectedRecord.title : 'Directed relation')
-                  : 'How to read this map'}
-              </h3>
-            </div>
-            {activeSelection && (
-              <button type="button" className="btn btn-ghost text-xs" onClick={() => setSelection(null)}>Clear</button>
-            )}
-          </div>
-
-          {selectedRecord ? (
-            <div className="mt-4 space-y-3 text-sm">
-              <p className="font-mono text-xs font-semibold text-[var(--muted)]">
-                {'key' in selectedRecord ? selectedRecord.key : selectedRecord.relationTypeCode}
-              </p>
-
-              {selection?.kind === 'knowledge' && (
-                <>
-                  <div className="flex flex-wrap gap-2 text-[11px] text-[var(--muted)]">
-                    <span className="rounded-md border border-[var(--line)] px-2 py-0.5">{(selectedRecord as KnowledgeItem).typeId}</span>
-                    <span className="rounded-md border border-[var(--line)] px-2 py-0.5">r{(selectedRecord as KnowledgeItem).currentRevisionNumber}</span>
-                    <span className="rounded-md border border-[var(--line)] px-2 py-0.5">Review {(selectedRecord as KnowledgeItem).reviewState}</span>
-                    <span className="rounded-md border border-[var(--line)] px-2 py-0.5">Verify {(selectedRecord as KnowledgeItem).verificationState}</span>
-                  </div>
-                  <div>
-                    <h4 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Details</h4>
-                    {(selectedRecord as KnowledgeItem).description?.trim() ? (
-                      <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[var(--ink)]">
-                        {(selectedRecord as KnowledgeItem).description}
-                      </p>
-                    ) : (
-                      <p className="mt-1 italic text-[var(--muted)]">No details recorded on this item.</p>
-                    )}
-                  </div>
-                  {knowledgeParent && (
-                    <p className="text-xs text-[var(--muted)]">
-                      Outline parent: <span className="font-semibold text-[var(--ink)]">{knowledgeParent.key}</span>
-                      {' — '}{knowledgeParent.title}
-                    </p>
-                  )}
-                </>
-              )}
-
-              {selection?.kind === 'relation' && (
-                <p className="leading-relaxed">
-                  <span className="font-semibold">
-                    {knowledge.find((item) => item.id === (selectedRecord as Relationship).sourceItemId)?.key ?? 'Unknown'}
-                  </span>
-                  {' '}
-                  <span className="text-[var(--muted)]">{(selectedRecord as Relationship).relationTypeCode}</span>
-                  {' '}
-                  <span className="font-semibold">
-                    {knowledge.find((item) => item.id === (selectedRecord as Relationship).targetItemId)?.key ?? 'Unknown'}
-                  </span>
-                  <span className="mt-1 block text-xs text-[var(--muted)]">{(selectedRecord as Relationship).status}</span>
-                </p>
-              )}
-
-              {selection?.kind === 'work' && (
-                <>
-                  <div className="flex flex-wrap gap-2 text-[11px] text-[var(--muted)]">
-                    <span className="rounded-md border border-[var(--line)] px-2 py-0.5">Planned {(selectedRecord as WorkItem).plannedState}</span>
-                    <span className="rounded-md border border-[var(--line)] px-2 py-0.5">Reported {(selectedRecord as WorkItem).reportedState}</span>
-                    <span className="rounded-md border border-[var(--line)] px-2 py-0.5">Verified {(selectedRecord as WorkItem).verificationState}</span>
-                    <span className="rounded-md border border-[var(--line)] px-2 py-0.5">Approved {(selectedRecord as WorkItem).approvalState}</span>
-                  </div>
-                  <div>
-                    <h4 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Details</h4>
-                    <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[var(--ink)]">
-                      {(selectedRecord as WorkItem).description || 'No description recorded.'}
-                    </p>
-                  </div>
-                </>
-              )}
-
-              <StateBadge
-                value={
-                  selection?.kind === 'relation'
-                    ? (selectedRecord as Relationship).status
-                    : selection?.kind === 'work'
-                      ? (selectedRecord as WorkItem).approvalState
-                      : (selectedRecord as KnowledgeItem).state
-                }
-              />
-              <p className="pt-1 text-xs text-[var(--muted)]">
-                Need revisions or approval actions?{' '}
-                <Link
-                  className="font-semibold text-[var(--signal)] hover:underline"
-                  to={selection?.kind === 'knowledge' ? '/knowledge' : selection?.kind === 'relation' ? '/relations' : '/work'}
-                >
-                  Open {selection?.kind} page
-                </Link>
-              </p>
-            </div>
-          ) : (
-            <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">
-              Select any card to keep its details here while you read the graph.
-              Outline edges show structure; teal paths are semantic relations; violet pins are governed Work links.
-            </p>
-          )}
+          <MapInspector
+            selection={activeSelection}
+            onSelect={setSelection}
+            onClear={() => setSelection(null)}
+          />
         </aside>
         </div>
       </section>

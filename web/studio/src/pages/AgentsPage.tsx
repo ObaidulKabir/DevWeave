@@ -8,6 +8,7 @@ import { slugifyKey } from '../lib/apps';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { agentConnectionPaste } from '../lib/agentConnection';
+import { projectRelation } from '../lib/agentRelation';
 import { ApiError, apiFetch, publicApiOrigin } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import type {
@@ -122,13 +123,6 @@ function Disclosure({ title, hint, children }: { title: string; hint?: string; c
   );
 }
 
-function agentRole(email: string): string | null {
-  if (email.includes('-planning@')) return 'Planning';
-  if (email.includes('-execution@')) return 'Execution';
-  if (email.includes('-combined@')) return 'Solo';
-  return null;
-}
-
 export function AgentsPage() {
   const { principalId } = useAuth();
   const { tenantId, live, projects, project, setProjectId, members, runtimes, refresh } = useWorkspace();
@@ -154,6 +148,7 @@ export function AgentsPage() {
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+  const [showDetails, setShowDetails] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [keyForm, setKeyForm] = useState({ label: 'mcp-runtime', expires: '' });
   const [grantForm, setGrantForm] = useState({
@@ -256,9 +251,19 @@ export function AgentsPage() {
     [enriched],
   );
 
-  const visible = useMemo(() => {
+  const related = useMemo(
+    () =>
+      enriched.flatMap((record) => {
+        const relation = projectRelation(record.grants, project?.id);
+        return relation ? [{ record, relation }] : [];
+      }),
+    [enriched, project?.id],
+  );
+
+  const shownRelated = useMemo(() => {
+    if (!showDetails) return related;
     const term = search.trim().toLowerCase();
-    return enriched.filter((record) => {
+    return related.filter(({ record }) => {
       if (term && !record.agent.email.toLowerCase().includes(term) && !record.agent.id.includes(term)) return false;
       const activeKeys = record.credentials.filter((c) => credentialState(c) === 'Active').length;
       const offboarded = !record.agent.isActive || record.membership?.status === 'Revoked';
@@ -273,9 +278,10 @@ export function AgentsPage() {
           return true;
       }
     });
-  }, [enriched, search, filter]);
+  }, [related, showDetails, search, filter]);
 
-  const selected = enriched.find((record) => record.agent.id === selectedId) ?? enriched[0];
+  const selected = enriched.find((record) => record.agent.id === selectedId) ?? related[0]?.record ?? enriched[0];
+  const selectedRelation = selected ? projectRelation(selected.grants, project?.id) : null;
   const selectedRuntimes = selected ? runtimes.filter((runtime) => runtime.principalId === selected.agent.id) : [];
   const selectedLeases = leases.filter((lease) => selectedRuntimes.some((runtime) => runtime.id === lease.runtimeId));
 
@@ -723,7 +729,7 @@ export function AgentsPage() {
 
       {/* The secret normally shows inside the key list it belongs to; fall back to the top of the page
           when a different agent is selected so it can never be missed. */}
-      {issued && issued.agentId !== selected?.agent.id ? issuedSecretPanel : null}
+      {issued ? issuedSecretPanel : null}
 
       {pendingGrants.length > 0 ? (
         <Panel title="Needs your approval" subtitle="Proposed grants have no effect until a tenant Owner approves them.">
@@ -753,8 +759,17 @@ export function AgentsPage() {
         </Panel>
       ) : null}
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-        <Panel title="Agents" subtitle={enriched.length === 0 ? 'None yet' : `${visible.length} shown`}>
+      <div className={`grid gap-6 ${showDetails ? 'xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]' : ''}`}>
+        <Panel
+          title="Agents on this application"
+          subtitle={project ? project.name : 'Choose an application'}
+          actions={
+            <button type="button" className="btn btn-ghost text-xs" onClick={() => setShowDetails((open) => !open)}>
+              {showDetails ? 'Hide details' : 'Details'}
+            </button>
+          }
+        >
+          {showDetails ? (
           <details className="border-b border-[var(--line)]">
             <summary className="cursor-pointer px-5 py-3 text-sm font-semibold text-[var(--muted)]">Search and filter</summary>
             <div className="space-y-2 px-5 pb-4">
@@ -787,19 +802,13 @@ export function AgentsPage() {
               </div>
             </div>
           </details>
+          ) : null}
 
-          {visible.length === 0 ? (
-            <EmptyState label={enriched.length === 0 ? 'No agents registered yet.' : 'No agents match this filter.'} />
+          {shownRelated.length === 0 ? (
+            <EmptyState label={related.length === 0 ? 'No agents on this application yet.' : 'No agents match this filter.'} />
           ) : (
-            <ul className="max-h-[36rem] divide-y divide-[var(--line)] overflow-y-auto">
-              {visible.map((record) => {
-                const activeKeys = record.credentials.filter((c) => credentialState(c) === 'Active').length;
-                const approved = record.grants.some((g) => grantState(g) === 'Approved');
-                const pending = record.grants.some((g) => g.status === 'Proposed');
-                const online = runtimes.some((r) => r.principalId === record.agent.id && r.status === 'Connected');
-                const offboarded = !record.agent.isActive || record.membership?.status === 'Revoked';
-                const role = agentRole(record.agent.email);
-                const status = offboarded ? 'Offboarded' : online ? 'Online' : pending ? 'Needs approval' : activeKeys > 0 && approved ? 'Ready' : activeKeys === 0 ? 'Needs a key' : 'Needs access';
+            <ul className="divide-y divide-[var(--line)]">
+              {shownRelated.map(({ record, relation }) => {
                 const active = record.agent.id === selected?.agent.id;
                 return (
                   <li key={record.agent.id}>
@@ -807,13 +816,10 @@ export function AgentsPage() {
                       type="button"
                       onClick={() => setSelectedId(record.agent.id)}
                       aria-current={active ? 'true' : undefined}
-                      className={`w-full px-5 py-3 text-left transition hover:bg-white/70 ${active ? 'bg-teal-50/70' : ''}`}
+                      className={`flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-white/70 ${active ? 'bg-teal-50/70' : ''}`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-sm font-semibold text-[var(--ink)]">{role ?? record.agent.email}</p>
-                        <span className={`shrink-0 text-[11px] font-semibold ${online ? 'text-emerald-700' : pending ? 'text-amber-800' : 'text-[var(--muted)]'}`}>{status}</span>
-                      </div>
-                      {role ? <p className="mt-0.5 truncate text-xs text-[var(--muted)]">{record.agent.email}</p> : null}
+                      <span className="truncate text-sm font-semibold text-[var(--ink)]">{record.agent.email}</span>
+                      <span className="shrink-0 text-xs font-semibold text-[var(--muted)]">{relation}</span>
                     </button>
                   </li>
                 );
@@ -822,7 +828,7 @@ export function AgentsPage() {
           )}
         </Panel>
 
-        {!selected ? (
+        {showDetails ? !selected ? (
           <Panel title="Agent details">
             <EmptyState label="Register an agent to manage its access." />
           </Panel>
@@ -830,8 +836,9 @@ export function AgentsPage() {
           <section className="panel overflow-hidden rounded-2xl">
             <header className="border-b border-[var(--line)] px-5 py-4">
               <h2 className="font-display truncate text-xl font-bold tracking-tight">
-                {agentRole(selected.agent.email) ?? selected.agent.email}
+                {selectedRelation ?? selected.agent.email}
               </h2>
+              {selectedRelation ? <p className="mt-1 truncate text-sm text-[var(--muted)]">{selected.agent.email}</p> : null}
               <p className="mt-1 text-sm text-[var(--muted)]">
                 {selectedRuntimes.some((runtime) => runtime.status === 'Connected')
                   ? 'Online in this application.'
@@ -854,8 +861,6 @@ export function AgentsPage() {
                 projectName={project?.name}
                 live={live}
               />
-              {issued && issued.agentId === selected.agent.id ? issuedSecretPanel : null}
-
               <Disclosure
                 title="Access grants"
                 hint={`${selected.grants.filter((grant) => grantState(grant) === 'Approved').length} approved`}
@@ -1165,7 +1170,7 @@ POST ${publicApiOrigin()}/tenants/${tenantId ?? '{tenantId}'}/projects/${project
               </Disclosure>
             </div>
           </section>
-        )}
+        ) : null}
       </div>
 
       <ConfirmDialog

@@ -7,6 +7,7 @@ using DevWeave.Application.Lifecycle;
 using DevWeave.Application.Planning;
 using DevWeave.Application.Schema;
 using DevWeave.Application.Specifications;
+using DevWeave.Application.Versioning;
 using DevWeave.Contracts.Planning.V1;
 using DevWeave.Domain.Specifications;
 using DevWeave.Contracts.Planned.V1;
@@ -180,7 +181,8 @@ public sealed class McpServer
         serverInfo = new
         {
             name = "DevWeave-Coordination-Plane",
-            version = "1.4.0"
+            // The DevWeave build version (docs/version-policy.md); the protocol version above stays fixed.
+            version = DevWeaveBuild.Version
         },
         // Agent-facing Foundation MVP constraints (TEN/GOV/ART/EXP). Keep tools/list descriptions aligned.
         instructions =

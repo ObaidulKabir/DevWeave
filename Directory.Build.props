@@ -29,4 +29,32 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
+  <!--
+    The DevWeave version, MAJOR.MINOR.BUILD (docs/version-policy.md). MAJOR.MINOR comes from the VERSION file,
+    which a person changes. BUILD is the number of commits on main's first-parent line, so every merge to main
+    raises it and rebuilding the same commit gives the same number. Docker builds have no .git: they pass the
+    whole version as DevWeaveVersion and the commit as SourceRevisionId (the deploy computes both on the server).
+    Without git or an override the version ends in -dev. Every product assembly carries it; test projects do not.
+  -->
+  <PropertyGroup>
+    <DevWeaveBaseVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</DevWeaveBaseVersion>
+  </PropertyGroup>
+
+  <Target Name="SetDevWeaveVersion" BeforeTargets="GetAssemblyVersion" Condition="!$(MSBuildProjectName.EndsWith('.Tests'))">
+    <Exec Condition="'$(DevWeaveVersion)' == ''"
+          Command="git rev-list --count --first-parent HEAD"
+          WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" EchoOff="true"
+          StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_DevWeaveCommitCount" />
+      <Output TaskParameter="ExitCode" PropertyName="_DevWeaveGitExitCode" />
+    </Exec>
+    <PropertyGroup>
+      <_DevWeaveResolvedVersion>$(DevWeaveVersion)</_DevWeaveResolvedVersion>
+      <_DevWeaveResolvedVersion Condition="'$(_DevWeaveResolvedVersion)' == '' and '$(_DevWeaveGitExitCode)' == '0'">$(DevWeaveBaseVersion).$(_DevWeaveCommitCount.Trim())</_DevWeaveResolvedVersion>
+      <_DevWeaveResolvedVersion Condition="'$(_DevWeaveResolvedVersion)' == ''">$(DevWeaveBaseVersion).0-dev</_DevWeaveResolvedVersion>
+      <Version>$(_DevWeaveResolvedVersion)</Version>
+    </PropertyGroup>
+  </Target>
+
 </Project>

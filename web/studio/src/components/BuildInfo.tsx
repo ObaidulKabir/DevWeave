@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { formatWhen } from '../lib/format';
 import { useWorkspace } from '../workspace/WorkspaceContext';
+import { studioCommit } from './VersionTag';
 
 type ApiVersion = { service: string; version: string; commit?: string | null; startedAt?: string | null };
 
 /**
- * Which build this Studio and the API are, so an owner can check what is deployed before re-testing
- * something that was reported as fixed. The API part needs a signed-in session.
+ * Which DevWeave build this Studio and the API are, so an owner can check what is deployed before re-testing
+ * something that was reported as fixed. Both come from one build, so a different API version means the page is
+ * older or newer than the server. The API part needs a signed-in session.
  */
 export function BuildInfo() {
   const { live } = useWorkspace();
@@ -31,23 +33,23 @@ export function BuildInfo() {
     };
   }, [live]);
 
-  const studioCommit = __STUDIO_COMMIT__ === 'unknown' ? 'no commit recorded' : __STUDIO_COMMIT__;
+  const commit = studioCommit() ?? 'no commit recorded';
+  const apiKnown = typeof api === 'object' && api !== null;
+  const mismatch = apiKnown && api.version !== __DEVWEAVE_VERSION__;
 
   return (
     <div
       className="rounded-xl border border-[var(--line)] bg-white p-3 text-[10px] leading-relaxed text-[var(--muted)]"
       aria-label="Build information"
     >
-      <p className="font-semibold text-[var(--ink-soft)]">Build</p>
-      <p className="mt-1 font-mono" title={`Built ${__STUDIO_BUILT_AT__}`}>
-        Studio {__STUDIO_VERSION__} · {studioCommit}
+      <p className="font-semibold text-[var(--ink-soft)]">DevWeave {__DEVWEAVE_VERSION__}</p>
+      <p className="mt-1 font-mono" title={`Built ${__DEVWEAVE_BUILT_AT__}`}>
+        Studio · {commit}
       </p>
       <p
         className="break-all font-mono"
         title={
-          typeof api === 'object' && api
-            ? `${api.commit ?? 'no commit recorded'}${api.startedAt ? ` · started ${formatWhen(api.startedAt)}` : ''}`
-            : undefined
+          apiKnown ? `${api.commit ?? 'no commit recorded'}${api.startedAt ? ` · started ${formatWhen(api.startedAt)}` : ''}` : undefined
         }
       >
         {api === null
@@ -56,6 +58,11 @@ export function BuildInfo() {
             ? 'API · version unavailable'
             : `API ${api.version} · ${api.commit ? api.commit.slice(0, 7) : 'no commit recorded'}`}
       </p>
+      {mismatch ? (
+        <p className="mt-1 text-amber-800" role="status">
+          This page and the API are different builds. Reload the page; if it stays, the deploy did not finish.
+        </p>
+      ) : null}
     </div>
   );
 }

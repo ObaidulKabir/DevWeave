@@ -100,7 +100,9 @@ public sealed class McpCoordinationIntegrationTests : IClassFixture<IdentityTest
         Assert.False(initEnvelope.RootElement.TryGetProperty("error", out var initError) &&
                      initError.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined);
         var initResult = initEnvelope.RootElement.GetProperty("result");
-        Assert.Equal("1.4.0", initResult.GetProperty("serverInfo").GetProperty("version").GetString());
+        // serverInfo.version is the DevWeave build version, MAJOR.MINOR.BUILD (docs/version-policy.md).
+        Assert.Equal(DevWeave.Application.Versioning.DevWeaveBuild.Version, initResult.GetProperty("serverInfo").GetProperty("version").GetString());
+        Assert.Matches(@"^\d+\.\d+\.\d+(-dev)?$", initResult.GetProperty("serverInfo").GetProperty("version").GetString());
         var instructions = initResult.GetProperty("instructions").GetString();
         Assert.Contains("classification ceiling", instructions, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("checksum", instructions, StringComparison.OrdinalIgnoreCase);

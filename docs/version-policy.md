@@ -38,9 +38,43 @@ is already in the tree stays. It is not a reason to add the next case.
    feel complete. It waits for its version.
 4. A waiver needs an owner, a reason, and an expiry, in
    `docs/mvp-evidence-register.md`. EXP-004 stays waived until 2027-06-01.
-5. Server version stays `1.4.0` for this MVP. MCP `initialize` accepts protocol
-   version `2026-07-28` only. A new protocol version is a new version decision,
-   not a drive-by change.
+5. Every build carries one DevWeave version number, set as described in
+   "Version numbers" below; the MCP server reports it as `serverInfo.version`.
+   MCP `initialize` accepts protocol version `2026-07-28` only. A new protocol
+   version is a new version decision, not a drive-by change.
+
+## Version numbers
+
+Every DevWeave build has one version, `MAJOR.MINOR.BUILD`, for example
+`1.4.84`. The API, the workers, Studio and the MCP server all report the same
+number, so an owner can tell at a glance which build is running.
+
+- **BUILD** is the number of commits on `main`'s first-parent line
+  (`git rev-list --count --first-parent HEAD`). Every merge or push to `main`
+  raises it by one, so every deployed build has a higher number than the one
+  before it. Rebuilding the same commit gives the same number, and the commit
+  is shown beside it.
+- **MAJOR.MINOR** is in the `VERSION` file at the repository root. A person
+  changes it, in the pull request that records a version's close checklist
+  (see "How a version moves"), never as a drive-by change. BUILD keeps
+  counting across that change.
+- A build without git and without a version passed in (for example a local
+  Docker build that did not set `DEVWEAVE_VERSION`) reports `MAJOR.MINOR.0-dev`.
+  Such a build is never deployed.
+
+Where it comes from:
+
+| Build | How the version is set |
+| --- | --- |
+| `dotnet build` / `dotnet run` | `Directory.Build.props` reads `VERSION` and counts commits with git |
+| Studio dev server and `npm run build` | `web/studio/build-info.mjs` does the same |
+| Production deploy | `.github/workflows/ci.yml` computes `DEVWEAVE_VERSION` and `BUILD_COMMIT` in the server's checkout; `docker compose` passes both into every image |
+| Local `docker compose --build` | Set `DEVWEAVE_VERSION` and `BUILD_COMMIT` first (commands in the header of `docker-compose.yml`) |
+
+Where it is shown: the landing page footer (no sign-in needed), the build
+panel in Studio's sidebar (Studio's and the API's version side by side, with a
+warning when they differ), `GET /version` (signed in) and the MCP
+`initialize` result (`serverInfo.version`).
 
 ## Version map
 

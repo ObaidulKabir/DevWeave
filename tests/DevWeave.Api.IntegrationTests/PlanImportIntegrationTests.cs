@@ -1316,6 +1316,120 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
     }
 
     [Fact]
+    public async Task The_DevWeave_assistant_answers_with_the_items_neighbourhood_but_never_sees_content_above_its_limit()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+        var s = Guid.NewGuid().ToString("N")[..8];
+        object Item(string @ref, string key, string summary, string? title = null) => new
+        {
+            @ref, key = $"{key}-{s}", title = title ?? summary, typeId = "doc.note", schemaVersion = "1.0", classification = "Internal",
+            representationKind = "Text", content = $$"""{"summary":"{{summary}}"}""", reason = "Design the shop",
+        };
+        using var plan = await CallToolAsync(agent, url, 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = new
+            {
+                idempotencyKey = $"neighbourhood-{s}",
+                requireEmptyProject = true,
+                knowledge = new[]
+                {
+                    Item("shop", "SHOP", "Cake shop online ordering"),
+                    Item("req", "PAY", "Checkout first, refunds later"),
+                    Item("delivery", "DELIVERY", "Delivery slots for collection"),
+                    Item("form", "FORM", "Card payment form"),
+                    Item("ledger", "LEDGER", "Each payment is a settled ledger entry"),
+                    Item("faq", "FAQ", "Customers ask how refunds work", title: "Help page"),
+                },
+                // Kept in an order the importer can attach: it places roots, then every other node by position.
+                outline = new object[]
+                {
+                    new { itemRef = "shop", parentRef = (string?)null, position = 0 },
+                    new { itemRef = "req", parentRef = "shop", position = 0 },
+                    new { itemRef = "form", parentRef = "req", position = 0 },
+                    new { itemRef = "faq", parentRef = "form", position = 0 },
+                    new { itemRef = "delivery", parentRef = "shop", position = 1 },
+                    new { itemRef = "ledger", parentRef = "shop", position = 2 },
+                },
+                relations = new object[] { new { sourceRef = "req", targetRef = "ledger", relationTypeCode = "depends_on" } },
+                milestones = Array.Empty<object>(),
+                workItems = new object[]
+                {
+                    new
+                    {
+                        @ref = "w1", key = $"W-{s}", title = "Build the card checkout", description = "Card form and confirmation email",
+                        milestoneRef = (string?)null, priority = "High", dependsOnRefs = Array.Empty<string>(),
+                    },
+                },
+                workLinks = new object[] { new { workItemRef = "w1", knowledgeRef = "req" } },
+            },
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+
+        var tenant = seed.Tenant.Id.Value;
+        var project = seed.Project.Id.Value;
+        Guid reqId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            reqId = (await db.KnowledgeItems.SingleAsync(i => i.ProjectId == seed.Project.Id && i.Key == $"PAY-{s}")).Id.Value;
+            var workspaceOwner = Membership.Invite(seed.Tenant.Id, seed.Owner.Id, MembershipRole.Owner);
+            workspaceOwner.Activate();
+            db.Add(workspaceOwner);
+            await db.SaveChangesAsync();
+        }
+
+        // A person relates the item to something Confidential, which the assistant (limited to Internal) must not see.
+        using var secretCreated = await owner.PostAsJsonAsync($"/tenants/{tenant}/projects/{project}/knowledge",
+            new CreateKnowledgeItemRequest($"SECRET-{s}", "Refund fraud rules", Classification.Confidential, RepresentationKind.Text,
+                "doc.note", "1.0", seed.Owner.Id.Value), JsonOptions);
+        var secretId = (await ReadOkAsync<JsonDocument>(secretCreated, HttpStatusCode.Created)).RootElement.GetProperty("id").GetGuid();
+        using (var secretRevision = await owner.PostAsJsonAsync($"/tenants/{tenant}/knowledge/{secretId}/revisions",
+                   new AddRevisionRequest(0, "1.0", """{"summary":"Block refunds above 500 for new accounts"}""", seed.Owner.Id.Value, "Fraud rules", null, null), JsonOptions))
+            Assert.Equal(HttpStatusCode.Created, secretRevision.StatusCode);
+        using (var related = await owner.PostAsJsonAsync($"/tenants/{tenant}/projects/{project}/relationships",
+                   new { sourceItemId = reqId, targetItemId = secretId, relationTypeCode = "references", createdBy = seed.Owner.Id.Value }, JsonOptions))
+            Assert.Equal(HttpStatusCode.Created, related.StatusCode);
+
+        using (var on = await owner.PutAsJsonAsync($"/tenants/{tenant}/assistant/settings", new
+               {
+                   enabled = true, maxClassification = "Internal", monthlyBudgetUsd = 5m, dailyLimitPerPersonUsd = (decimal?)null,
+                   atLimit = "Stop", requireSecondApprover = false,
+               }, JsonOptions))
+            Assert.Equal(HttpStatusCode.OK, on.StatusCode);
+
+        var itemPath = $"/tenants/{tenant}/knowledge/{reqId}/questions";
+        using var asked = await owner.PostAsJsonAsync(itemPath, new { text = "Why do refunds wait, and what does that depend on?" }, JsonOptions);
+        var questionId = (await ReadOkAsync<JsonDocument>(asked, HttpStatusCode.Created)).RootElement.GetProperty("id").GetGuid();
+
+        var model = _factory.Services.GetRequiredService<FakeAssistantModel>();
+        model.Reset();
+        model.NextText = "Refunds wait because they depend on LEDGER: a refund reverses a settled ledger entry.";
+        using (var answered = await owner.PostAsync($"{itemPath}/{questionId}/assistant-answer", null))
+            Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+
+        var sent = Assert.Single(model.LastRequest!.Messages).Text;
+        Assert.Contains("Checkout first, refunds later", sent, StringComparison.Ordinal);       // the item itself
+        Assert.Contains("Part of SHOP-", sent, StringComparison.Ordinal);                         // its parent
+        Assert.Contains("Cake shop online ordering", sent, StringComparison.Ordinal);
+        Assert.Contains("Broken down into FORM-", sent, StringComparison.Ordinal);                // its child
+        Assert.Contains("Card payment form", sent, StringComparison.Ordinal);
+        Assert.Contains($"DELIVERY-{s}", sent, StringComparison.Ordinal);                         // a sibling, by name
+        Assert.Contains("This item depends on LEDGER-", sent, StringComparison.Ordinal);          // a related item
+        Assert.Contains("Each payment is a settled ledger entry", sent, StringComparison.Ordinal);
+        Assert.Contains("Build the card checkout", sent, StringComparison.Ordinal);               // linked work
+        Assert.Contains("## Other items that mention", sent, StringComparison.Ordinal);           // found by search,
+        Assert.Contains("Customers ask how refunds work", sent, StringComparison.Ordinal);        // though not nearby
+        Assert.DoesNotContain("Refund fraud rules", sent, StringComparison.Ordinal);              // above the limit
+        Assert.DoesNotContain("Block refunds above 500", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain($"SECRET-{s}", sent, StringComparison.Ordinal);
+        Assert.Contains("1 connected item(s) are above the classification limit", sent, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Changing_a_requirement_leaves_the_work_link_on_the_previous_revision()
     {
         var seed = await SeedAsync(planning: true, execution: false);

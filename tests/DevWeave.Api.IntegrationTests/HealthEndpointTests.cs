@@ -51,7 +51,8 @@ public sealed class HealthEndpointTests : IClassFixture<WebApplicationFactory<Pr
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var doc = await System.Text.Json.JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
         Assert.Equal("devweave-api", doc.RootElement.GetProperty("service").GetString());
-        Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("version").GetString()));
+        // The DevWeave build version (docs/version-policy.md), the same the MCP server reports.
+        Assert.Equal(DevWeave.Application.Versioning.DevWeaveBuild.Version, doc.RootElement.GetProperty("version").GetString());
         Assert.True(doc.RootElement.TryGetProperty("startedAt", out _));
 
         using var anonymous = new HttpRequestMessage(HttpMethod.Get, "/version");

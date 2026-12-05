@@ -11,9 +11,9 @@ const apiTarget = proxyTarget();
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   define: {
-    __STUDIO_VERSION__: JSON.stringify(build.version),
-    __STUDIO_COMMIT__: JSON.stringify(build.commit),
-    __STUDIO_BUILT_AT__: JSON.stringify(build.builtAt),
+    __DEVWEAVE_VERSION__: JSON.stringify(build.version),
+    __DEVWEAVE_COMMIT__: JSON.stringify(build.commit),
+    __DEVWEAVE_BUILT_AT__: JSON.stringify(build.builtAt),
   },
   server: {
     host: '127.0.0.1',

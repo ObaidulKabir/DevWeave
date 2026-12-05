@@ -1,9 +1,9 @@
 /// <reference types="vite/client" />
 
-/** Baked in at build time by vite.config.ts (see build-info.mjs). */
-declare const __STUDIO_VERSION__: string;
-declare const __STUDIO_COMMIT__: string;
-declare const __STUDIO_BUILT_AT__: string;
+/** Baked in at build time by vite.config.ts (see build-info.mjs): the DevWeave version, commit and build time. */
+declare const __DEVWEAVE_VERSION__: string;
+declare const __DEVWEAVE_COMMIT__: string;
+declare const __DEVWEAVE_BUILT_AT__: string;
 
 interface ImportMetaEnv {
   readonly VITE_API_BASE_URL?: string;

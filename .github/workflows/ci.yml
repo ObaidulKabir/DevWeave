@@ -127,6 +127,13 @@ jobs:
             docker builder prune -af || true
             echo "Disk after cleanup:"
             df -h /
+            # One DevWeave version per build (docs/version-policy.md): MAJOR.MINOR from VERSION plus the number of
+            # commits on main's first-parent line, so every merge to main raises it and the same commit always gets
+            # the same number. docker compose passes it and the commit into every image.
+            if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then git fetch --unshallow; fi
+            export BUILD_COMMIT="$(git rev-parse --short HEAD)"
+            export DEVWEAVE_VERSION="$(tr -d '[:space:]' < VERSION).$(git rev-list --count --first-parent HEAD)"
+            echo "Building DevWeave ${DEVWEAVE_VERSION} (${BUILD_COMMIT})"
             # One service at a time. Publishing api and workers together filled the disk.
             docker compose -f docker-compose.yml --profile=app build api
             docker compose -f docker-compose.yml --profile=app build workers

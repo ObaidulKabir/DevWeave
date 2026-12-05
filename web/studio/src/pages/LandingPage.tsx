@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { BrandMark } from '../components/BrandMark';
+import { VersionTag } from '../components/VersionTag';
 
 export function LandingPage() {
   return (
@@ -43,6 +44,10 @@ export function LandingPage() {
           Registration creates the tenant and Owner immediately. Email confirmation is not part of this step.
         </p>
       </main>
+
+      <footer className="mx-auto max-w-6xl px-6 pb-6">
+        <VersionTag />
+      </footer>
     </div>
   );
 }

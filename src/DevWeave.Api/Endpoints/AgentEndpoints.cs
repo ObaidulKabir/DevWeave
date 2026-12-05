@@ -194,7 +194,7 @@ public static class AgentEndpoints
                     new ProjectId(request.ProjectId),
                     capabilities,
                     request.ClassificationCeiling,
-                    string.IsNullOrWhiteSpace(request.Label) ? AgentPresets.DefaultLabel(request.Preset) : request.Label.Trim(),
+                    request.Label?.Trim() ?? string.Empty,
                     request.ExpiresAt),
                 ct);
 

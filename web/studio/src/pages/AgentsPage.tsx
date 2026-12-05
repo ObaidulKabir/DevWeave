@@ -8,6 +8,7 @@ import { slugifyKey } from '../lib/apps';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { agentAliasMaxLength, agentListLabel } from '../lib/agentAlias';
+import { agentKeyTitle, defaultKeyLabel } from '../lib/agentKeyLabel';
 import { agentConnectionPaste } from '../lib/agentConnection';
 import { projectRelation } from '../lib/agentRelation';
 import { ApiError, apiFetch, publicApiOrigin } from '../lib/api';
@@ -192,9 +193,10 @@ export function AgentsPage() {
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+  const [grantProjectFilter, setGrantProjectFilter] = useState('current');
   const [showDetails, setShowDetails] = useState(false);
   const [newEmail, setNewEmail] = useState('');
-  const [keyForm, setKeyForm] = useState({ label: 'mcp-runtime', expires: '' });
+  const [keyForm, setKeyForm] = useState({ label: '', expires: '' });
   const [grantForm, setGrantForm] = useState({
     scope: 'project',
     capability: 'ReadKnowledge',
@@ -420,11 +422,14 @@ export function AgentsPage() {
     void act(async () => {
       const credential = await apiFetch<AgentCredentialIssued>(`${base}/agents/${selected.agent.id}/credentials`, {
         method: 'POST',
-        body: JSON.stringify({ label: keyForm.label.trim() || 'mcp-runtime', expiresAt: endOfDayIso(keyForm.expires) }),
+        body: JSON.stringify({
+          label: keyForm.label.trim() || defaultKeyLabel(selected.agent, 'runtime'),
+          expiresAt: endOfDayIso(keyForm.expires),
+        }),
       });
       setIssued(credential);
       setCopied(false);
-      setKeyForm({ label: 'mcp-runtime', expires: '' });
+      setKeyForm({ label: '', expires: '' });
     }, 'API key issued. Copy the secret now: it is shown only once.');
   }
 
@@ -435,7 +440,9 @@ export function AgentsPage() {
         method: 'POST',
         body: JSON.stringify({ actor: requireActor() }),
       });
-    }, verb === 'disable' ? `Key “${credential.label}” disabled. Enable it again at any time.` : `Key “${credential.label}” enabled.`);
+    }, verb === 'disable'
+      ? `Key “${agentKeyTitle(selected.agent, credential.label)}” disabled. Enable it again at any time.`
+      : `Key “${agentKeyTitle(selected.agent, credential.label)}” enabled.`);
   }
 
   function confirmRotate(credential: AgentCredential) {
@@ -443,7 +450,7 @@ export function AgentsPage() {
     const agentId = selected.agent.id;
     setConfirmation({
       title: 'Rotate API key?',
-      body: <>The key <strong>{credential.label}</strong> stops working immediately and a new secret is issued once. Update every runtime that uses it.</>,
+      body: <>The key <strong>{agentKeyTitle(selected.agent, credential.label)}</strong> stops working immediately and a new secret is issued once. Update every runtime that uses it.</>,
       confirmLabel: 'Rotate key',
       action: async () => {
         const rotated = await apiFetch<AgentCredentialIssued>(`${base}/agents/${agentId}/credentials/${credential.id}/rotate`, {
@@ -461,7 +468,7 @@ export function AgentsPage() {
     const agentId = selected.agent.id;
     setConfirmation({
       title: 'Revoke API key?',
-      body: <>Revoking <strong>{credential.label}</strong> is permanent. Runtimes using it lose access at their next token exchange.</>,
+      body: <>Revoking <strong>{agentKeyTitle(selected.agent, credential.label)}</strong> is permanent. Runtimes using it lose access at their next token exchange.</>,
       confirmLabel: 'Revoke key',
       danger: true,
       action: async () => {
@@ -932,6 +939,33 @@ export function AgentsPage() {
                 {selected.grants.length === 0 ? (
                   <p className="text-sm text-[var(--muted)]">No grants. The agent can authenticate but cannot read or do anything.</p>
                 ) : (
+                  <>
+                <label className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Application</span>
+                  <select
+                    className="field max-w-xs text-sm"
+                    aria-label="Filter grants by application"
+                    value={grantProjectFilter}
+                    onChange={(event) => setGrantProjectFilter(event.target.value)}
+                  >
+                    <option value="current">{project ? project.name : 'This application'}</option>
+                    <option value="all">All applications</option>
+                    {projects
+                      .filter((item) => item.id !== project?.id)
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>{item.name}</option>
+                      ))}
+                  </select>
+                </label>
+                {(() => {
+                  const scopeId = grantProjectFilter === 'current' ? project?.id : grantProjectFilter === 'all' ? undefined : grantProjectFilter;
+                  const shown = scopeId
+                    ? selected.grants.filter((grant) => !grant.projectId || grant.projectId === scopeId)
+                    : selected.grants;
+                  if (shown.length === 0) {
+                    return <p className="text-sm text-[var(--muted)]">No grants for this application.</p>;
+                  }
+                  return (
                   <div className="overflow-x-auto rounded-xl border border-[var(--line)]">
                     <table className="w-full min-w-[36rem] text-left text-sm">
                       <thead className="bg-slate-50 text-[11px] uppercase tracking-[0.1em] text-[var(--muted)]">
@@ -945,7 +979,7 @@ export function AgentsPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--line)]">
-                        {selected.grants.map((grant) => {
+                        {shown.map((grant) => {
                           const state = grantState(grant);
                           return (
                             <tr key={grant.id} className={state === 'Revoked' ? 'text-[var(--muted)]' : ''}>
@@ -979,6 +1013,9 @@ export function AgentsPage() {
                       </tbody>
                     </table>
                   </div>
+                  );
+                })()}
+                  </>
                 )}
 
                 <div className="flex flex-wrap gap-2 rounded-xl border border-[var(--line)] bg-[var(--mist)]/40 px-4 py-3">
@@ -1076,7 +1113,7 @@ export function AgentsPage() {
               </Disclosure>
 
               <Disclosure
-                title="API keys"
+                title={`API keys for ${agentListLabel(selected.agent)}`}
                 hint={`${selected.credentials.filter((credential) => credentialState(credential) === 'Active').length} active`}
               >
                 {selected.credentials.length === 0 ? (
@@ -1091,7 +1128,7 @@ export function AgentsPage() {
                           <li key={credential.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                             <div className="min-w-0">
                               <p className={`text-sm font-semibold ${state === 'Revoked' ? 'text-[var(--muted)] line-through' : 'text-[var(--ink)]'}`}>
-                                {credential.label}
+                                {agentKeyTitle(selected.agent, credential.label)}
                               </p>
                               <p className="mt-0.5 font-mono text-[11px] text-[var(--muted)]">
                                 {shortId(credential.id)} · created {formatWhen(credential.createdAt)}
@@ -1133,10 +1170,13 @@ export function AgentsPage() {
                     <input
                       className="field text-sm"
                       value={keyForm.label}
+                      placeholder={defaultKeyLabel(selected.agent, 'runtime')}
                       disabled={disabled}
                       onChange={(event) => setKeyForm((f) => ({ ...f, label: event.target.value }))}
-                      required
                     />
+                    <span className="block text-xs text-[var(--muted)]">
+                      Leave blank to name it {defaultKeyLabel(selected.agent, 'runtime')}.
+                    </span>
                   </label>
                   <label className="space-y-1">
                     <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Expires (optional)</span>

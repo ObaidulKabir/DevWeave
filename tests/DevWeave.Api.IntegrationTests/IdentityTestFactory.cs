@@ -114,6 +114,30 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
                 ["Auth:Oidc:Audience"] = TestOidcAudience,
                 ["Auth:SigningKey"] = TestAgentSigningKey,
                 ["Authorization:RequireTenantMembership"] = _enforceTenantMembership.ToString(),
+                // Pinned independently of appsettings.json: which provider is operationally primary/secondary in
+                // production (an ops decision - see docs/ops/devweave-assistant.md) must never change what the test
+                // suite asserts. Values match the shape tests were written against: Anthropic primary, OpenAI
+                // secondary, both priced from 2026-12-01.
+                ["Assistant:Provider"] = "anthropic",
+                ["Assistant:Model"] = "claude-sonnet-5",
+                ["Assistant:Secondary:Provider"] = "openai",
+                ["Assistant:Secondary:Model"] = "gpt-4o-mini",
+                ["Assistant:RateCards:0:Provider"] = "anthropic",
+                ["Assistant:RateCards:0:Model"] = "claude-sonnet-5",
+                ["Assistant:RateCards:0:EffectiveFrom"] = "2026-12-01T00:00:00Z",
+                ["Assistant:RateCards:0:InputPerMillion"] = "2.00",
+                ["Assistant:RateCards:0:OutputPerMillion"] = "10.00",
+                ["Assistant:RateCards:0:CacheWritePerMillion"] = "2.50",
+                ["Assistant:RateCards:0:CacheReadPerMillion"] = "0.20",
+                ["Assistant:RateCards:1:Provider"] = "openai",
+                ["Assistant:RateCards:1:Model"] = "gpt-4o-mini",
+                ["Assistant:RateCards:1:EffectiveFrom"] = "2026-12-01T00:00:00Z",
+                ["Assistant:RateCards:1:InputPerMillion"] = "0.15",
+                ["Assistant:RateCards:1:OutputPerMillion"] = "0.60",
+                ["Assistant:RateCards:1:CacheWritePerMillion"] = "0.15",
+                ["Assistant:RateCards:1:CacheReadPerMillion"] = "0.075",
+                ["Assistant:Margins:0:EffectiveFrom"] = "2026-12-01T00:00:00Z",
+                ["Assistant:Margins:0:Rate"] = "0.10",
             });
         });
 
@@ -156,6 +180,14 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
 
             services.AddSingleton<IObjectStorage, InMemoryObjectStorage>();
             services.AddSingleton<IQuarantineStore, InMemoryQuarantineStore>();
+
+            // Never call the real model provider from tests.
+            // Both fakes are composed behind a real FallbackAssistantModel, so a test that makes the primary throw
+            // exercises the exact same failover path the live API wiring uses, and can assert on the secondary fake.
+            services.AddSingleton<FakeAssistantModel>();
+            services.AddSingleton<FakeSecondaryAssistantModel>();
+            services.AddSingleton<DevWeave.Application.Assistant.IAssistantModel>(sp => new DevWeave.Application.Assistant.FallbackAssistantModel(
+                sp.GetRequiredService<FakeAssistantModel>(), sp.GetRequiredService<FakeSecondaryAssistantModel>()));
         });
     }
 

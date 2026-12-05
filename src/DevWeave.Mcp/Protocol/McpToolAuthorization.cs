@@ -14,6 +14,9 @@ public static class McpToolAuthorization
     {
         ["read_plan_outline"] = [AgentCapability.ReadKnowledge],
         ["propose_plan_expansion"] = [AgentCapability.WriteKnowledge],
+        ["propose_work_item"] = [AgentCapability.WriteKnowledge],
+        ["list_knowledge_questions"] = [AgentCapability.ReadKnowledge, AgentCapability.WriteKnowledge],
+        ["answer_knowledge_question"] = [AgentCapability.WriteKnowledge],
         ["propose_initial_plan"] = [AgentCapability.WriteKnowledge],
         ["list_codebase_targets"] = [AgentCapability.ReadKnowledge, AgentCapability.ExecuteWorkflow],
         ["register_codebase_target"] = [AgentCapability.WriteKnowledge],
@@ -22,7 +25,8 @@ public static class McpToolAuthorization
         ["list_relation_types"] = [AgentCapability.TraverseRelations, AgentCapability.WriteKnowledge],
         ["list_work_items"] = [AgentCapability.ReadKnowledge],
         ["get_project_metrics"] = [AgentCapability.ReadKnowledge],
-        ["report_work_item"] = [AgentCapability.WriteKnowledge],
+        // Execution agents report the work they hold (checked in the handler); planning agents may report any work.
+        ["report_work_item"] = [AgentCapability.WriteKnowledge, AgentCapability.ExecuteWorkflow],
         ["update_work_item_plan_state"] = [AgentCapability.WriteKnowledge],
         // Execution agents take work through the lease path; planning agents report it. Either may claim the next ready item.
         ["claim_next_ready_work_item"] = [AgentCapability.ExecuteWorkflow, AgentCapability.WriteKnowledge],

@@ -630,3 +630,18 @@ export interface SpecUpgrade {
   profilesRemoved: string[];
   affectedDecisions: string[];
 }
+
+/** A reviewer's question about one revision of an item, and the designing agent's answer. */
+export interface KnowledgeQuestion {
+  id: string;
+  knowledgeItemId: string;
+  revisionId: string;
+  field?: string | null;
+  text: string;
+  askedBy: string;
+  askedAt: string;
+  status: 'Open' | 'Answered' | 'Withdrawn';
+  answer?: string | null;
+  answeredBy?: string | null;
+  answeredAt?: string | null;
+}

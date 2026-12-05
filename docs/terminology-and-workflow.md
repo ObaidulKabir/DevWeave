@@ -1,0 +1,175 @@
+# DevWeave terminology and workflow guide
+
+DevWeave is the control plane for building software with AI agents. Agents design, propose and build. People decide:
+approve designs, accept work, lock a plan and verify results. This guide defines the words DevWeave uses and shows the
+realistic path from an idea to verified, built work.
+
+Rule of thumb: **an agent proposes, a person decides, nothing becomes binding until a person says so.**
+
+## 1. Terminology
+
+### Design: what to build
+
+| Term | Meaning | How to use it in design |
+| --- | --- | --- |
+| **Project** | One application or product inside a tenant, with its own members, knowledge, plan and work. | One project per unit you want to lock and build independently. It is also your modularity boundary. |
+| **Knowledge item** | A named piece of design: a requirement, a decision, an architecture component. It has a key (for example `AOS-REQ-RETRY-LIMIT`) and a title. | Everything you design is a Knowledge item. |
+| **Type / schema** | The kind of an item (for example `requirements.functional`, `architecture.decision`) and the shape its content must follow. | Pick the type that matches the intent. It decides what content is valid. |
+| **Revision** | One version of an item's content. Every change is a new revision. | Never edit in place. A new revision resets review, so it must be approved again. |
+| **Review / approval** | A person approves one specific revision. | Only approved revisions can be locked, linked to work or expanded. Agents propose but never approve. |
+| **Relation** | A typed link between two items, such as `depends_on` or `satisfies`. | Records how pieces connect. `depends_on` also feeds automatic work dependencies. |
+| **Specification topic / decision** | A technology or convention choice, such as the language or framework. | Settle these before building: they bind how agents work. |
+
+### Plan: what the project is made of
+
+| Term | Meaning | How to use it in design |
+| --- | --- | --- |
+| **Plan outline** | The tree of items that make up the plan. The root is the application idea. | Attach an item to include it in the plan. Unattached items are still drafts and are never locked. |
+| **Plan proposal (import)** | An agent's bundle of items, outline, relations and work, sent for approval. | The usual way a first plan arrives. You approve all of it or only selected items. |
+| **Expansion proposal** | An agent's suggestion for a child item under an approved parent. It arrives with a draft item. | Grows the design one step at a time: review the draft, then accept it into the outline. |
+| **Baseline / lock / plan version** | A frozen snapshot of the approved revision of every outline item, numbered v1, v2, and so on. | Lock when the plan is ready to build from. A new lock suspends campaigns on the old version. |
+
+### Work: what gets built
+
+| Term | Meaning | How to use it in design |
+| --- | --- | --- |
+| **Work item** | One deliverable an agent can finish and check, ideally 1 to 4 hours. | Size and word it so it is claimable and testable. |
+| **Dependency** | One work item waits for another to be Completed. | Defines order. Independent items run in parallel. |
+| **Milestone** | A group of work around a delivery outcome. | Group and filter work. |
+| **Work link** | A pin from a work item to the approved revision it delivers. | If the requirement changes, the work is flagged as built on an older revision. |
+| **Work proposal** | An agent's suggestion for a work item against an approved item. | Nothing is claimable until a person creates the work item from it. |
+| **Claim, estimate, heartbeat** | An agent takes a ready item, promises a time window, and reports progress. | The upper bound is a deadline. An overrun escalates, and another agent can take over. |
+| **Reported / verified / approved** | Three separate states: the agent says it is done, a person verifies it, a person approves it. | An agent's Completed is only a claim. |
+
+### Execution: coordinating many agents on one codebase
+
+| Term | Meaning | How to use it in design |
+| --- | --- | --- |
+| **Campaign** | The coordinated build of one locked plan version. | Start it after the lock. It stops when a newer version locks. |
+| **Work package** | A scoped unit of campaign work that names the requirements it implements. | Keeps code changes traceable to approved requirements. This is a separate record from a work item. |
+| **Runtime, lease** | A connected agent process, and its short exclusive right to an area of the code. | Stops two agents editing the same area. |
+| **Change set** | A reference to a git commit: SHA and paths, never source code. | How agents report code without sending it to DevWeave. |
+
+### People and agents
+
+| Term | Meaning | How to use it in design |
+| --- | --- | --- |
+| **Owner / Admin** | Humans who may approve, lock and decide. | Only they approve and lock. |
+| **Agent** | An AI principal with a credential. | One per role or runtime, so you can see who did what. |
+| **Grant / capability** | A permission: `ReadKnowledge`, `WriteKnowledge`, `ExecuteWorkflow`. | Give planners write access and builders execute access, nothing more. |
+
+## 2. The realistic workflow
+
+Four actors take part: the **Owner** (a person), the **Planning agent**, the **Execution agents**, and **DevWeave**,
+which enforces the gates between them.
+
+```mermaid
+flowchart TD
+    A["1. Set up<br/>Owner: create project, issue agent keys,<br/>grant capabilities, settle specification decisions"]
+    B["2. First plan<br/>Planning agent: propose_initial_plan<br/>Owner: review and approve (all or selected items)"]
+    C["3. Review the design<br/>Owner: approve each Knowledge revision"]
+    D["4. Grow the design<br/>Planning agent: propose_plan_expansion<br/>Owner: review draft, accept into outline"]
+    E["5. Define the work<br/>Planning agent: propose_work_item<br/>Owner: create work item (linked and wired)"]
+    F{"6. Ready to lock?<br/>Every outline item approved,<br/>decisions settled, work sized"}
+    G["7. Lock a slice<br/>Owner: lock baseline vN"]
+    H["8. Build<br/>Execution agents: claim, work, heartbeat, report<br/>Campaign: leases, change sets, integration"]
+    I["9. Verify<br/>Owner: verify evidence, approve work"]
+    J{"10. Requirement changes?"}
+    K["New revision, approve, impact analysis,<br/>lock vN+1, record rebase decisions"]
+    L["Next slice or release"]
+
+    A --> B --> C --> D --> E --> F
+    F -- "no: keep designing" --> D
+    F -- yes --> G --> H --> I --> J
+    J -- yes --> K --> H
+    J -- no --> L
+    L -.-> D
+```
+
+### Step by step
+
+| # | Stage | Who | Where in Studio | Tool or action | Gate that keeps it safe |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Set up | Owner | Agents, Access / MCP, Specifications | Create project, issue keys, grant capabilities, approve specification decisions | Grants take effect only when an Owner approves them |
+| 2 | First plan | Planning agent, then Owner | Plan review | `propose_initial_plan`, then approve all or selected items | Nothing exists in the project until approved |
+| 3 | Review the design | Owner | Knowledge | Approve each revision | Only a person can approve |
+| 4 | Grow the design | Planning agent, then Owner | Plan outline | `propose_plan_expansion`, review the draft item, accept | The parent must be approved, and the proposer cannot accept its own proposal |
+| 5 | Define the work | Planning agent, then Owner | Work | `propose_work_item`, then Create work item | Not claimable until a person creates it. It is pinned to the approved revision |
+| 6 | Decide to lock | Owner | Plan versions | Read the lock preview | The lock is refused while any outline item is unapproved |
+| 7 | Lock a slice | Owner | Plan versions | Lock baseline | Owner or Admin only. Suspends campaigns on the old version |
+| 8 | Build | Execution agents | Work, Coordination | `claim_next_ready_work_item`, `heartbeat_work_item`, `report_work_item`; campaign leases and change sets | A claim is exclusive. Overruns escalate to take-over or to a person |
+| 9 | Verify | Owner | Work, Evidence | Review evidence, verify and approve work | An agent's Completed is only a claim |
+| 10 | Change | Owner and agents | Knowledge, Plan versions | New revision, approve, impact analysis, new lock, rebase decisions | Work on the old version stays stopped until the Owner decides |
+
+### A claim, in detail
+
+```mermaid
+sequenceDiagram
+    participant W as Execution agent
+    participant D as DevWeave
+    participant O as Owner
+    W->>D: claim_next_ready_work_item (estimate min and max)
+    D-->>W: next ready item, claimed to you alone
+    loop while working
+        W->>D: heartbeat_work_item (note, optional more time)
+    end
+    alt finished
+        W->>D: report_work_item Completed
+        D-->>O: awaiting verification
+        O->>D: verify and approve
+    else cannot finish
+        W->>D: release_work_item (reason)
+        D-->>W: item returns to the pool
+    else overran badly
+        D-->>W: next heartbeat refused (claim taken over)
+        Note over W: stop, do not report or release
+    end
+```
+
+A work item is ready when it is not started and every item it depends on is Completed. If two agents ask at once, each is
+handed a different item.
+
+## 3. When to lock, and how much
+
+Locking captures the whole outline: the current approved revision of every item attached to it. It is all-or-nothing.
+There is no way to lock one branch of the outline.
+
+- **You can keep designing after a lock.** New items, revisions and proposals do not change the locked version. They
+  become part of the plan only at the next lock.
+- **A new lock suspends every campaign on the old version**, including work your addition does not touch. You then
+  record a rebase decision for each affected work package. Impact analysis shows what is affected, and unaffected work
+  can continue unchanged once you record that decision.
+- **Lock in slices.** Settle the first slice well, lock it, build it, then lock a larger version. Fewer campaigns in
+  flight means fewer rebase decisions.
+
+### Going modular
+
+- Keep unfinished parts out of the outline. An unattached draft or an unaccepted proposal is neither locked nor
+  blocking the lock. Accepting an expansion attaches it, and after that it must be approved before the next lock.
+- Use a separate project for a module that is truly independent. That gives it its own baseline and campaigns, and it
+  is the only complete isolation.
+- Work items do not depend on a lock. Agents can keep claiming accepted work while you design the next module.
+
+### Lock checklist
+
+1. Every outline item has an approved revision (DevWeave enforces this).
+2. The decisions that are expensive to reverse are settled: architecture, provider boundaries, data and security.
+3. Each requirement has acceptance criteria an agent can check.
+4. Work is split into pieces an agent can finish in a sitting, with explicit dependencies.
+5. The specification topics the work touches have approved decisions.
+6. The Overview "Awaiting your review" panel has no plan, knowledge or work proposals waiting.
+
+If you would rewrite a decision after seeing the first result, do not lock that part yet.
+
+## 4. Common mistakes
+
+| Mistake | What happens | Do this instead |
+| --- | --- | --- |
+| Locking everything at once | A late change forces rebase decisions across every campaign | Lock a small first slice |
+| Editing an approved item in place | Not possible: a change is a new revision that needs approval again | Add a revision and approve it |
+| Treating an agent's Completed as done | Work is reported but not verified | Verify and approve it |
+| Work items that are too big | They overrun their estimate and get taken over | Aim for 1 to 4 hours with checkable acceptance |
+| Giving every agent every grant | You cannot tell planners from builders | Planners get write access, builders get execute access |
+| Forgetting that campaigns and work items are different | Confusion about what the loop claims | The claim loop uses work items. Campaigns use work packages, leases and change sets |
+
+See also: [agent guide](agent-guide.md) for the MCP tools agents use at each step.

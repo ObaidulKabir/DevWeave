@@ -130,6 +130,10 @@ public sealed class CoordinationService :
     {
         var runtime = await _repository.GetRuntimeByIdAsync(scope.TenantId, new RuntimeId(runtimeId), ct)
             ?? throw new NotFoundException("Runtime instance not found.");
+        if (runtime.ProjectId != scope.ProjectId)
+            throw new NotFoundException("Runtime instance not found.");
+        if (runtime.Status != RuntimeStatus.Connected)
+            throw new ConflictException("The runtime is disconnected and cannot record a heartbeat.");
 
         runtime.Heartbeat(observedAt);
         await _uow.SaveChangesAsync(ct);
@@ -139,8 +143,12 @@ public sealed class CoordinationService :
     {
         var runtime = await _repository.GetRuntimeByIdAsync(scope.TenantId, new RuntimeId(runtimeId), ct)
             ?? throw new NotFoundException("Runtime instance not found.");
+        if (runtime.ProjectId != scope.ProjectId)
+            throw new NotFoundException("Runtime instance not found.");
 
         runtime.Disconnect();
+        foreach (var lease in await _repository.ListActiveLeasesByRuntimeAsync(scope.TenantId, runtime.Id, ct))
+            lease.Expire();
         await _uow.SaveChangesAsync(ct);
     }
 
@@ -377,6 +385,7 @@ public sealed class CoordinationService :
         if (await _repository.IsTargetKilledAsync(scope.TenantId, KillSwitchTargetType.Runtime, request.RuntimeId, ct) ||
             await _repository.IsTargetKilledAsync(scope.TenantId, KillSwitchTargetType.AgentPrincipal, scope.ActorId.Value, ct))
             throw new ConflictException("This runtime or agent has been stopped by a kill switch and cannot take new work.");
+        await RequireConnectedRuntimeAsync(scope, request.RuntimeId, ct);
 
         var existing = await _repository.GetOccupyingLeaseAsync(scope.TenantId, new WorkPackageId(request.WorkPackageId), request.ResourceScope, ct);
         if (existing != null)
@@ -425,6 +434,7 @@ public sealed class CoordinationService :
             throw new NotFoundException("Lease not found.");
 
         EnsureHoldingRuntime(lease, runtimeId);
+        await RequireConnectedRuntimeAsync(scope, runtimeId, ct);
 
         // A lease cannot be kept alive on work the plan has moved away from; it is left to expire.
         await RequireOpenPackageAsync(scope, lease.WorkPackageId.Value, "continued", ct);
@@ -467,6 +477,16 @@ public sealed class CoordinationService :
         }
 
         await _uow.SaveChangesAsync(ct);
+    }
+
+    private async Task RequireConnectedRuntimeAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct)
+    {
+        var runtime = await _repository.GetRuntimeByIdAsync(scope.TenantId, new RuntimeId(runtimeId), ct)
+            ?? throw new NotFoundException("Runtime was not found within this project.");
+        if (runtime.ProjectId != scope.ProjectId)
+            throw new NotFoundException("Runtime was not found within this project.");
+        if (runtime.Status != RuntimeStatus.Connected)
+            throw new ConflictException("The runtime is disconnected and cannot hold a lease.");
     }
 
     private static void EnsureHoldingRuntime(TaskLease lease, Guid runtimeId)

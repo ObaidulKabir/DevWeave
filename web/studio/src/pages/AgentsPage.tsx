@@ -2,6 +2,7 @@ import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { ConnectCommands } from '../components/ConnectCommands';
 import { ConnectionCheck } from '../components/ConnectionCheck';
 import { slugifyKey } from '../lib/apps';
 import { EmptyState, Panel } from '../components/Panel';
@@ -662,6 +663,15 @@ export function AgentsPage() {
       <pre className="mt-3 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-xs text-[var(--ink)]">
         {connectionPaste}
       </pre>
+      <details className="mt-3">
+        <summary className="cursor-pointer text-xs font-semibold uppercase tracking-[0.12em] text-amber-900">Separate commands</summary>
+        <ConnectCommands
+          exchangeUrl={`${publicApiOrigin()}/tenants/${tenantId}/agent-credentials/${issued.id}/authenticate`}
+          secret={issued.plainTextSecret}
+          mcpUrl={project ? `${publicApiOrigin()}/tenants/${tenantId}/projects/${project.id}/mcp/rpc` : undefined}
+          onNote={setNote}
+        />
+      </details>
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className="btn btn-primary" onClick={() => void copyConnection()}>
           {copied ? 'Copied' : 'Copy connection'}

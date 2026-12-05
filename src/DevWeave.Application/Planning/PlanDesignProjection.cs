@@ -81,4 +81,39 @@ public static class PlanDesignProjection
         proposal.ReviewedAt,
         decisionNote = proposal.DecisionNote,
     };
+
+    public static object WorkProposal(WorkItemProposal proposal) => new
+    {
+        id = proposal.Id.Value,
+        knowledgeItemId = proposal.KnowledgeItemId.Value,
+        revisionId = proposal.RevisionId.Value,
+        proposal.Key,
+        proposal.Title,
+        proposal.Description,
+        dependsOnWorkItemIds = proposal.DependsOnWorkItemIds,
+        proposedBy = proposal.ProposedBy.Value,
+        proposal.ProposedAt,
+        status = proposal.Status.ToString(),
+        resolvedWorkItemId = proposal.ResolvedWorkItemId?.Value,
+        reviewedBy = proposal.ReviewedBy?.Value,
+        proposal.ReviewedAt,
+        decisionNote = proposal.DecisionNote,
+    };
+
+    /// <summary>A filed work proposal with the dependencies split by where they came from.</summary>
+    public static object WorkProposed(WorkProposed result) => new
+    {
+        id = result.Proposal.Id.Value,
+        knowledgeItemId = result.Proposal.KnowledgeItemId.Value,
+        revisionId = result.Proposal.RevisionId.Value,
+        result.Proposal.Key,
+        result.Proposal.Title,
+        status = result.Proposal.Status.ToString(),
+        dependsOn = new
+        {
+            named = result.NamedDependencies.Select(id => id.Value).ToArray(),
+            inferredFromGraph = result.InferredDependencies.Select(id => id.Value).ToArray(),
+        },
+        next = "A person reviews this on the Work page and creates the work item; until then nothing is claimable.",
+    };
 }

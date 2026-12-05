@@ -17,4 +17,7 @@ public interface IPlanDesignRepository
     Task<PlanExpansionProposal?> GetProposalAsync(TenantId tenant, ProjectId project, PlanExpansionProposalId id, CancellationToken ct);
     Task<IReadOnlyList<PlanExpansionProposal>> ListProposalsAsync(TenantId tenant, ProjectId project, CancellationToken ct);
     Task AddProposalAsync(PlanExpansionProposal proposal, CancellationToken ct);
+    Task<WorkItemProposal?> GetWorkProposalAsync(TenantId tenant, ProjectId project, WorkItemProposalId id, CancellationToken ct);
+    Task<IReadOnlyList<WorkItemProposal>> ListWorkProposalsAsync(TenantId tenant, ProjectId project, CancellationToken ct);
+    Task AddWorkProposalAsync(WorkItemProposal proposal, CancellationToken ct);
 }

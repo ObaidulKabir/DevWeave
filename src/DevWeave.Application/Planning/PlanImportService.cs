@@ -13,6 +13,7 @@ using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.Schema;
 
 namespace DevWeave.Application.Planning;
 
@@ -261,7 +262,7 @@ public sealed class PlanImportService(
             mapping[$"revision:{draft.Ref}"] = revision.Id.Value;
         }
 
-        foreach (var node in payload.Outline.OrderBy(n => n.ParentRef is null ? 0 : 1).ThenBy(n => n.Position))
+        foreach (var node in OrderOutline(payload.Outline))
         {
             var itemId = knowledgeIds[node.ItemRef];
             KnowledgeItemId? parentId = node.ParentRef is null ? null : knowledgeIds[node.ParentRef];
@@ -352,8 +353,9 @@ public sealed class PlanImportService(
 
         var knowledgeRefs = new HashSet<string>(StringComparer.Ordinal);
         var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var draft in payload.Knowledge)
+        for (var draftIndex = 0; draftIndex < payload.Knowledge.Count; draftIndex++)
         {
+            var draft = payload.Knowledge[draftIndex];
             RequireRef(draft.Ref, "knowledge");
             if (!knowledgeRefs.Add(draft.Ref))
                 throw new ArgumentException($"Duplicate knowledge ref '{draft.Ref}'.");
@@ -383,7 +385,16 @@ public sealed class PlanImportService(
                 throw new NotFoundException($"No active schema '{draft.TypeId}' version '{draft.SchemaVersion}' is registered.");
             var issues = payloads.Validate(draft.Content, schema.Document);
             if (issues.Count > 0)
-                throw new PayloadValidationException(issues);
+            {
+                var prefix = $"knowledge[{draftIndex}] ({draft.TypeId}, ref '{draft.Ref}') content";
+                throw new PayloadValidationException(issues
+                    .Select(i => new SchemaValidationIssue(
+                        i.Path == "$" ? prefix : $"{prefix}{i.Path}",
+                        i.Message + (i.Message.StartsWith("Invalid JSON payload", StringComparison.Ordinal)
+                            ? " Content must be a JSON-encoded object matching list_schemas contentSchema; see exampleContent."
+                            : string.Empty)))
+                    .ToList());
+            }
         }
 
         if (payload.Outline is null || payload.Outline.Count == 0)
@@ -525,6 +536,38 @@ public sealed class PlanImportService(
         }
         foreach (var work in workItems)
             Dfs(work.Ref);
+    }
+
+    /// <summary>
+    /// Outline nodes in parent-before-child order: breadth-first from the root, siblings by position within
+    /// their parent. Sorting by position across all depths would attach a position-0 grandchild before its
+    /// position-1 parent. The order is built before anything is attached, so a node whose parent is never
+    /// reached is refused up front.
+    /// </summary>
+    private static IReadOnlyList<PlanImportOutlineDraftV1> OrderOutline(IReadOnlyList<PlanImportOutlineDraftV1> outline)
+    {
+        var children = outline
+            .Where(n => n.ParentRef is not null)
+            .ToLookup(n => n.ParentRef!, StringComparer.Ordinal);
+        var ordered = new List<PlanImportOutlineDraftV1>(outline.Count);
+        var attached = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Queue<PlanImportOutlineDraftV1>(outline.Where(n => n.ParentRef is null).OrderBy(n => n.Position));
+        while (pending.Count > 0)
+        {
+            var node = pending.Dequeue();
+            if (!attached.Add(node.ItemRef))
+                throw new ArgumentException($"Outline lists '{node.ItemRef}' more than once.");
+            ordered.Add(node);
+            foreach (var child in children[node.ItemRef].OrderBy(n => n.Position))
+                pending.Enqueue(child);
+        }
+        if (ordered.Count != outline.Count)
+        {
+            var orphan = outline.First(n => !attached.Contains(n.ItemRef));
+            throw new ArgumentException(
+                $"Outline node '{orphan.ItemRef}' is not connected to the root through parentRef '{orphan.ParentRef}'.");
+        }
+        return ordered;
     }
 
     private static IEnumerable<PlanImportWorkItemDraftV1> OrderWorkItems(IReadOnlyList<PlanImportWorkItemDraftV1> workItems)

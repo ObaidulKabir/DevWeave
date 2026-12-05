@@ -208,7 +208,8 @@ export function PlanOutlinePage() {
           {outline.proposals.map((proposal) => {
             const matching = candidates.filter((item) => item.reviewState === 'Reviewed' && item.key === proposal.key &&
               item.title === proposal.title && item.typeId === proposal.typeId);
-            const chosen = acceptedItems[proposal.id];
+            // With exactly one reviewed match there is nothing to choose, so it is selected for the reviewer.
+            const chosen = acceptedItems[proposal.id] ?? (matching.length === 1 ? matching[0].id : undefined);
             // One plain sentence for why a decision button is disabled, so a grey button is never a mystery.
             const generalBlock = !live
               ? 'Connect a live project to decide proposals.'

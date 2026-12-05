@@ -116,6 +116,53 @@ public sealed class ProjectUseCaseTests
     }
 
     [Fact]
+    public async Task platform_admin_support_grant_lists_only_the_granted_tenant()
+    {
+        var fakes = CreateFakes();
+        var alpha = Tenant.Create("Alpha Corp");
+        var beta = Tenant.Create("Beta Corp");
+        var profileA = await new CreateLifecycleProfile(fakes.Profiles, fakes.UnitOfWork)
+            .ExecuteAsync(alpha.Id, "agile", "Agile", "1.0");
+        var profileB = await new CreateLifecycleProfile(fakes.Profiles, fakes.UnitOfWork)
+            .ExecuteAsync(beta.Id, "agile", "Agile", "1.0");
+        var creatorA = await SeedPrincipalAsync(fakes, alpha.Id, "creator-a@example.test");
+        var creatorB = await SeedPrincipalAsync(fakes, beta.Id, "creator-b@example.test");
+        var admin = await SeedPrincipalAsync(fakes, alpha.Id, "admin@example.test");
+        var member = await SeedPrincipalAsync(fakes, alpha.Id, "member@example.test");
+        var operatorId = new PrincipalId(Guid.NewGuid());
+        await SeedTenantRoleAsync(fakes, alpha.Id, admin.Id, MembershipRole.Admin);
+        await SeedTenantRoleAsync(fakes, alpha.Id, member.Id, MembershipRole.Member);
+
+        var shop = await new CreateProject(fakes.Projects, fakes.Profiles, fakes.Principals, fakes.Memberships, fakes.UnitOfWork)
+            .ExecuteAsync(alpha.Id, "Shop", "shop", null, profileA.Id, creatorA.Id);
+        var billing = await new CreateProject(fakes.Projects, fakes.Profiles, fakes.Principals, fakes.Memberships, fakes.UnitOfWork)
+            .ExecuteAsync(alpha.Id, "Billing", "billing", null, profileA.Id, creatorA.Id);
+        var foreign = await new CreateProject(fakes.Projects, fakes.Profiles, fakes.Principals, fakes.Memberships, fakes.UnitOfWork)
+            .ExecuteAsync(beta.Id, "Foreign", "foreign", null, profileB.Id, creatorB.Id);
+
+        var grants = new InMemorySupportGrantRepository();
+        var list = new ListProjectsForTenant(fakes.Projects, fakes.Memberships, fakes.TenantMemberships, grants);
+
+        var adminProjects = await list.ExecuteAsync(alpha.Id, admin.Id, platformAdmin: false);
+        Assert.Contains(adminProjects, project => project.Id == shop.Id);
+        Assert.Contains(adminProjects, project => project.Id == billing.Id);
+        Assert.DoesNotContain(adminProjects, project => project.Id == foreign.Id);
+        Assert.Empty(await list.ExecuteAsync(beta.Id, admin.Id, platformAdmin: true));
+
+        // Studio pilot login sets platform_admin on every token. That claim does not reveal projects.
+        Assert.Empty(await list.ExecuteAsync(alpha.Id, member.Id, platformAdmin: true));
+        Assert.Empty(await list.ExecuteAsync(alpha.Id, operatorId, platformAdmin: true));
+
+        grants.Grants.Add(SupportAccessGrant.Issue(
+            alpha.Id, operatorId, admin.Id, "Incident triage", TimeSpan.FromHours(4)));
+        var granted = await list.ExecuteAsync(alpha.Id, operatorId, platformAdmin: true);
+        Assert.Contains(granted, project => project.Id == shop.Id);
+        Assert.Contains(granted, project => project.Id == billing.Id);
+        Assert.DoesNotContain(granted, project => project.Id == foreign.Id);
+        Assert.Empty(await list.ExecuteAsync(beta.Id, operatorId, platformAdmin: true));
+    }
+
+    [Fact]
     public async Task PRJ_004_PRJ_009_archive_restore_and_delete_walk_the_governed_lifecycle()
     {
         var fakes = CreateFakes();
@@ -355,5 +402,30 @@ public sealed class ProjectUseCaseTests
     private sealed class InMemoryUnitOfWork : IUnitOfWork
     {
         public Task<int> SaveChangesAsync(CancellationToken ct = default) => Task.FromResult(0);
+    }
+
+    private sealed class InMemorySupportGrantRepository : ISupportAccessGrantRepository
+    {
+        public List<SupportAccessGrant> Grants { get; } = new();
+
+        public Task AddAsync(SupportAccessGrant grant, CancellationToken ct = default)
+        {
+            Grants.Add(grant);
+            return Task.CompletedTask;
+        }
+
+        public Task<SupportAccessGrant?> GetByIdAsync(TenantId tenantId, SupportAccessGrantId id, CancellationToken ct = default) =>
+            Task.FromResult(Grants.FirstOrDefault(grant => grant.TenantId == tenantId && grant.Id == id));
+
+        public Task<SupportAccessGrant?> GetActiveAsync(
+            TenantId tenantId, PrincipalId operatorId, DateTimeOffset now, CancellationToken ct = default) =>
+            Task.FromResult(Grants.FirstOrDefault(grant =>
+                grant.TenantId == tenantId &&
+                grant.OperatorId == operatorId &&
+                grant.RevokedAt == null &&
+                grant.ExpiresAt > now));
+
+        public Task<IReadOnlyList<SupportAccessGrant>> ListByTenantAsync(TenantId tenantId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<SupportAccessGrant>>(Grants.Where(grant => grant.TenantId == tenantId).ToList());
     }
 }

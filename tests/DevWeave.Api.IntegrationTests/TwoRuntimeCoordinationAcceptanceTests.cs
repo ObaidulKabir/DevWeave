@@ -427,6 +427,86 @@ public sealed class TwoRuntimeCoordinationAcceptanceTests : IClassFixture<Identi
     }
 
     [Fact]
+    public async Task R1C_disconnect_frees_the_lease_and_keeps_the_workspace_reference()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..12];
+        var tenant = await CreateTenantAsync($"R1C {suffix}");
+        var owner = await CreateOwnerAsync(tenant.Id, $"lead-{suffix}@example.test");
+        using var human = _factory.CreateAuthenticatedHumanClient(tenant.Id, owner.Id);
+        var profile = await CreateLifecycleProfileAsync(tenant.Id, $"c{suffix}"[..12], "R1C", "1");
+        var project = await CreateProjectAsync(tenant.Id, $"c{suffix}"[..12], profile.Id, owner.Id);
+        var basePath = $"/tenants/{tenant.Id}/projects/{project.Id}/coordination";
+        var agentA = await CreateAgentAsync(tenant.Id, $"a-{suffix}@example.test");
+        var agentB = await CreateAgentAsync(tenant.Id, $"b-{suffix}@example.test");
+        await GrantProjectAccessAsync(tenant.Id, project.Id, agentA.Id, owner.Id);
+        await GrantProjectAccessAsync(tenant.Id, project.Id, agentB.Id, owner.Id);
+        using var clientA = _factory.CreateAuthenticatedAgentClient(tenant.Id, agentA.Id);
+        using var clientB = _factory.CreateAuthenticatedAgentClient(tenant.Id, agentB.Id);
+
+        await SeedApprovedPlanAsync(tenant.Id, project.Id, owner.Id);
+        var baselineId = await LockBaselineAsync(human, tenant.Id, project.Id, "Shared goal");
+        var targetId = await PinTargetAsync(human, tenant.Id, project.Id, $"acme/r1c-{suffix}");
+        var campaignId = await CreateCampaignAsync(human, basePath, baselineId, targetId, $"Lease isolation {suffix}");
+        var runtimeA = await RegisterRuntimeAsync(clientA, basePath, agentA.Id, "laptop-a", new[] { "code.write" });
+        var runtimeB = await RegisterRuntimeAsync(clientB, basePath, agentB.Id, "laptop-b", new[] { "code.write" });
+
+        var packagePayments = await PostIdAsync(human, $"{basePath}/packages",
+            new PackageDraft(campaignId, baselineId, "Payments", Array.Empty<Guid>(), Array.Empty<string>(), Array.Empty<string>()));
+        var packageUi = await PostIdAsync(human, $"{basePath}/packages",
+            new PackageDraft(campaignId, baselineId, "Checkout UI", Array.Empty<Guid>(), Array.Empty<string>(), Array.Empty<string>()));
+
+        var held = await clientA.PostAsJsonAsync($"{basePath}/leases",
+            new LeaseRequest(packagePayments, runtimeA, "paths:/payments", DateTimeOffset.UtcNow.AddHours(1), 0, $"lease-a-{suffix}"), Json);
+        Assert.Equal(HttpStatusCode.Created, held.StatusCode);
+        var leaseA = (await held.Content.ReadFromJsonAsync<LeaseView>(Json))!;
+        var otherScope = await clientB.PostAsJsonAsync($"{basePath}/leases",
+            new LeaseRequest(packageUi, runtimeB, "paths:/ui", DateTimeOffset.UtcNow.AddHours(1), 0, $"lease-b-{suffix}"), Json);
+        Assert.Equal(HttpStatusCode.Created, otherScope.StatusCode);
+        var leaseB = (await otherScope.Content.ReadFromJsonAsync<LeaseView>(Json))!;
+
+        var workspace = await human.PostAsJsonAsync($"{basePath}/workspace-refs", new WorkspaceDraft(packagePayments, "abc1234"), Json);
+        Assert.Equal(HttpStatusCode.OK, workspace.StatusCode);
+        var workspaceRef = await workspace.Content.ReadAsStringAsync();
+
+        var revoke = await human.PostAsync($"{basePath}/runtimes/{runtimeA}/revoke", null);
+        Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
+
+        var workspaceAfter = await human.PostAsJsonAsync($"{basePath}/workspace-refs", new WorkspaceDraft(packagePayments, "abc1234"), Json);
+        Assert.Equal(HttpStatusCode.OK, workspaceAfter.StatusCode);
+        Assert.Equal(workspaceRef, await workspaceAfter.Content.ReadAsStringAsync());
+        Assert.Contains($"work/{packagePayments:N}", workspaceRef, StringComparison.Ordinal);
+        Assert.DoesNotContain("class ", workspaceRef, StringComparison.Ordinal);
+
+        clientA.DefaultRequestHeaders.Remove("X-Runtime-Id");
+        clientA.DefaultRequestHeaders.Add("X-Runtime-Id", runtimeA.ToString());
+        var stale = await clientA.PostAsJsonAsync($"{basePath}/leases/{leaseA.Id}/renew",
+            new { expectedFence = leaseA.Fence, expiresAt = DateTimeOffset.UtcNow.AddHours(2) }, Json);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var again = await clientA.PostAsJsonAsync($"{basePath}/leases",
+            new LeaseRequest(packagePayments, runtimeA, "paths:/payments", DateTimeOffset.UtcNow.AddHours(1), 0, $"lease-a-again-{suffix}"), Json);
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+
+        clientB.DefaultRequestHeaders.Remove("X-Runtime-Id");
+        clientB.DefaultRequestHeaders.Add("X-Runtime-Id", runtimeB.ToString());
+        var stillHeld = await clientB.PostAsJsonAsync($"{basePath}/leases/{leaseB.Id}/renew",
+            new { expectedFence = leaseB.Fence, expiresAt = DateTimeOffset.UtcNow.AddHours(2) }, Json);
+        Assert.Equal(HttpStatusCode.OK, stillHeld.StatusCode);
+        var taken = await clientB.PostAsJsonAsync($"{basePath}/leases",
+            new LeaseRequest(packagePayments, runtimeB, "paths:/payments", DateTimeOffset.UtcNow.AddHours(1), 0, $"lease-b-payments-{suffix}"), Json);
+        Assert.Equal(HttpStatusCode.Created, taken.StatusCode);
+        var reassigned = (await taken.Content.ReadFromJsonAsync<LeaseView>(Json))!;
+        Assert.NotEqual(leaseA.Fence, reassigned.Fence);
+        Assert.Equal(runtimeB, reassigned.RuntimeId);
+    }
+
+    private async Task<Guid> PostIdAsync(HttpClient client, string path, object body)
+    {
+        var response = await client.PostAsJsonAsync(path, body, Json);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<IdResponse>(Json))!.Id;
+    }
+
+    [Fact]
     public async Task R1B_two_runtimes_are_assigned_coherent_packages_on_one_baseline()
     {
         var suffix = Guid.NewGuid().ToString("N")[..12];

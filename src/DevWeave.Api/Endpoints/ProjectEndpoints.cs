@@ -82,12 +82,22 @@ public static class ProjectEndpoints
         ListProjectsForTenant useCase,
         CancellationToken ct)
     {
-        var projects = http.Request.Headers.Authorization.Count > 0
-            ? await useCase.ExecuteAsync(
-                new TenantId(tenantId),
-                AuthenticatedPrincipal.GetId(http),
-                ct)
-            : await useCase.ExecuteAsync(new TenantId(tenantId), ct);
+        if (http.Request.Headers.Authorization.Count == 0)
+        {
+            var open = await useCase.ExecuteAsync(new TenantId(tenantId), ct);
+            return Results.Ok(open.Select(Map).ToList());
+        }
+
+        // TEN-009: the claim is not enough. ListProjectsForTenant returns every project in this
+        // tenant only when an active support grant exists. Tenant Owner/Admin are handled there
+        // without the claim. A token for another tenant never reaches this method (GOV-001).
+        var platformAdmin = string.Equals(
+            http.User.FindFirst("platform_admin")?.Value, "true", StringComparison.Ordinal);
+        var projects = await useCase.ExecuteAsync(
+            new TenantId(tenantId),
+            AuthenticatedPrincipal.GetId(http),
+            platformAdmin,
+            ct);
 
         return Results.Ok(projects.Select(Map).ToList());
     }

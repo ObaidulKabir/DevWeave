@@ -45,6 +45,66 @@ builder.Services.AddSingleton(new DevWeave.Application.Lifecycle.WorkClaimPolicy
 builder.Services.AddInfrastructure();
 builder.Services.AddScoped<McpServer>();
 
+// The DevWeave assistant. Prices and the billing margin come from configuration ("Assistant"), versioned by effective
+// date. The primary provider key comes only from the environment (ANTHROPIC_API_KEY or Assistant__ApiKey); without
+// one the assistant reports "not configured" instead of calling out. When "Assistant:Secondary" names a fallback
+// model, a second gateway is built for it (key from OPENAI_API_KEY or Assistant__Secondary__ApiKey) and the two are
+// composed behind one FallbackAssistantModel: every call tries the primary first and only reaches the fallback if
+// the primary refuses for any reason, so an outage or an exhausted account on one provider does not stop the
+// assistant. Without a configured secondary, behavior is exactly the single-provider gateway as before.
+// Both registrations below read IConfiguration from the service provider rather than closing over
+// builder.Configuration directly: WebApplicationFactory-based tests apply their configuration overrides (e.g.
+// AddInMemoryCollection in ConfigureAppConfiguration) while the host is being built, which is after this file's
+// top-level statements run but before the service provider is first used - so a value captured here at
+// builder.Configuration would miss those overrides, while one resolved lazily from DI does not.
+builder.Services.AddSingleton(sp => sp.GetRequiredService<IConfiguration>()
+    .GetSection(DevWeave.Application.Assistant.AssistantOptions.Section)
+    .Get<DevWeave.Application.Assistant.AssistantOptions>() ?? new DevWeave.Application.Assistant.AssistantOptions());
+Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton(builder.Services, TimeProvider.System);
+builder.Services.AddSingleton<DevWeave.Application.Assistant.IAssistantModel>(sp =>
+{
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    var assistantOptions = sp.GetRequiredService<DevWeave.Application.Assistant.AssistantOptions>();
+
+    var primaryAssistantModel = BuildAssistantGateway(
+        assistantOptions.Provider, assistantOptions.Model, configuration, "Assistant:ApiKey");
+
+    if (assistantOptions.Secondary is { IsConfigured: true } secondaryOptions)
+    {
+        var secondaryAssistantModel = BuildAssistantGateway(
+            secondaryOptions.Provider, secondaryOptions.Model, configuration, "Assistant:Secondary:ApiKey");
+        return new DevWeave.Application.Assistant.FallbackAssistantModel(primaryAssistantModel, secondaryAssistantModel);
+    }
+
+    return primaryAssistantModel;
+});
+
+// Which SDK client a gateway uses is driven entirely by its configured Provider name - "anthropic" or "openai" -
+// not by whether it happens to be in the primary or secondary slot, so swapping Provider/Secondary.Provider in
+// configuration (e.g. to run on OpenAI while the Anthropic account has no credit) picks the matching client and
+// the matching model instead of feeding one provider's model name to the other's SDK.
+static DevWeave.Application.Assistant.IAssistantModel BuildAssistantGateway(
+    string provider, string model, IConfiguration configuration, string apiKeyConfigPath)
+{
+    var apiKey = configuration[apiKeyConfigPath] is { Length: > 0 } configuredKey
+        ? configuredKey
+        : Environment.GetEnvironmentVariable(provider switch
+        {
+            "anthropic" => "ANTHROPIC_API_KEY",
+            "openai" => "OPENAI_API_KEY",
+            _ => throw new InvalidOperationException(
+                $"Unknown assistant provider '{provider}' in configuration. Supported providers: anthropic, openai."),
+        });
+
+    return provider switch
+    {
+        "anthropic" => new DevWeave.Infrastructure.Assistant.AnthropicAssistantModel(apiKey, model),
+        "openai" => new DevWeave.Infrastructure.Assistant.OpenAiAssistantModel(apiKey, model),
+        _ => throw new InvalidOperationException(
+            $"Unknown assistant provider '{provider}' in configuration. Supported providers: anthropic, openai."),
+    };
+}
+
 var oidcAuthority = builder.Configuration["Auth:Oidc:Authority"];
 var oidcAudience = builder.Configuration["Auth:Oidc:Audience"];
 var agentSigningKey = builder.Configuration["Auth:SigningKey"];
@@ -255,6 +315,8 @@ app.MapWorkPlanningEndpoints();
 
 // Knowledge item and revision surface (SRS KNW-001..KNW-013, REV-001..REV-008, BR-004..BR-009).
 app.MapKnowledgeEndpoints();
+app.MapKnowledgeQuestionEndpoints();
+app.MapAssistantEndpoints();
 app.MapPlanDesignEndpoints();
 app.MapPlanImportEndpoints();
 

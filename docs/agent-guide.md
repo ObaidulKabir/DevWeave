@@ -186,6 +186,20 @@ A new revision clears review. `propose_plan_expansion` under that item is refuse
 
 **Human gate:** expansion review on the plan outline. **Verify** and **approve** of Work stay in Studio. There is no MCP tool for either. `Completed` is your claim, not acceptance.
 
+### C4b — Answer a reviewer's question
+
+**When:** a person asked about an item you designed before approving it. Check at the start of a session and before you go idle.
+
+**Agent:** Planning (`WriteKnowledge` to answer; `ReadKnowledge` is enough to list).
+
+1. `list_knowledge_questions` (open ones by default). Each question names the item, the field the reviewer asked about, the revision they were reading with its content, and `itemMovedOn` when a newer revision exists.
+2. `answer_knowledge_question` with plain text a person can act on: what the item means, why you chose it, and what you would change if they disagree. One answer per question.
+3. If the answer is that the design should change, say so in the answer. You cannot revise the item: the reviewer rejects it with a reason, or you raise a plan expansion proposal (C4).
+
+**Do not:** treat an answer as approval, answer a question you cannot see the content for, or answer about an item you were not cleared to read.
+
+**Human sees:** the question and your answer together on the Knowledge page, next to the revision, before they decide.
+
 ### C5 — A requirement changes while others are coding
 
 **When:** `get_work_status` returns `canProgress: false`, a lease or change set is refused (`-32009`), or the Owner locks a new baseline.
@@ -217,6 +231,37 @@ The control plane suspends old campaigns first. Affected work stays stopped unti
 **Do not:** edit a path inside another agent's scope. Do not paste source, diffs, or secrets. Two agents may work in parallel only on disjoint scopes of the same codebase target.
 
 **Human sees:** the lease, fence, and change-set reference in Coordination. Git still shows the real diff.
+
+### C6b — Take ready work off the dependency graph (worker loop)
+
+**When:** the project has work items and you are an agent process that should pick work up by itself, with no person handing it out.
+
+**Agent:** Execution (`ExecuteWorkflow`) or Planning (`WriteKnowledge`). An execution agent may report the work it holds, and only that.
+
+Work is only claimable when a person has accepted it: planning agents grow the backlog with `propose_work_item` (C4), and a person creates the work item from the Work page. Until then `claim_next_ready_work_item` answers `claimed=false`.
+
+1. `claim_next_ready_work_item` with `estimateMinMinutes` and `estimateMaxMinutes`. The upper bound is your deadline. You get the next item whose dependencies are all `Completed`, claimed to you alone; if another agent raced you, you are handed the next one. `claimed=false` means nothing is ready: wait and ask again.
+2. Do the work (C6 for code changes). While you work, send `heartbeat_work_item` with a note well within your upper bound. To work past the bound, send `remainingMaxMinutes` before you reach it; a note alone does not move the deadline.
+3. Finish with `report_work_item` `Completed` (or `Failed` with the reason). Give it back with `release_work_item` when you cannot or will not do it. A crash or a stop request is a release, not a failure.
+4. If a heartbeat is refused with `conflict`, the claim was taken over after you overran. Stop, and do not report or release it.
+
+A reference implementation of exactly this loop is in `src/DevWeave.AgentClient` (no other DevWeave references, so an agent host can reference it or copy the two files):
+
+```csharp
+var http = DevWeaveMcpClient.CreateHttpClient(new Uri("https://devweave.example/"), agentToken);
+var client = new DevWeaveMcpClient(http, tenantId, projectId);
+var worker = new WorkerLoop(client, new MyExecutor(), new WorkerOptions
+{
+    EstimateMinMinutes = 10, EstimateMaxMinutes = 90, HeartbeatInterval = TimeSpan.FromMinutes(2),
+});
+await worker.RunUntilIdleAsync(ct: stopToken);
+```
+
+`MyExecutor` implements `IWorkExecutor.ExecuteAsync(work, progress, ct)` and returns `WorkOutcome.Completed(...)`, `Failed(...)` or `GiveBack(...)`. Set `progress.Note` for the heartbeat and call `progress.RequestMoreTime(minutes)` to move the deadline. The token is cancelled if the claim is lost or the host stops. The loop releases the work if the executor throws or the host stops, reports it otherwise, and never reports work it no longer holds. `tests/DevWeave.Api.IntegrationTests/McpCasePlaybookTests.cs` runs two loops against one backlog (no item taken twice, dependencies respected) and covers failure, give-back and a lost claim.
+
+**Do not:** keep several items claimed at once, hold work you are not doing, or report work you do not hold.
+
+**Human sees:** the claim, who holds it and the promised finish window on the Work page; an overrun shows as Overdue, then the work is taken over or listed as needing attention.
 
 ### C7 — Test
 
@@ -323,6 +368,9 @@ The control plane suspends old campaigns first. Affected work stays stopped unti
 | `list_codebase_targets` | List registered git-host pointers (no source) | none |
 | `register_codebase_target` | Record a git identity (`owner/name` or clean remote URL + branch + SHA). Planning only. | `provider`, `repositoryId`, `targetBranch`, `baseCommitSha` |
 | `propose_plan_expansion` | Suggest a child item for human review | `parentItemId`, `key`, `title`, `typeId`, `rationale` |
+| `propose_work_item` | Suggest one claimable unit of work against an approved outline item; a person creates it. Dependencies you name plus ones inferred from `depends_on` relations | `knowledgeItemId`, `key`, `title`, `description`, optional `dependsOn` |
+| `list_knowledge_questions` | Read the questions reviewers asked about items, with the content they read (C4b) | optional `knowledgeItemId`, `status` |
+| `answer_knowledge_question` | Answer one open question in text. Never changes the item | `questionId`, `answer` |
 | `list_schemas` | Discover active `typeId` / `schemaVersion` pairs accepted by plan import. Prefer `requirements.functional` and `requirements.nonfunctional`; `plan.*` stays valid | none |
 | `get_project_metrics` | Read authorized metrics. `work.completion_estimate` is how much work is reported complete. `closedloop.evidence_backed_completion` counts only human-verified items. The ratios are separate | none |
 | `list_relation_types` | Discover active relation codes, endpoint constraints, direction and cardinality | none |

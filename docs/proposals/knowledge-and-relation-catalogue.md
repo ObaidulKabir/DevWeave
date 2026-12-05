@@ -1,6 +1,6 @@
 # Proposal: the design catalogue — knowledge types, relations and templates
 
-Status: proposal, revision 2, decisions needed (section 14) · Date: 2026-12-06
+Status: proposal, revision 2, decisions recorded (section 14) · Date: 2026-12-06
 
 ## 1. Summary
 
@@ -476,9 +476,11 @@ the test case type. Tenant extensions come later, as the specification catalogue
 Phase 3 adds relation attributes to relationships: a small schema per relation type, checked when a relationship is
 created, like content is checked against a type's schema.
 
-## 14. Decisions needed
+## 14. Decisions
 
-| # | Question | Recommendation |
+All eight recommendations were accepted on 2026-12-06.
+
+| # | Question | Decision |
 | --- | --- | --- |
 | 1 | Adopt the three layers: common facets, universal types, domain packs? | Yes. It covers most software without a hundred types for everyone |
 | 2 | Facets inside each item's content (a shared schema part) rather than new columns on every item? | Yes for now: no database change; indexed later if filtering needs it |

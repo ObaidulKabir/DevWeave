@@ -28,6 +28,7 @@ public static class AgentEndpoints
 
         group.MapPost("/agents", RegisterAgentAsync);
         group.MapGet("/agents", ListAgentsAsync);
+        group.MapPut("/agents/{agentId:guid}/alias", AssignAliasAsync);
         group.MapPost("/agents/{agentId:guid}/credentials", IssueCredentialAsync);
         group.MapGet("/agents/{agentId:guid}/credentials", ListCredentialsAsync);
         group.MapPost("/agents/{agentId:guid}/credentials/{credentialId:guid}/revoke", RevokeCredentialAsync);
@@ -238,6 +239,42 @@ public static class AgentEndpoints
     {
         var agents = await useCase.ExecuteAsync(new TenantId(tenantId), ct);
         return Results.Ok(agents.Select(MapAgent).ToList());
+    }
+
+    private static async Task<IResult> AssignAliasAsync(
+        Guid tenantId,
+        Guid agentId,
+        AssignAgentAliasRequest request,
+        AssignAgentAlias useCase,
+        HttpContext http,
+        CancellationToken ct)
+    {
+        try
+        {
+            var agent = await useCase.ExecuteAsync(
+                new TenantId(tenantId),
+                new PrincipalId(agentId),
+                AuthenticatedPrincipal.GetId(http),
+                request.Alias,
+                ct);
+            return Results.Ok(MapAgent(agent));
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.BadRequest(new AgentError("invalid-alias", ex.Message));
+        }
+        catch (NotFoundException)
+        {
+            return Results.NotFound();
+        }
+        catch (ConflictException ex)
+        {
+            return Results.Conflict(new AgentError("agent-conflict", ex.Message));
+        }
+        catch (UnauthorizedTenantException ex)
+        {
+            return Results.Json(new AgentError("forbidden", ex.Message), statusCode: StatusCodes.Status403Forbidden);
+        }
     }
 
     private static async Task<IResult> IssueCredentialAsync(
@@ -676,7 +713,7 @@ public static class AgentEndpoints
         new(Guid.Parse(user.FindFirst(AuthClaims.PrincipalId)!.Value));
 
     private static AgentResponse MapAgent(Principal agent) =>
-        new(agent.Id.Value, agent.TenantId.Value, agent.Email, agent.Type, agent.IsActive);
+        new(agent.Id.Value, agent.TenantId.Value, agent.Email, agent.Type, agent.IsActive, agent.Alias);
 
     private static AgentCredentialIssuedResponse MapCredential(AgentCredentialIssued issued) =>
         new(

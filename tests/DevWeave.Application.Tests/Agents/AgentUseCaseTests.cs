@@ -341,6 +341,48 @@ public sealed class AgentUseCaseTests
     }
 
     [Fact]
+    public async Task Owner_assigns_an_agent_alias_and_other_roles_cannot()
+    {
+        var fakes = CreateFakes();
+        var tenant = Tenant.Create("Alpha Corp");
+        var agent = await SeedAgentAsync(fakes, tenant.Id, "builder@agents.devweave.local");
+        var owner = await SeedHumanAsync(fakes, tenant.Id, "owner@alphacorp.com");
+        var useCase = new AssignAgentAlias(fakes.Principals, fakes.Memberships, fakes.UnitOfWork);
+
+        var named = await useCase.ExecuteAsync(tenant.Id, agent.Id, owner.Id, "  Builder  ");
+        Assert.Equal("Builder", named.Alias);
+        Assert.Equal("builder@agents.devweave.local", named.Email);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            useCase.ExecuteAsync(tenant.Id, agent.Id, owner.Id, "   "));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            useCase.ExecuteAsync(tenant.Id, agent.Id, owner.Id, new string('a', Principal.MaxAliasLength + 1)));
+
+        var member = Principal.Create(tenant.Id, "member@alphacorp.com", PrincipalType.Human);
+        await fakes.Principals.AddAsync(member);
+        var memberMembership = Membership.Invite(tenant.Id, member.Id, MembershipRole.Member);
+        memberMembership.Activate();
+        await fakes.Memberships.AddAsync(memberMembership);
+        await Assert.ThrowsAsync<UnauthorizedTenantException>(() =>
+            useCase.ExecuteAsync(tenant.Id, agent.Id, member.Id, "Member name"));
+
+        var admin = Principal.Create(tenant.Id, "admin@alphacorp.com", PrincipalType.Human);
+        await fakes.Principals.AddAsync(admin);
+        var adminMembership = Membership.Invite(tenant.Id, admin.Id, MembershipRole.Admin);
+        adminMembership.Activate();
+        await fakes.Memberships.AddAsync(adminMembership);
+        await Assert.ThrowsAsync<UnauthorizedTenantException>(() =>
+            useCase.ExecuteAsync(tenant.Id, agent.Id, admin.Id, "Admin name"));
+
+        var otherAgent = await SeedAgentAsync(fakes, tenant.Id, "other@agents.devweave.local");
+        await Assert.ThrowsAsync<UnauthorizedTenantException>(() =>
+            useCase.ExecuteAsync(tenant.Id, agent.Id, otherAgent.Id, "Agent name"));
+
+        Assert.Equal("Builder", agent.Alias);
+        Assert.Equal("builder@agents.devweave.local", agent.Email);
+    }
+
+    [Fact]
     public async Task AGT_013_approval_by_an_agent_principal_is_denied()
     {
         var fakes = CreateFakes();

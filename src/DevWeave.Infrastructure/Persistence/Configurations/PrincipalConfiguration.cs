@@ -28,6 +28,9 @@ internal sealed class PrincipalConfiguration : IEntityTypeConfiguration<Principa
             .IsRequired()
             .HasMaxLength(256);
 
+        builder.Property(p => p.Alias)
+            .HasMaxLength(Principal.MaxAliasLength);
+
         builder.Property(p => p.Type)
             .HasConversion<int>()
             .IsRequired();

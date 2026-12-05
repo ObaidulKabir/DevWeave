@@ -22,6 +22,11 @@ export function humanizeKey(key: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+/** "plan.requirement" -> "Plan requirement". */
+export function knowledgeTypeLabel(typeId: string): string {
+  return humanizeKey(typeId.replace(/\./g, ' '));
+}
+
 export interface FieldChange {
   path: string;
   label: string;

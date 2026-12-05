@@ -19,6 +19,7 @@ import type {
   AgentCredentialIssued,
   AgentGrant,
   AgentPrincipal,
+  KeyTestResult,
   Lease,
   Membership,
   WhoAmI,
@@ -184,10 +185,13 @@ export function AgentsPage() {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [issued, setIssued] = useState<AgentCredentialIssued | null>(null);
   const [copied, setCopied] = useState(false);
+  const [testingKey, setTestingKey] = useState(false);
+  const [keyTest, setKeyTest] = useState<KeyTestResult | null>(null);
   const secretRef = useRef<HTMLElement>(null);
 
   // The Issue key form sits far down the agent panel; bring the one-time secret into view when it appears.
   useEffect(() => {
+    setKeyTest(null);
     if (issued) secretRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [issued]);
 
@@ -640,6 +644,23 @@ export function AgentsPage() {
       })
     : '';
 
+  async function testIssuedKey() {
+    if (!tenantId || !issued) return;
+    setTestingKey(true);
+    setKeyTest(null);
+    try {
+      const result = await apiFetch<KeyTestResult>(`/tenants/${tenantId}/agent-credentials/${issued.id}/test`, {
+        method: 'POST',
+        body: JSON.stringify({ secret: issued.plainTextSecret, projectId: project?.id ?? null }),
+      });
+      setKeyTest(result);
+    } catch (err) {
+      setNote(describeError(err));
+    } finally {
+      setTestingKey(false);
+    }
+  }
+
   async function copyConnection() {
     if (!connectionPaste) return;
     try {
@@ -676,10 +697,30 @@ export function AgentsPage() {
         <button type="button" className="btn btn-primary" onClick={() => void copyConnection()}>
           {copied ? 'Copied' : 'Copy connection'}
         </button>
+        <button type="button" className="btn btn-ghost" disabled={testingKey || !live} onClick={() => void testIssuedKey()}>
+          {testingKey ? 'Testing…' : 'Test this key'}
+        </button>
         <button type="button" className="btn btn-ghost" onClick={() => setIssued(null)}>
           I have stored it
         </button>
       </div>
+      {keyTest ? (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-white px-3 py-2" role="status">
+          <p className="text-xs font-semibold text-[var(--ink)]">
+            {keyTest.ok ? 'Key works end to end.' : 'Key test failed.'}
+          </p>
+          <ul className="mt-1 space-y-1 text-xs">
+            {keyTest.stages.map((stage) => (
+              <li key={stage.name}>
+                <span className="font-mono">
+                  {stage.status === 'passed' ? '✓' : stage.status === 'failed' ? '✗' : '–'} {stage.name}
+                </span>{' '}
+                <span className="text-[var(--muted)]">{stage.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </section>
   ) : null;
 
@@ -1256,14 +1297,10 @@ export function AgentsPage() {
 
               <Disclosure title="How this agent calls DevWeave">
                 <p className="text-sm text-[var(--muted)]">
-                  <Link to="/access" className="font-semibold text-[var(--signal)] hover:underline">Full MCP setup</Link>
-                  {' '}has the commands to paste into the agent.
+                  The connection copied when a key is issued contains the secret, the exchange address, and this application’s MCP address.
                 </p>
                 <pre className="overflow-x-auto rounded-xl border border-[var(--line)] bg-white px-3 py-3 font-mono text-[11px] leading-relaxed text-[var(--ink)]">
-{`POST ${publicApiOrigin()}/tenants/${tenantId ?? '{tenantId}'}/agents/${selected.agent.id}/authenticate
-{ "credentialId": "<key id>", "secret": "<secret>" }
-
-POST ${publicApiOrigin()}/tenants/${tenantId ?? '{tenantId}'}/projects/${project?.id ?? '{projectId}'}/mcp/rpc`}
+{`POST ${publicApiOrigin()}/tenants/${tenantId ?? '{tenantId}'}/projects/${project?.id ?? '{projectId}'}/mcp/rpc`}
                 </pre>
               </Disclosure>
 

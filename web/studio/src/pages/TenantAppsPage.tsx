@@ -186,13 +186,6 @@ export function TenantAppsPage() {
                       >
                         Manage Agents
                       </Link>
-                      <Link
-                        className="btn btn-ghost"
-                        to="/access"
-                        onClick={() => setProjectId(item.id)}
-                      >
-                        MCP keys
-                      </Link>
                     </div>
                   </li>
                 );

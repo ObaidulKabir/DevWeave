@@ -68,8 +68,10 @@ export function SettingsPage() {
           Hidden or disabled controls are presentation only. The API re-checks tenant membership, project grants and
           principal type on every request. Sign in at <Link className="font-semibold text-[var(--signal)] hover:underline" to="/login">/login</Link> to mint a
           pilot Owner token (session preferred; <code className="font-mono">VITE_API_TOKEN</code> remains a local fallback).
-          Create applications and MCP agent API keys on the{' '}
-          <Link className="font-semibold text-[var(--signal)] hover:underline" to="/access">Access</Link> page.
+          Create applications on{' '}
+          <Link className="font-semibold text-[var(--signal)] hover:underline" to="/apps">Applications</Link>
+          {' '}and connect agents on{' '}
+          <Link className="font-semibold text-[var(--signal)] hover:underline" to="/agents">Agents</Link>.
         </p>
       </Panel>
     </div>

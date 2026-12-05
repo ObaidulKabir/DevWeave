@@ -457,7 +457,9 @@ How a functional requirement's form would look:
 ## 13. Compatibility and delivery
 
 **Compatibility.** Existing types are enriched as version 1.1 with optional fields only, so every saved item still
-validates. New types start at 1.0. New relation types are added; stricter endpoint rules (for example `implements`
+validates. An item keeps the type and schema version it was created with, and its revisions must use that version, so
+existing items stay on 1.0 (which therefore stays published) while new items use 1.1. Every 1.0 field is in 1.1 with
+the same rules, so the 1.1 template's help applies to 1.0 items too. New types start at 1.0. New relation types are added; stricter endpoint rules (for example `implements`
 becoming component → interface, specification or state machine) apply to new edges only, and existing edges are
 listed for review. Relation attributes are optional and empty on existing edges. The `plan.test` rule is replaced by
 the test case type. Tenant extensions come later, as the specification catalogue's overlays do today.

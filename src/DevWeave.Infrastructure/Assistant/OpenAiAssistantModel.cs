@@ -5,11 +5,13 @@ using OpenAI.Chat;
 namespace DevWeave.Infrastructure.Assistant;
 
 /// <summary>
-/// The fallback model provider behind <see cref="IAssistantModel"/>: OpenAI through its official .NET SDK. The key
-/// comes from the platform's environment (OPENAI_API_KEY, or Assistant__Secondary__ApiKey), never from tenant data or
-/// the database. Without a key the gateway refuses every call with a "not configured" failure instead of guessing.
-/// Used only as the secondary gateway behind <see cref="FallbackAssistantModel"/>, so its request shape mirrors the
-/// primary gateway's: one system instruction plus a short message list, no tools or structured output.
+/// A model provider behind <see cref="IAssistantModel"/>: OpenAI through its official .NET SDK. The key comes from
+/// the platform's environment (OPENAI_API_KEY, or Assistant__ApiKey / Assistant__Secondary__ApiKey depending on
+/// which slot it is configured in), never from tenant data or the database. Without a key the gateway refuses every
+/// call with a "not configured" failure instead of guessing. May be used as either the primary or the secondary
+/// gateway behind <see cref="FallbackAssistantModel"/> - see Program.cs's BuildAssistantGateway - so its request
+/// shape mirrors <see cref="AnthropicAssistantModel"/>'s: one system instruction plus a short message list, no tools
+/// or structured output.
 /// </summary>
 public sealed class OpenAiAssistantModel : IAssistantModel
 {
@@ -28,7 +30,7 @@ public sealed class OpenAiAssistantModel : IAssistantModel
     {
         if (_client is null)
             throw new AssistantProviderException(AssistantProviderFailure.NotConfigured,
-                "No fallback model provider key is configured on this DevWeave server. Set OPENAI_API_KEY for the API.");
+                "No model provider key is configured on this DevWeave server. Set OPENAI_API_KEY for the API.");
 
         var messages = new List<ChatMessage> { new SystemChatMessage(request.System) };
         messages.AddRange(request.Messages.Select(ToMessage));
@@ -42,29 +44,29 @@ public sealed class OpenAiAssistantModel : IAssistantModel
         catch (ClientResultException ex) when (ex.Status is 401 or 403)
         {
             throw new AssistantProviderException(AssistantProviderFailure.NotConfigured,
-                $"The fallback model provider rejected the configured key: {ex.Message}", ex);
+                $"The model provider rejected the configured key: {ex.Message}", ex);
         }
         catch (ClientResultException ex) when (ex.Status == 429)
         {
             throw new AssistantProviderException(AssistantProviderFailure.RateLimited,
-                $"The fallback model provider is busy. Try again in a moment. ({ex.Message})", ex);
+                $"The model provider is busy. Try again in a moment. ({ex.Message})", ex);
         }
         catch (ClientResultException ex) when (ex.Status >= 500)
         {
             throw new AssistantProviderException(AssistantProviderFailure.Unavailable,
-                $"The fallback model provider had a problem. Try again in a moment. ({ex.Message})", ex);
+                $"The model provider had a problem. Try again in a moment. ({ex.Message})", ex);
         }
         catch (ClientResultException ex)
         {
             // Covers a request OpenAI refused as invalid, including an account out of credit or quota, where
             // ex.Message already carries the provider's own wording.
             throw new AssistantProviderException(AssistantProviderFailure.Rejected,
-                $"The fallback model provider refused the request: {ex.Message}", ex);
+                $"The model provider refused the request: {ex.Message}", ex);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && ct.IsCancellationRequested is false)
         {
             throw new AssistantProviderException(AssistantProviderFailure.Unavailable,
-                $"The fallback model provider could not be reached: {ex.Message}", ex);
+                $"The model provider could not be reached: {ex.Message}", ex);
         }
 
         var completion = response.Value;

@@ -13,6 +13,9 @@ const apiFetch = vi.hoisted(() => vi.fn(() => Promise.resolve([])));
 
 vi.mock('../src/lib/api', () => ({ apiFetch }));
 
+// The Knowledge page names people through the signed-in session; these pages render without one.
+vi.mock('../src/lib/usePrincipalLabels', () => ({ usePrincipalLabels: () => (id: string) => id }));
+
 vi.mock('../src/workspace/WorkspaceContext', () => ({
   useWorkspace: () => ({
     tenantId: 'tenant-1',
@@ -20,6 +23,8 @@ vi.mock('../src/workspace/WorkspaceContext', () => ({
     live: true,
     busy: false,
     run: async (work: () => Promise<unknown>) => work(),
+    outline: { nodes: [], proposals: [], links: [] },
+    workItems: [],
     setEvidence: () => undefined,
     setKnowledge: () => undefined,
     evidence: [

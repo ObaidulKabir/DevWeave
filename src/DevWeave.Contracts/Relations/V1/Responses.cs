@@ -26,7 +26,9 @@ public sealed record RelationTypeResponse(
     IReadOnlyCollection<string> AllowedTargetTypeIds,
     RelationDirection Direction,
     RelationCardinality Cardinality,
-    RelationTypeStatus Status);
+    RelationTypeStatus Status,
+    string? Phrase = null,
+    string? InversePhrase = null);
 
 /// <summary>
 /// A single explained traversal hop, normalized to the walk direction (SRS REL-005).

@@ -70,50 +70,23 @@ export function diffContent(beforeRaw: string, afterRaw: string): FieldChange[] 
   return changes;
 }
 
-export interface FunctionalCriterion {
-  id: string;
-  statement: string;
-}
-
-export interface FunctionalRequirementContent {
-  description: string;
-  acceptanceCriteria: FunctionalCriterion[];
-}
-
-/**
- * The requirements.functional 1.0 shape: a description plus acceptance criteria.
- * Null when the document has any other property, so unrelated schemas stay on the generic editor.
- */
-export function toFunctionalRequirement(raw: string): FunctionalRequirementContent | null {
-  const parsed = parseContent(raw);
-  if (!parsed.ok || typeof parsed.value !== 'object' || parsed.value === null || Array.isArray(parsed.value)) return null;
-  const obj = parsed.value as Record<string, unknown>;
-  const keys = Object.keys(obj);
-  if (keys.length === 0 || keys.some((key) => key !== 'description' && key !== 'acceptanceCriteria')) return null;
-  if (typeof obj.description !== 'string' || !Array.isArray(obj.acceptanceCriteria)) return null;
-  const acceptanceCriteria: FunctionalCriterion[] = [];
-  for (const item of obj.acceptanceCriteria) {
-    if (typeof item !== 'object' || item === null || Array.isArray(item)) return null;
-    const row = item as Record<string, unknown>;
-    if (typeof row.id !== 'string' || typeof row.statement !== 'string') return null;
-    if (Object.keys(row).some((key) => key !== 'id' && key !== 'statement')) return null;
-    acceptanceCriteria.push({ id: row.id, statement: row.statement });
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.keys(value as Record<string, unknown>)
+        .sort()
+        .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+    );
   }
-  return { description: obj.description, acceptanceCriteria };
+  return value;
 }
 
-export function functionalRequirementJson(content: FunctionalRequirementContent): string {
-  return JSON.stringify(content, null, 2);
-}
-
-/** Flat top-level string fields, used by the guided editor. Null when the content is not a plain object of scalars. */
-export function toFlatFields(raw: string): Record<string, string> | null {
-  const parsed = parseContent(raw);
-  if (!parsed.ok || typeof parsed.value !== 'object' || parsed.value === null || Array.isArray(parsed.value)) return null;
-  const fields: Record<string, string> = {};
-  for (const [key, value] of Object.entries(parsed.value as Record<string, unknown>)) {
-    if (value !== null && typeof value === 'object') return null;
-    fields[key] = value === null || value === undefined ? '' : String(value);
-  }
-  return fields;
+/** Whether two revisions' content say the same thing, ignoring formatting and key order. */
+export function sameContent(leftRaw: string, rightRaw: string): boolean {
+  if (leftRaw === rightRaw) return true;
+  const left = parseContent(leftRaw);
+  const right = parseContent(rightRaw);
+  if (!left.ok || !right.ok) return false;
+  return JSON.stringify(canonical(left.value)) === JSON.stringify(canonical(right.value));
 }

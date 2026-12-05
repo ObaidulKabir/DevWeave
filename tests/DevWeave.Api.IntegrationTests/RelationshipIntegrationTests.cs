@@ -57,9 +57,13 @@ public sealed class RelationshipIntegrationTests : IClassFixture<IdentityTestFac
             Assert.Equal(RelationTypeStatus.Active, t.Status);
             Assert.Equal(RelationDirection.Forward, t.Direction);
             Assert.Equal(RelationCardinality.ManyToMany, t.Cardinality);
+            Assert.False(string.IsNullOrWhiteSpace(t.Phrase));
+            Assert.False(string.IsNullOrWhiteSpace(t.InversePhrase));
         });
 
         var satisfies = Assert.Single(types, t => t.Code == "satisfies");
+        Assert.Equal("satisfies", satisfies.Phrase);
+        Assert.Equal("is satisfied by", satisfies.InversePhrase);
         Assert.Contains("architecture.decision", satisfies.AllowedSourceTypeIds);
         Assert.Contains("requirements.functional", satisfies.AllowedTargetTypeIds);
         Assert.Empty(Assert.Single(types, t => t.Code == "references").AllowedSourceTypeIds);

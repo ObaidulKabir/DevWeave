@@ -15,6 +15,7 @@ using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.Relations;
 using DevWeave.Domain.Schema;
 using DevWeave.Domain.Schema.Templates;
 using Microsoft.Extensions.Logging;
@@ -814,6 +815,8 @@ public sealed class McpServer
                     id = type.Id.Value,
                     type.Code,
                     type.Name,
+                    phrase = RelationPhrases.Phrase(type.Code),
+                    inversePhrase = RelationPhrases.Inverse(type.Code),
                     allowedSourceTypeIds = type.AllowedSourceTypeIds,
                     allowedTargetTypeIds = type.AllowedTargetTypeIds,
                     direction = type.Direction.ToString(),

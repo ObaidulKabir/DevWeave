@@ -429,7 +429,7 @@ public sealed class McpServer
                             schemaVersion = StringProp("Must match list_schemas.schemaVersion."),
                             classification = StringProp("Public, Internal, Confidential, or Restricted. Must not exceed the agent grant ceiling."),
                             representationKind = StringProp("Text, StructuredData, Diagram, Chart, Document, Media, or ExternalReference. SourceCode is refused."),
-                            content = StringProp("Item body. Not source code or secrets. Max 100000 characters."),
+                            content = StringProp("Item body as a JSON-encoded string that conforms to the type's list_schemas.contentSchema (see exampleContent), for example \"{\\\"statement\\\":\\\"...\\\"}\". Plain prose is rejected. Not source code or secrets. Max 100000 characters."),
                             reason = StringProp("Why this item belongs in the initial plan."),
                             description = StringProp("Optional longer summary."),
                         },
@@ -515,7 +515,7 @@ public sealed class McpServer
                 baseCommitSha = StringProp("7-40 character hex SHA."),
             },
             ["provider", "repositoryId", "targetBranch", "baseCommitSha"]),
-        NamedTool("list_schemas", "List active published Knowledge schemas plus catalogue metadata (isCanonical, storageKind). Prefer canonical typeIds such as requirements.functional / requirements.nonfunctional for new plans; legacy plan.* schemas remain valid. Call before propose_initial_plan and copy typeId (namespace) and schemaVersion. Aggregate-mapped catalogue concepts (planning.work-item, execution.activity-report, verification.result) are not Knowledge schemas.",
+        NamedTool("list_schemas", "List active published Knowledge schemas plus catalogue metadata (isCanonical, storageKind). Prefer canonical typeIds such as requirements.functional / requirements.nonfunctional for new plans; legacy plan.* schemas remain valid. Call before propose_initial_plan and copy typeId (namespace) and schemaVersion. Each schema carries contentSchema (the JSON Schema its content must satisfy) and exampleContent (a valid starting document); knowledge content is the JSON-encoded string of an object that conforms to contentSchema, not free text. Aggregate-mapped catalogue concepts (planning.work-item, execution.activity-report, verification.result) are not Knowledge schemas.",
             new { }, Array.Empty<string>()),
         NamedTool("list_relation_types", "List active relation types for plan-import relations. Call before propose_initial_plan if you include relations. Use code as relationTypeCode. sourceRef and targetRef must be knowledge refs from the same bundle, not file paths.",
             new { }, Array.Empty<string>()),
@@ -758,6 +758,8 @@ public sealed class McpServer
                         schema.Description,
                         isCanonical = type?.IsCanonical ?? false,
                         storageKind = type?.StorageKind.ToString() ?? KnowledgeStorageKind.KnowledgeEnvelope.ToString(),
+                        contentSchema = SchemaExampleBuilder.ParseSchema(schema.Document),
+                        exampleContent = SchemaExampleBuilder.BuildExampleContent(schema.Document),
                     };
                 })
                 .ToArray(),
@@ -1092,7 +1094,11 @@ public sealed class McpServer
         UnauthorizedTenantException => new JsonRpcError(-32003, ex.Message, new { kind = "forbidden" }),
         SpecDecisionRejectedException rejected => new JsonRpcError(-32602, ex.Message,
             new { kind = "invalid", issues = rejected.Issues.Select(i => new { i.Path, i.Message }) }),
-        PayloadValidationException => new JsonRpcError(-32602, ex.Message, new { kind = "invalid" }),
+        PayloadValidationException invalidPayload => new JsonRpcError(-32602,
+            invalidPayload.Issues.Count == 0
+                ? ex.Message
+                : $"{ex.Message} {string.Join("; ", invalidPayload.Issues.Take(5).Select(i => $"{i.Path}: {i.Message}"))}",
+            new { kind = "invalid", issues = invalidPayload.Issues.Select(i => new { i.Path, i.Message }) }),
         ProhibitedContentException => new JsonRpcError(-32602, ex.Message, new { kind = "prohibited-content" }),
         InvalidOperationException when ex.Message.StartsWith("Unknown tool", StringComparison.Ordinal)
             => new JsonRpcError(-32601, ex.Message, new { kind = "unknown-tool" }),

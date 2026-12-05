@@ -13,6 +13,7 @@ using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.Schema;
 
 namespace DevWeave.Application.Planning;
 
@@ -352,8 +353,9 @@ public sealed class PlanImportService(
 
         var knowledgeRefs = new HashSet<string>(StringComparer.Ordinal);
         var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var draft in payload.Knowledge)
+        for (var draftIndex = 0; draftIndex < payload.Knowledge.Count; draftIndex++)
         {
+            var draft = payload.Knowledge[draftIndex];
             RequireRef(draft.Ref, "knowledge");
             if (!knowledgeRefs.Add(draft.Ref))
                 throw new ArgumentException($"Duplicate knowledge ref '{draft.Ref}'.");
@@ -383,7 +385,16 @@ public sealed class PlanImportService(
                 throw new NotFoundException($"No active schema '{draft.TypeId}' version '{draft.SchemaVersion}' is registered.");
             var issues = payloads.Validate(draft.Content, schema.Document);
             if (issues.Count > 0)
-                throw new PayloadValidationException(issues);
+            {
+                var prefix = $"knowledge[{draftIndex}] ({draft.TypeId}, ref '{draft.Ref}') content";
+                throw new PayloadValidationException(issues
+                    .Select(i => new SchemaValidationIssue(
+                        i.Path == "$" ? prefix : $"{prefix}{i.Path}",
+                        i.Message + (i.Message.StartsWith("Invalid JSON payload", StringComparison.Ordinal)
+                            ? " Content must be a JSON-encoded object matching list_schemas contentSchema; see exampleContent."
+                            : string.Empty)))
+                    .ToList());
+            }
         }
 
         if (payload.Outline is null || payload.Outline.Count == 0)

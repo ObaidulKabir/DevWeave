@@ -668,6 +668,60 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
     }
 
     [Fact]
+    public async Task Propose_initial_plan_names_the_failing_item_and_path_when_content_is_not_valid()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var url = McpUrl(seed);
+        var outline = new object[] { new { itemRef = "root", parentRef = (string?)null, position = 0 } };
+
+        foreach (var (id, content, expectedHint) in new[]
+        {
+            (1, "Plain prose, not JSON.", "JSON-encoded object"),
+            (2, "{\"unexpected\":true}", string.Empty),
+        })
+        {
+            using var document = await CallToolAsync(agent, url, id, new
+            {
+                name = "propose_initial_plan",
+                arguments = Core($"bad-content-{Guid.NewGuid():N}", new[] { Note("root", content: content) }, outline),
+            });
+            var error = document.RootElement.GetProperty("error");
+            Assert.Equal(-32602, error.GetProperty("code").GetInt32());
+            Assert.Equal("invalid", error.GetProperty("data").GetProperty("kind").GetString());
+            var issues = error.GetProperty("data").GetProperty("issues").EnumerateArray().ToArray();
+            Assert.NotEmpty(issues);
+            Assert.All(issues, issue => Assert.StartsWith(
+                "knowledge[0] (doc.note, ref 'root') content", issue.GetProperty("path").GetString(), StringComparison.Ordinal));
+            Assert.Contains("knowledge[0]", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+            Assert.Contains(expectedHint, string.Join(' ', issues.Select(i => i.GetProperty("message").GetString())), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task List_schemas_exposes_content_schema_and_an_example_that_validates()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var url = McpUrl(seed);
+
+        using var schemas = await CallToolAsync(agent, url, 1, new { name = "list_schemas", arguments = new { } });
+        var note = McpJson.Payload(schemas.RootElement).GetProperty("schemas").EnumerateArray()
+            .Single(s => s.GetProperty("typeId").GetString() == "doc.note" && s.GetProperty("schemaVersion").GetString() == "1.0");
+        Assert.Equal(JsonValueKind.Object, note.GetProperty("contentSchema").ValueKind);
+        var example = note.GetProperty("exampleContent").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(example));
+
+        var outline = new object[] { new { itemRef = "root", parentRef = (string?)null, position = 0 } };
+        using var proposed = await CallToolAsync(agent, url, 2, new
+        {
+            name = "propose_initial_plan",
+            arguments = Core($"example-{Guid.NewGuid():N}", new[] { Note("root", content: example!) }, outline),
+        });
+        Assert.False(proposed.RootElement.TryGetProperty("error", out _), proposed.RootElement.ToString());
+    }
+
+    [Fact]
     public async Task Propose_initial_plan_refuses_invalid_design_bundles()
     {
         var seed = await SeedAsync(planning: true, execution: false);

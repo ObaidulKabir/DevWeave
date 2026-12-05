@@ -8,7 +8,7 @@ import { slugifyKey } from '../lib/apps';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { agentAliasMaxLength, agentListLabel } from '../lib/agentAlias';
-import { agentKeyTitle, defaultKeyLabel } from '../lib/agentKeyLabel';
+import { agentKeyTitle, defaultKeyLabel, keyPurposeForRelation } from '../lib/agentKeyLabel';
 import { agentConnectionPaste } from '../lib/agentConnection';
 import { projectRelation } from '../lib/agentRelation';
 import { ApiError, apiFetch, publicApiOrigin } from '../lib/api';
@@ -423,7 +423,7 @@ export function AgentsPage() {
       const credential = await apiFetch<AgentCredentialIssued>(`${base}/agents/${selected.agent.id}/credentials`, {
         method: 'POST',
         body: JSON.stringify({
-          label: keyForm.label.trim() || defaultKeyLabel(selected.agent, 'runtime'),
+          label: keyForm.label.trim() || defaultKeyLabel(selected.agent, keyPurposeForRelation(selectedRelation)),
           expiresAt: endOfDayIso(keyForm.expires),
         }),
       });
@@ -441,8 +441,8 @@ export function AgentsPage() {
         body: JSON.stringify({ actor: requireActor() }),
       });
     }, verb === 'disable'
-      ? `Key “${agentKeyTitle(selected.agent, credential.label)}” disabled. Enable it again at any time.`
-      : `Key “${agentKeyTitle(selected.agent, credential.label)}” enabled.`);
+      ? `Key “${agentKeyTitle(selected.agent, credential.label, selectedRelation)}” disabled. Enable it again at any time.`
+      : `Key “${agentKeyTitle(selected.agent, credential.label, selectedRelation)}” enabled.`);
   }
 
   function confirmRotate(credential: AgentCredential) {
@@ -450,7 +450,7 @@ export function AgentsPage() {
     const agentId = selected.agent.id;
     setConfirmation({
       title: 'Rotate API key?',
-      body: <>The key <strong>{agentKeyTitle(selected.agent, credential.label)}</strong> stops working immediately and a new secret is issued once. Update every runtime that uses it.</>,
+      body: <>The key <strong>{agentKeyTitle(selected.agent, credential.label, selectedRelation)}</strong> stops working immediately and a new secret is issued once. Update every runtime that uses it.</>,
       confirmLabel: 'Rotate key',
       action: async () => {
         const rotated = await apiFetch<AgentCredentialIssued>(`${base}/agents/${agentId}/credentials/${credential.id}/rotate`, {
@@ -468,7 +468,7 @@ export function AgentsPage() {
     const agentId = selected.agent.id;
     setConfirmation({
       title: 'Revoke API key?',
-      body: <>Revoking <strong>{agentKeyTitle(selected.agent, credential.label)}</strong> is permanent. Runtimes using it lose access at their next token exchange.</>,
+      body: <>Revoking <strong>{agentKeyTitle(selected.agent, credential.label, selectedRelation)}</strong> is permanent. Runtimes using it lose access at their next token exchange.</>,
       confirmLabel: 'Revoke key',
       danger: true,
       action: async () => {
@@ -1119,50 +1119,64 @@ export function AgentsPage() {
                 {selected.credentials.length === 0 ? (
                   <p className="text-sm text-[var(--muted)]">No keys. Issue one so a runtime can exchange it for a bearer token.</p>
                 ) : (
-                  <ul className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)]">
-                    {[...selected.credentials]
-                      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-                      .map((credential) => {
-                        const state = credentialState(credential);
-                        return (
-                          <li key={credential.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                            <div className="min-w-0">
-                              <p className={`text-sm font-semibold ${state === 'Revoked' ? 'text-[var(--muted)] line-through' : 'text-[var(--ink)]'}`}>
-                                {agentKeyTitle(selected.agent, credential.label)}
-                              </p>
-                              <p className="mt-0.5 font-mono text-[11px] text-[var(--muted)]">
-                                {shortId(credential.id)} · created {formatWhen(credential.createdAt)}
-                                {credential.expiresAt ? ` · expires ${formatWhen(credential.expiresAt)}` : ''}
-                                {credential.revokedAt ? ` · revoked ${formatWhen(credential.revokedAt)}` : ''}
-                              </p>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <StateBadge value={state} />
-                              {credential.status === 'Active' ? (
-                                <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => credentialAction(credential, 'disable')}>
-                                  Disable
-                                </button>
-                              ) : null}
-                              {credential.status === 'Disabled' ? (
-                                <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => credentialAction(credential, 'enable')}>
-                                  Enable
-                                </button>
-                              ) : null}
-                              {credential.status !== 'Revoked' ? (
-                                <>
-                                  <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => confirmRotate(credential)}>
-                                    Rotate
-                                  </button>
-                                  <button type="button" className="btn btn-ghost px-2 py-1 text-xs text-rose-700" disabled={disabled} onClick={() => confirmRevokeKey(credential)}>
-                                    Revoke
-                                  </button>
-                                </>
-                              ) : null}
-                            </div>
-                          </li>
-                        );
-                      })}
-                  </ul>
+                  <div className="overflow-x-auto rounded-xl border border-[var(--line)]">
+                    <table className="w-full min-w-[40rem] text-left text-sm">
+                      <thead className="bg-slate-50 text-[11px] uppercase tracking-[0.1em] text-[var(--muted)]">
+                        <tr>
+                          <th scope="col" className="px-3 py-2 font-semibold">Key</th>
+                          <th scope="col" className="px-3 py-2 font-semibold">Status</th>
+                          <th scope="col" className="px-3 py-2 font-semibold">Expires</th>
+                          <th scope="col" className="px-3 py-2"><span className="sr-only">Actions</span></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--line)]">
+                        {[...selected.credentials]
+                          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+                          .map((credential) => {
+                            const state = credentialState(credential);
+                            return (
+                              <tr key={credential.id} className={state === 'Revoked' ? 'text-[var(--muted)]' : ''}>
+                                <td className="px-3 py-2">
+                                  <p className={`font-semibold ${state === 'Revoked' ? 'line-through' : 'text-[var(--ink)]'}`}>
+                                    {agentKeyTitle(selected.agent, credential.label, selectedRelation)}
+                                  </p>
+                                  <p className="mt-0.5 font-mono text-[11px] text-[var(--muted)]">
+                                    {shortId(credential.id)} · created {formatWhen(credential.createdAt)}
+                                    {credential.revokedAt ? ` · revoked ${formatWhen(credential.revokedAt)}` : ''}
+                                  </p>
+                                </td>
+                                <td className="px-3 py-2"><StateBadge value={state} /></td>
+                                <td className="px-3 py-2 text-xs">{credential.expiresAt ? formatWhen(credential.expiresAt) : 'Never'}</td>
+                                <td className="px-3 py-2 text-right">
+                                  <div className="flex flex-wrap justify-end gap-1.5">
+                                    {credential.status === 'Active' ? (
+                                      <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => credentialAction(credential, 'disable')}>
+                                        Disable
+                                      </button>
+                                    ) : null}
+                                    {credential.status === 'Disabled' ? (
+                                      <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => credentialAction(credential, 'enable')}>
+                                        Enable
+                                      </button>
+                                    ) : null}
+                                    {credential.status !== 'Revoked' ? (
+                                      <>
+                                        <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => confirmRotate(credential)}>
+                                          Rotate
+                                        </button>
+                                        <button type="button" className="btn btn-ghost px-2 py-1 text-xs text-rose-700" disabled={disabled} onClick={() => confirmRevokeKey(credential)}>
+                                          Revoke
+                                        </button>
+                                      </>
+                                    ) : null}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
                 <form onSubmit={issueKey} className="flex flex-wrap items-end gap-3 rounded-xl border border-dashed border-[var(--line)] p-4">
                   <label className="min-w-[12rem] flex-1 space-y-1">
@@ -1170,12 +1184,12 @@ export function AgentsPage() {
                     <input
                       className="field text-sm"
                       value={keyForm.label}
-                      placeholder={defaultKeyLabel(selected.agent, 'runtime')}
+                      placeholder={agentKeyTitle(selected.agent, defaultKeyLabel(selected.agent, keyPurposeForRelation(selectedRelation)), selectedRelation)}
                       disabled={disabled}
                       onChange={(event) => setKeyForm((f) => ({ ...f, label: event.target.value }))}
                     />
                     <span className="block text-xs text-[var(--muted)]">
-                      Leave blank to name it {defaultKeyLabel(selected.agent, 'runtime')}.
+                      Leave blank to name it {agentKeyTitle(selected.agent, defaultKeyLabel(selected.agent, keyPurposeForRelation(selectedRelation)), selectedRelation)}.
                     </span>
                   </label>
                   <label className="space-y-1">

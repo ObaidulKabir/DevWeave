@@ -594,10 +594,10 @@ export function AccessPage() {
                 <Row
                   key={credential.id}
                   title={selectedAgent ? agentKeyTitle(selectedAgent, credential.label) : credential.label}
-                  subtitle={`${maskSecret(credential.id)} · created ${formatWhen(credential.createdAt)}`}
+                  subtitle={`${maskSecret(credential.id)} · created ${formatWhen(credential.createdAt)} · expires ${credential.expiresAt ? formatWhen(credential.expiresAt) : 'never'}`}
                   meta={
                     <div className="flex flex-col items-end gap-2">
-                      <StateBadge value={credential.status} />
+                      <StateBadge value={credential.status === 'Active' && credential.expiresAt && new Date(credential.expiresAt).getTime() < Date.now() ? 'Expired' : credential.status} />
                       {credential.status === 'Active' ? (
                         <button
                           type="button"

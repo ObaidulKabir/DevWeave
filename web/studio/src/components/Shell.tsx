@@ -8,7 +8,6 @@ import { BuildInfo } from './BuildInfo';
 const NAV = [
   ['/apps', 'Applications'],
   ['/agents', 'Agents'],
-  ['/access', 'Access / MCP'],
   ['/overview', 'Overview'],
   ['/plan-map', 'Plan map'],
   ['/plan-outline', 'Plan outline'],

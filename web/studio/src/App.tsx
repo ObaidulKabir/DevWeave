@@ -3,7 +3,6 @@ import { AuthProvider } from './auth/AuthContext';
 import { GuestOnly } from './components/GuestOnly';
 import { RequireAuth } from './components/RequireAuth';
 import { Shell } from './components/Shell';
-import { AccessPage } from './pages/AccessPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { CommercialPage } from './pages/CommercialPage';
@@ -62,7 +61,7 @@ export default function App() {
               <Route path="work" element={<WorkPage />} />
               <Route path="activity" element={<ActivityPage />} />
               <Route path="evidence" element={<EvidencePage />} />
-              <Route path="access" element={<AccessPage />} />
+              <Route path="access" element={<Navigate to="/agents" replace />} />
               <Route path="agents" element={<AgentsPage />} />
               <Route path="live" element={<LiveOperationsPage />} />
               <Route path="coordination" element={<CoordinationPage />} />

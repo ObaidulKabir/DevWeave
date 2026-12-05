@@ -27,11 +27,25 @@ Pick a case in section 4 before you call a tool.
 | Protocol | JSON-RPC 2.0, MCP protocol version `2026-07-28` |
 | Authentication | `Authorization: Bearer <agent token>` (an AI-agent principal with an active credential) |
 | Runtime identity | `X-Runtime-Id: <runtime id>` on every call after `register_runtime` |
-| Methods | `initialize`, `tools/list`, `tools/call`, `resources/list`, `prompts/list` |
+| Methods | `initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list`, `prompts/get` |
 | Arguments | Always a JSON **object** (or omitted). Arrays and other shapes are refused with `-32602`. Check your client, for example PowerShell must send a hashtable, not `$args` |
 
-DevWeave does not publish MCP resources or prompts yet. `resources/list` and `prompts/list` return compliant
-empty collections with explicit cache metadata; clients should not patch or invent entries.
+**Resources.** The design catalogue is published as read-only MCP resources (JSON), the same for every project:
+
+| URI | Contains |
+| --- | --- |
+| `devweave://catalogue` | Every type that has a template: `typeId`, name, category, key prefix, what it is for and not for, and the `schemaVersion` new items use |
+| `devweave://templates/{typeId}` | That type's template, exactly as `get_template` returns it |
+
+**Prompts.** Two prompts write or check one item from its template. Arguments are strings.
+
+| Prompt | Arguments | Gives you |
+| --- | --- | --- |
+| `draft_knowledge_item` | `typeId`, `idea` | Instructions to write one item from the idea: the fields with help and examples, the facets, the checklist, readiness, usual relations and a worked example, then how to submit it |
+| `review_knowledge_item` | `typeId`, `content` | Instructions to check content against the checklist and readiness, point by point, before you propose it |
+
+`resources/list` and `prompts/list` carry explicit cache metadata (`cacheScope`, `resultType`, `ttlMs`). An
+unknown URI or prompt is `-32004`; a missing prompt argument is `-32602`.
 
 `tools/call` returns a JSON-RPC **object** (never a top-level JSON array). The `result` is an MCP
 CallToolResult: `content` (text JSON), `structuredContent` (the same payload as an object), and
@@ -43,8 +57,8 @@ collections:
 | --- | --- |
 | `list_channels` | `{ "channels": [ { "id", "type", "channelType", ... } ] }` |
 | `list_messages` / `read_messages_after_cursor` | `{ "messages": [ ... ], "nextCursor" }` |
-| `list_schemas` | `{ "schemas": [ { typeId, schemaVersion, isCanonical, storageKind } ], "knowledgeTypes": [ ... ] }` — prefer canonical ids such as `requirements.functional` / `requirements.nonfunctional`; legacy `plan.*` remains valid |
-| `list_relation_types` | `{ "relationTypes": [ ... ] }` |
+| `list_schemas` | `{ "schemas": [ { typeId, schemaVersion, isLatest, isCanonical, storageKind, contentSchema, exampleContent } ], "knowledgeTypes": [ { typeId, name, category, useFor, latestSchemaVersion, hasTemplate } ] }` — prefer canonical ids such as `requirements.functional` / `requirements.nonfunctional`; legacy `plan.*` remains valid |
+| `list_relation_types` | `{ "relationTypes": [ { "code", "name", "phrase", "inversePhrase", "allowedSourceTypeIds", "allowedTargetTypeIds", ... } ] }` |
 | `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl" } ] }` |
 | `list_work_items` | `{ "workItems": [ { "id", "key", "plannedState", "reportedState", "verificationState", "approvalState", "version", ... } ] }` |
 | `list_work_packages` | `{ "workPackages": [ ... ] }` |
@@ -83,6 +97,31 @@ control plane: decisions, grants, leases, and claims. Humans supervise in Studio
 
 Two products on two machines are two runtimes. They do not share a lease. A retry uses the same
 idempotency key. A move to a new device starts at case C0 and does not heartbeat a lease held on the old device.
+
+### Writing design: templates, versions, facets and relations
+
+Knowledge items and the relations between them are the design. A person decides from them and an agent builds
+from them, so write each item so both can, without asking what you meant.
+
+- **Templates.** Every canonical type has a template: what the type is for and not for, each field with a label,
+  help, an example and whether it is required, a checklist, the relations it usually has, what makes it ready to
+  decide and ready to build, and a worked example. Read it with `get_template` or the resource
+  `devweave://templates/{typeId}` before you write an item, and pick the type whose "use it for" fits. The
+  prompt `draft_knowledge_item` turns an idea into an item from the template; `review_knowledge_item` checks one.
+- **Versions.** A type can have several active schema versions. Create new items with the one `list_schemas`
+  marks `isLatest`. An item keeps the version it was created with, and every revision of it uses that version, so
+  an older item does not gain fields added later. Plan-expansion drafts use the newest version.
+- **Facets.** Content may include an optional `facets` object when its schema has one: `priority` (`must`,
+  `should`, `could`, `won't`), `value` (`low`, `medium`, `high`), `effort` (`XS` to `XL`), `confidence`
+  (`low`, `medium`, `high`), `owner`, `dueBy` (`YYYY-MM-DD`) and `tags`. People weigh items against each other with
+  them; set at least `priority` on every requirement.
+- **Relations.** `list_relation_types` gives each code's `phrase`, read from the source (a component
+  *satisfies* a requirement), its `inversePhrase`, read from the target (the requirement *is satisfied by* the
+  component), and the types allowed at each end; a relation that breaks those is refused. Add the relations the
+  template lists where the other item exists.
+- **What people see.** Studio shows each item in a form labelled by its template, with the checklist and readiness
+  beside it, and reads relations from the item's side. A reviewer can have the DevWeave assistant answer a
+  question about your item instead of waiting for you (C4b).
 
 ## 4. Case playbooks
 
@@ -140,10 +179,11 @@ a person approved it, tests passed, git merged, or production changed.
 **Agent:** Planning.
 
 1. Design from the local repo. Do not upload source.
-2. `list_schemas`. Copy `typeId` and `schemaVersion`. If `schemas` is empty, stop: the Owner must publish schemas. Agents cannot.
-3. For relations, `list_relation_types` and use an active `code`. `sourceRef` and `targetRef` are knowledge refs in this bundle, not file paths.
-4. `propose_initial_plan` with a stable `idempotencyKey`, `requireEmptyProject: true`, `knowledge[]`, and `outline[]` with exactly one root (`parentRef` null). Include `codebaseTargets[]` so every later device shares one git identity (`provider`, `repositoryId` as `owner/name` or a clean remote URL, `targetBranch`, `baseCommitSha`). Optional relations, milestones, work items, and work links follow the tool schema. `representationKind` is never `SourceCode`.
-5. Success returns status `Proposed`. Ask the Owner to open Studio → Plan import → Approve and materialize.
+2. `list_schemas`. Copy `typeId` and the `schemaVersion` marked `isLatest`. If `schemas` is empty, stop: the Owner must publish schemas. Agents cannot.
+3. Write each item from its type's template (`get_template`, or the prompt `draft_knowledge_item`): required fields filled, `facets.priority` set on requirements, the checklist met. Check doubtful ones with `review_knowledge_item`.
+4. For relations, `list_relation_types` and use an active `code` whose endpoint types fit. Add the relations each template lists where both items are in the bundle. `sourceRef` and `targetRef` are knowledge refs in this bundle, not file paths.
+5. `propose_initial_plan` with a stable `idempotencyKey`, `requireEmptyProject: true`, `knowledge[]`, and `outline[]` with exactly one root (`parentRef` null). Include `codebaseTargets[]` so every later device shares one git identity (`provider`, `repositoryId` as `owner/name` or a clean remote URL, `targetBranch`, `baseCommitSha`). Optional relations, milestones, work items, and work links follow the tool schema. `representationKind` is never `SourceCode`.
+6. Success returns status `Proposed`. Ask the Owner to open Studio → Plan import → Approve and materialize.
 
 **Human gate:** Plan import approval. You cannot approve your own proposal.
 
@@ -180,7 +220,7 @@ A new revision clears review. `propose_plan_expansion` under that item is refuse
 **Agent:** Planning.
 
 1. `read_plan_outline` and `list_work_items`.
-2. New child idea: `propose_plan_expansion`. It waits for human review. It does not create an approved item.
+2. New child idea: `propose_plan_expansion`. Read the type's template first and write the rationale so a person can fill the required fields from it. It waits for human review. It does not create an approved item; the unreviewed draft it creates uses the type's newest schema version.
 3. Progress claim: `report_work_item` (`NotStarted`, `InProgress`, `Blocked`, `Completed`, `Failed`; `done` means `Completed`). Backlog shape: `update_work_item_plan_state`.
 4. Another git pointer, still references only: `register_codebase_target`.
 
@@ -193,10 +233,11 @@ A new revision clears review. `propose_plan_expansion` under that item is refuse
 **Agent:** Planning (`WriteKnowledge` to answer; `ReadKnowledge` is enough to list).
 
 1. `list_knowledge_questions` (open ones by default). Each question names the item, the field the reviewer asked about, the revision they were reading with its content, and `itemMovedOn` when a newer revision exists.
+   A reviewer may instead have the DevWeave assistant answer: the question then closes and is listed with `status: "Answered"` and `answeredByAssistant: true`. Read answered questions too, so you know what was said about your design.
 2. `answer_knowledge_question` with plain text a person can act on: what the item means, why you chose it, and what you would change if they disagree. One answer per question.
 3. If the answer is that the design should change, say so in the answer. You cannot revise the item: the reviewer rejects it with a reason, or you raise a plan expansion proposal (C4).
 
-**Do not:** treat an answer as approval, answer a question you cannot see the content for, or answer about an item you were not cleared to read.
+**Do not:** treat an answer as approval, answer a question you cannot see the content for, or answer about an item you were not cleared to read. A question the assistant answered cannot be answered again; if its answer is wrong, say so through the reviewer or a plan expansion proposal.
 
 **Human sees:** the question and your answer together on the Knowledge page, next to the revision, before they decide.
 
@@ -369,11 +410,12 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 | `register_codebase_target` | Record a git identity (`owner/name` or clean remote URL + branch + SHA). Planning only. | `provider`, `repositoryId`, `targetBranch`, `baseCommitSha` |
 | `propose_plan_expansion` | Suggest a child item for human review | `parentItemId`, `key`, `title`, `typeId`, `rationale` |
 | `propose_work_item` | Suggest one claimable unit of work against an approved outline item; a person creates it. Dependencies you name plus ones inferred from `depends_on` relations | `knowledgeItemId`, `key`, `title`, `description`, optional `dependsOn` |
-| `list_knowledge_questions` | Read the questions reviewers asked about items, with the content they read (C4b) | optional `knowledgeItemId`, `status` |
+| `list_knowledge_questions` | Read the questions reviewers asked about items, with the content they read (C4b). `answeredByAssistant` marks answers the DevWeave assistant gave | optional `knowledgeItemId`, `status` |
 | `answer_knowledge_question` | Answer one open question in text. Never changes the item | `questionId`, `answer` |
-| `list_schemas` | Discover active `typeId` / `schemaVersion` pairs accepted by plan import. Prefer `requirements.functional` and `requirements.nonfunctional`; `plan.*` stays valid | none |
+| `list_schemas` | Discover active `typeId` / `schemaVersion` pairs accepted by plan import, with `isLatest`, each type's name, category and what it is for. Prefer `requirements.functional` and `requirements.nonfunctional`; `plan.*` stays valid | none |
+| `get_template` | Read a type's template: fields with help and examples, facets, checklist, typical relations, readiness, worked example and the schema for new items. Same as the resource `devweave://templates/{typeId}` | `typeId` |
 | `get_project_metrics` | Read authorized metrics. `work.completion_estimate` is how much work is reported complete. `closedloop.evidence_backed_completion` counts only human-verified items. The ratios are separate | none |
-| `list_relation_types` | Discover active relation codes, endpoint constraints, direction and cardinality | none |
+| `list_relation_types` | Discover active relation codes, how each reads from either end (`phrase`, `inversePhrase`), endpoint constraints, direction and cardinality | none |
 | `list_work_items` | Read Work items and the four independent states. Imported items start Planned / NotStarted / Unverified / Pending | none |
 | `report_work_item` | Planning claim of reported progress. For an existing build, `done` means the slice is already in git. Not verification. | `workItemId` or `key`, `state` (`done`, `InProgress`, `NotStarted`, …), `reason`, optional `expectedVersion` |
 | `update_work_item_plan_state` | Planning update of planned/backlog state | `workItemId` or `key`, `state`, `reason`, optional `expectedVersion` |

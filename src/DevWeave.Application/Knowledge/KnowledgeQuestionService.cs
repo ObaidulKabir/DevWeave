@@ -15,7 +15,8 @@ namespace DevWeave.Application.Knowledge;
 public sealed record KnowledgeQuestionContext(
     KnowledgeQuestion Question,
     KnowledgeItem Item,
-    KnowledgeRevision? Revision);
+    KnowledgeRevision? Revision,
+    bool AnsweredByAssistant = false);
 
 /// <summary>
 /// Review questions between a person and the agent that designed an item. A reviewer asks about a revision (or one
@@ -83,6 +84,10 @@ public sealed class KnowledgeQuestionService(
     {
         var (principal, ceiling) = await AuthorizeAsync(tenant, project, actor, write: false, ct);
         var all = await questions.ListForProjectAsync(tenant, project, status, ct);
+        // Questions the DevWeave assistant answered are marked, so the designing agent can see what was said about its work.
+        var assistantId = all.Any(q => q.AnsweredBy is not null)
+            ? (await assistantSettings.GetSettingsAsync(tenant, ct))?.AssistantPrincipalId
+            : null;
         var result = new List<KnowledgeQuestionContext>();
         foreach (var question in all.Where(q => onlyItem is null || q.KnowledgeItemId == onlyItem))
         {
@@ -92,7 +97,8 @@ public sealed class KnowledgeQuestionService(
             if (principal.Type != PrincipalType.Human && item.Classification > ceiling)
                 continue;
             var revision = withContent ? await revisions.GetByIdAsync(tenant, question.RevisionId, ct) : null;
-            result.Add(new KnowledgeQuestionContext(question, item, revision));
+            result.Add(new KnowledgeQuestionContext(question, item, revision,
+                AnsweredByAssistant: assistantId is not null && question.AnsweredBy == assistantId));
         }
         return result;
     }

@@ -7,6 +7,9 @@ namespace DevWeave.Contracts.Agents.V1;
 
 public sealed record RegisterAgentRequest(string Email);
 
+/// <summary>Owner-assigned short name for an agent. Email remains the stable identity.</summary>
+public sealed record AssignAgentAliasRequest(string Alias);
+
 public sealed record IssueAgentCredentialRequest(string Label, DateTimeOffset? ExpiresAt);
 
 public sealed record AuthenticateAgentRequest(Guid CredentialId, string Secret);

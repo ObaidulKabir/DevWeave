@@ -10,7 +10,8 @@ public sealed record AgentResponse(
     Guid TenantId,
     string Email,
     PrincipalType Type,
-    bool IsActive);
+    bool IsActive,
+    string? Alias);
 
 /// <summary>The issued credential plus the plaintext secret returned exactly once (AGT-002).</summary>
 public sealed record AgentCredentialIssuedResponse(

@@ -135,6 +135,7 @@ public static class DependencyInjection
 
         services.AddScoped<RegisterAgent>();
         services.AddScoped<ListAgents>();
+        services.AddScoped<AssignAgentAlias>();
         services.AddScoped<ListAgentGrants>();
         services.AddScoped<IssueAgentCredential>();
         services.AddScoped<RevokeAgentCredential>();

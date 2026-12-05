@@ -293,6 +293,7 @@ export interface AgentPrincipal {
   email: string;
   type: string;
   isActive: boolean;
+  alias?: string | null;
 }
 
 export interface AgentCredential {

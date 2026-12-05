@@ -6,6 +6,7 @@ import { ConnectionCheck } from '../components/ConnectionCheck';
 import { slugifyKey } from '../lib/apps';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
+import { agentAliasMaxLength, agentListLabel } from '../lib/agentAlias';
 import { agentConnectionPaste } from '../lib/agentConnection';
 import { projectRelation } from '../lib/agentRelation';
 import { ApiError, apiFetch, publicApiOrigin } from '../lib/api';
@@ -119,6 +120,49 @@ function Disclosure({ title, hint, children }: { title: string; hint?: string; c
       </summary>
       <div className="space-y-3 border-t border-[var(--line)] px-4 py-4">{children}</div>
     </details>
+  );
+}
+
+function AgentAliasForm({
+  alias,
+  disabled,
+  onSave,
+}: {
+  alias: string;
+  disabled: boolean;
+  onSave: (alias: string) => void;
+}) {
+  const [draft, setDraft] = useState(alias);
+  useEffect(() => {
+    setDraft(alias);
+  }, [alias]);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const name = draft.trim();
+    if (!name) return;
+    onSave(name);
+  }
+
+  return (
+    <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
+      <label className="min-w-[12rem] flex-1 space-y-1">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Name</span>
+        <input
+          id="agent-alias"
+          className="field text-sm"
+          maxLength={agentAliasMaxLength}
+          value={draft}
+          disabled={disabled}
+          placeholder="Builder"
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      </label>
+      <button type="submit" className="btn btn-primary text-xs" disabled={disabled || draft.trim().length === 0}>
+        Save name
+      </button>
+      <p className="w-full text-xs text-[var(--muted)]">Shown on the agent list. Email stays the identity.</p>
+    </form>
   );
 }
 
@@ -264,7 +308,8 @@ export function AgentsPage() {
     if (!showDetails) return related;
     const term = search.trim().toLowerCase();
     return related.filter(({ record }) => {
-      if (term && !record.agent.email.toLowerCase().includes(term) && !record.agent.id.includes(term)) return false;
+      const haystack = `${agentListLabel(record.agent)} ${record.agent.email} ${record.agent.id}`.toLowerCase();
+      if (term && !haystack.includes(term)) return false;
       const activeKeys = record.credentials.filter((c) => credentialState(c) === 'Active').length;
       const offboarded = !record.agent.isActive || record.membership?.status === 'Revoked';
       switch (filter) {
@@ -528,6 +573,17 @@ export function AgentsPage() {
     });
   }
 
+  function saveAlias(agentId: string, alias: string) {
+    const name = alias.trim();
+    if (!name) return;
+    void act(async () => {
+      await apiFetch(`${base}/agents/${agentId}/alias`, {
+        method: 'PUT',
+        body: JSON.stringify({ alias: name }),
+      });
+    }, `Named this agent ${name}.`);
+  }
+
   function confirmOffboard(record: AgentRecord & { membership?: Membership }) {
     const keys = record.credentials.filter((c) => c.status !== 'Revoked');
     const grants = record.grants.filter((g) => g.status !== 'Revoked');
@@ -767,7 +823,7 @@ export function AgentsPage() {
               <input
                 aria-label="Search agents"
                 className="field text-sm"
-                placeholder="Search by email or id"
+                placeholder="Search by name, email, or id"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -809,7 +865,7 @@ export function AgentsPage() {
                       aria-current={active ? 'true' : undefined}
                       className={`flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-white/70 ${active ? 'bg-teal-50/70' : ''}`}
                     >
-                      <span className="truncate text-sm font-semibold text-[var(--ink)]">{record.agent.email}</span>
+                      <span className="truncate text-sm font-semibold text-[var(--ink)]">{agentListLabel(record.agent)}</span>
                       <span className="shrink-0 text-xs font-semibold text-[var(--muted)]">{relation}</span>
                     </button>
                   </li>
@@ -842,6 +898,14 @@ export function AgentsPage() {
                         ? 'This agent has a key and still needs approved access.'
                         : 'No active key. Connect this role again to issue one.'}
               </p>
+              <div className="mt-4">
+                <AgentAliasForm
+                  key={selected.agent.id}
+                  alias={selected.agent.alias ?? ''}
+                  disabled={disabled}
+                  onSave={(alias) => saveAlias(selected.agent.id, alias)}
+                />
+              </div>
             </header>
 
             <div className="space-y-4 px-5 py-5">

@@ -87,18 +87,6 @@ export function AccessPage() {
   // Credential-only exchange: the credential id identifies its agent, so there is no second id to keep in sync.
   const authPath = (credentialId?: string) =>
     `/tenants/${tenantId ?? '{tenantId}'}/agent-credentials/${credentialId ?? '{credentialId}'}/authenticate`;
-  const exchangeCurl = (credentialId: string, secret: string) =>
-    [
-      `curl -s -X POST ${apiOrigin}${authPath(credentialId)} \\`,
-      `  -H "Content-Type: application/json" \\`,
-      `  -d '{"secret":"${secret}"}'`,
-    ].join('\n');
-  const initializeCurl = [
-    `curl -s -X POST ${mcpUrl} \\`,
-    `  -H "Authorization: Bearer <accessToken from the exchange>" \\`,
-    `  -H "Content-Type: application/json" \\`,
-    `  -d '{"jsonrpc":"2.0","id":1,"method":"initialize"}'`,
-  ].join('\n');
   const connectionPaste = issued && tenantId
     ? agentConnectionPaste({
         origin: apiOrigin,
@@ -542,12 +530,12 @@ export function AccessPage() {
               </div>
               <details className="mt-4">
                 <summary className="cursor-pointer text-xs font-semibold uppercase tracking-[0.12em] text-amber-900">Separate commands</summary>
-                <pre className="mt-2 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-[11px] text-[var(--ink)]">
-                  {exchangeCurl(issued.id, issued.plainTextSecret)}
-                </pre>
-                <pre className="mt-2 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-[11px] text-[var(--ink)]">
-                  {initializeCurl}
-                </pre>
+                <ConnectCommands
+                  exchangeUrl={`${apiOrigin}${authPath(issued.id)}`}
+                  secret={issued.plainTextSecret}
+                  mcpUrl={mcpUrl}
+                  onNote={setLocalNote}
+                />
               </details>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" className="btn btn-ghost" disabled={testing || !live} onClick={() => void testKey()}>

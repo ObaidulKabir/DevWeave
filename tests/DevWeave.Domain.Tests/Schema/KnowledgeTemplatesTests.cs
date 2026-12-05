@@ -1,0 +1,145 @@
+using System.Text.Json.Nodes;
+using DevWeave.Domain.Relations;
+using DevWeave.Domain.Schema;
+using DevWeave.Domain.Schema.Templates;
+
+namespace DevWeave.Domain.Tests.Schema;
+
+public sealed class KnowledgeTemplatesTests
+{
+    public static TheoryData<string> TemplatedTypeIds()
+    {
+        var data = new TheoryData<string>();
+        foreach (var template in KnowledgeTemplates.All)
+            data.Add(template.TypeId);
+        return data;
+    }
+
+    [Fact]
+    public void Every_canonical_knowledge_type_with_a_schema_has_a_template()
+    {
+        Assert.Equal(
+            CanonicalKnowledgeCatalogue.SchemaDocuments.Keys.Order(StringComparer.Ordinal),
+            KnowledgeTemplates.All.Select(template => template.TypeId).Order(StringComparer.Ordinal));
+        Assert.All(KnowledgeTemplates.All, template => Assert.Equal("1.1", template.Version));
+    }
+
+    [Theory]
+    [MemberData(nameof(TemplatedTypeIds))]
+    public void Version_1_1_keeps_every_1_0_field_with_exactly_the_same_rules(string typeId)
+    {
+        var before = JsonNode.Parse(CanonicalKnowledgeCatalogue.SchemaDocuments[typeId])!.AsObject();
+        var after = JsonNode.Parse(CanonicalKnowledgeCatalogue.TemplateSchemaDocuments[typeId])!.AsObject();
+
+        Assert.True(JsonNode.DeepEquals(before["required"], after["required"]), $"{typeId}: required fields changed");
+        Assert.False(after["additionalProperties"]!.GetValue<bool>());
+
+        var beforeProperties = before["properties"]!.AsObject();
+        var afterProperties = after["properties"]!.AsObject();
+        foreach (var (name, rules) in beforeProperties)
+        {
+            Assert.True(afterProperties.ContainsKey(name), $"{typeId}.{name} is missing from 1.1");
+            Assert.True(
+                JsonNode.DeepEquals(KnowledgeTemplateSchema.RulesOnly(rules), KnowledgeTemplateSchema.RulesOnly(afterProperties[name])),
+                $"{typeId}.{name} validates differently in 1.1");
+        }
+        Assert.True(afterProperties.ContainsKey(KnowledgeFacets.PropertyName), $"{typeId} has no facets");
+    }
+
+    [Theory]
+    [MemberData(nameof(TemplatedTypeIds))]
+    public void Every_field_is_described_and_only_the_1_0_required_fields_are_required(string typeId)
+    {
+        var template = KnowledgeTemplates.Find(typeId)!;
+        var before = JsonNode.Parse(CanonicalKnowledgeCatalogue.SchemaDocuments[typeId])!.AsObject();
+        var required = before["required"]!.AsArray().Select(node => node!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        var existing = before["properties"]!.AsObject().Select(property => property.Key).ToHashSet(StringComparer.Ordinal);
+
+        Assert.Subset(template.Fields.Select(field => field.Name).ToHashSet(StringComparer.Ordinal), existing);
+        foreach (var field in template.Fields)
+        {
+            Assert.Equal(required.Contains(field.Name), field.Required);
+            AssertDescribed(typeId, field);
+        }
+        Assert.Equal(template.Fields.Count, template.Fields.Select(field => field.Name).Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Theory]
+    [MemberData(nameof(TemplatedTypeIds))]
+    public void Every_template_says_what_it_is_for_how_to_check_it_and_when_it_is_ready(string typeId)
+    {
+        var template = KnowledgeTemplates.Find(typeId)!;
+
+        Assert.False(string.IsNullOrWhiteSpace(template.Name));
+        Assert.False(string.IsNullOrWhiteSpace(template.Category));
+        Assert.Matches("^[A-Z]{2,5}$", template.KeyPrefix);
+        Assert.False(string.IsNullOrWhiteSpace(template.UseFor));
+        Assert.False(string.IsNullOrWhiteSpace(template.NotFor));
+        Assert.NotEmpty(template.Checklist);
+        Assert.NotEmpty(template.ReadyToDecide);
+        Assert.NotEmpty(template.ReadyToBuild);
+        Assert.IsType<JsonObject>(JsonNode.Parse(template.Example));
+    }
+
+    [Theory]
+    [MemberData(nameof(TemplatedTypeIds))]
+    public void Typical_relations_name_only_relation_types_that_exist_and_are_offered(string typeId)
+    {
+        string[] retired = [RelationTypeCodes.ApprovedBy, RelationTypeCodes.GeneratedBy];
+        foreach (var relation in KnowledgeTemplates.Find(typeId)!.Relations)
+        {
+            Assert.Contains(relation.Code, RelationTypeCodes.Canonical);
+            Assert.DoesNotContain(relation.Code, retired);
+            Assert.Contains(relation.Direction, new[] { "outgoing", "incoming" });
+        }
+    }
+
+    [Fact]
+    public void Facets_are_optional_and_described()
+    {
+        var schema = KnowledgeFacets.Schema();
+        Assert.Null(schema["required"]);
+        Assert.False(schema["additionalProperties"]!.GetValue<bool>());
+        Assert.All(KnowledgeFacets.Fields, field => AssertDescribed("facets", field));
+    }
+
+    [Fact]
+    public void Version_1_0_ids_are_unchanged_and_1_1_is_published_beside_them()
+    {
+        foreach (var typeId in CanonicalKnowledgeCatalogue.SchemaDocuments.Keys)
+        {
+            Assert.Equal(CanonicalKnowledgeCatalogue.StableSchemaId(typeId), CanonicalKnowledgeCatalogue.StableSchemaId(typeId, "1.0"));
+            Assert.NotEqual(CanonicalKnowledgeCatalogue.StableSchemaId(typeId, "1.0"), CanonicalKnowledgeCatalogue.StableSchemaId(typeId, "1.1"));
+        }
+
+        var published = CanonicalKnowledgeCatalogue.PublishedSchemas().ToList();
+        Assert.Equal(CanonicalKnowledgeCatalogue.SchemaDocuments.Count * 2, published.Count);
+        Assert.Equal(published.Count, published.Select(schema => schema.Id).Distinct().Count());
+        Assert.Equal(published.Count, published.Select(schema => (schema.Namespace, schema.Version)).Distinct().Count());
+        Assert.All(published, schema => Assert.True(schema.IsActive));
+    }
+
+    [Theory]
+    [InlineData("1.1", "1.0", 1)]
+    [InlineData("1.10", "1.9", 1)]
+    [InlineData("1.0", "1.0", 0)]
+    [InlineData("2.0", "10.0", -1)]
+    public void Schema_versions_compare_part_by_part(string left, string right, int expected)
+    {
+        Assert.Equal(expected, Math.Sign(CanonicalKnowledgeCatalogue.CompareVersions(left, right)));
+    }
+
+    private static void AssertDescribed(string typeId, TemplateField field)
+    {
+        Assert.False(string.IsNullOrWhiteSpace(field.Label), $"{typeId}.{field.Name} has no label");
+        Assert.False(string.IsNullOrWhiteSpace(field.Help), $"{typeId}.{field.Name} has no help");
+        if (field.Input == TemplateInput.Choice)
+            Assert.NotEmpty(field.Choices ?? []);
+        if (field.Input is TemplateInput.Table or TemplateInput.Group)
+        {
+            Assert.NotEmpty(field.Columns ?? []);
+            foreach (var column in field.Columns!)
+                AssertDescribed($"{typeId}.{field.Name}", column);
+        }
+    }
+}

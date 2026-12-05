@@ -204,15 +204,31 @@ public static class CanonicalKnowledgeCatalogue
     public static KnowledgeTypeDefinition? Find(string typeId) =>
         Types.FirstOrDefault(type => string.Equals(type.TypeId, typeId, StringComparison.Ordinal));
 
-    public static SchemaDefinitionId StableSchemaId(string typeId)
+    public static SchemaDefinitionId StableSchemaId(string typeId) => StableSchemaId(typeId, SchemaVersion);
+
+    public static SchemaDefinitionId StableSchemaId(string typeId, string version)
     {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"devweave:canonical-schema:{typeId}:{SchemaVersion}"));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"devweave:canonical-schema:{typeId}:{version}"));
         Span<byte> guid = stackalloc byte[16];
         hash.AsSpan(0, 16).CopyTo(guid);
         guid[6] = (byte)((guid[6] & 0x0F) | 0x40);
         guid[8] = (byte)((guid[8] & 0x3F) | 0x80);
         return new SchemaDefinitionId(new Guid(guid));
     }
+
+    public static readonly DateTimeOffset TemplatesSeededAt = new(2026, 12, 6, 0, 0, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// Version 1.1 schema documents, built from the templates on top of the 1.0 documents above. Items keep the version
+    /// they were created with, so 1.0 stays published for existing items while new items use 1.1.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> TemplateSchemaDocuments { get; } =
+        Templates.KnowledgeTemplates.All
+            .Where(template => SchemaDocuments.ContainsKey(template.TypeId))
+            .ToDictionary(
+                template => template.TypeId,
+                template => Templates.KnowledgeTemplateSchema.Build(SchemaDocuments[template.TypeId], template),
+                StringComparer.Ordinal);
 
     public static IEnumerable<SchemaDefinition> PublishedSchemas()
     {
@@ -230,6 +246,36 @@ public static class CanonicalKnowledgeCatalogue
                 MinifyJson(document),
                 SeededAt);
         }
+
+        foreach (var type in Types.Where(candidate => candidate.AllowsKnowledgeEnvelope))
+        {
+            if (!TemplateSchemaDocuments.TryGetValue(type.TypeId, out var document))
+                continue;
+
+            yield return SchemaDefinition.CreatePublishedSeed(
+                StableSchemaId(type.TypeId, Templates.KnowledgeTemplates.Version),
+                type.TypeId,
+                Templates.KnowledgeTemplates.Version,
+                Owner,
+                type.Description,
+                document,
+                TemplatesSeededAt);
+        }
+    }
+
+    /// <summary>Orders schema versions numerically ("1.10" after "1.9"), part by part.</summary>
+    public static int CompareVersions(string left, string right)
+    {
+        var a = left.Split('.');
+        var b = right.Split('.');
+        for (var i = 0; i < Math.Max(a.Length, b.Length); i++)
+        {
+            var x = i < a.Length && int.TryParse(a[i], out var ai) ? ai : 0;
+            var y = i < b.Length && int.TryParse(b[i], out var bi) ? bi : 0;
+            if (x != y)
+                return x.CompareTo(y);
+        }
+        return string.CompareOrdinal(left, right);
     }
 
     private static string MinifyJson(string document) =>

@@ -23,7 +23,8 @@ public sealed record SchemaDiscoveryItemResponse(
     string Namespace,
     string Version,
     bool IsCanonical = false,
-    string? StorageKind = null);
+    string? StorageKind = null,
+    bool IsLatest = true);
 
 public sealed record KnowledgeTypeMetadataResponse(
     string TypeId,

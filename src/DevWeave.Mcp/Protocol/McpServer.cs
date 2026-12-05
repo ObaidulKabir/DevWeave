@@ -5,6 +5,7 @@ using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Application.Knowledge;
 using DevWeave.Application.Lifecycle;
 using DevWeave.Application.Planning;
+using DevWeave.Application.Schema;
 using DevWeave.Application.Specifications;
 using DevWeave.Contracts.Planning.V1;
 using DevWeave.Domain.Specifications;
@@ -15,6 +16,7 @@ using DevWeave.Domain.Identity;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Projects;
 using DevWeave.Domain.Schema;
+using DevWeave.Domain.Schema.Templates;
 using Microsoft.Extensions.Logging;
 
 namespace DevWeave.Mcp.Protocol;
@@ -515,8 +517,10 @@ public sealed class McpServer
                 baseCommitSha = StringProp("7-40 character hex SHA."),
             },
             ["provider", "repositoryId", "targetBranch", "baseCommitSha"]),
-        NamedTool("list_schemas", "List active published Knowledge schemas plus catalogue metadata (isCanonical, storageKind). Prefer canonical typeIds such as requirements.functional / requirements.nonfunctional for new plans; legacy plan.* schemas remain valid. Call before propose_initial_plan and copy typeId (namespace) and schemaVersion. Each schema carries contentSchema (the JSON Schema its content must satisfy) and exampleContent (a valid starting document); knowledge content is the JSON-encoded string of an object that conforms to contentSchema, not free text. Aggregate-mapped catalogue concepts (planning.work-item, execution.activity-report, verification.result) are not Knowledge schemas.",
+        NamedTool("list_schemas", "List active published Knowledge schemas plus catalogue metadata (name, category, useFor, isCanonical, storageKind). Each type may have several active versions: create new items with the schema marked isLatest, and call get_template for that type's fields, guidance, checklist and a worked example. An item keeps the version it was created with. Prefer canonical typeIds such as requirements.functional / requirements.nonfunctional for new plans; legacy plan.* schemas remain valid. Call before propose_initial_plan and copy typeId (namespace) and schemaVersion. Each schema carries contentSchema (the JSON Schema its content must satisfy) and exampleContent (a valid starting document); knowledge content is the JSON-encoded string of an object that conforms to contentSchema, not free text. Aggregate-mapped catalogue concepts (planning.work-item, execution.activity-report, verification.result) are not Knowledge schemas.",
             new { }, Array.Empty<string>()),
+        NamedTool("get_template", "Read the template for a Knowledge type: what it is for and not for, each field with a label, help, example and whether it is required, the shared facets (priority, value, effort, confidence, owner, dueBy, tags), a quality checklist, the relations it usually has, what makes it ready to decide and ready to build, a complete worked example, and the JSON Schema for new items. Use it to choose the right type and to write an item a person can approve without asking what you meant.",
+            new { typeId = StringProp() }, new[] { "typeId" }),
         NamedTool("list_relation_types", "List active relation types for plan-import relations. Call before propose_initial_plan if you include relations. Use code as relationTypeCode. sourceRef and targetRef must be knowledge refs from the same bundle, not file paths.",
             new { }, Array.Empty<string>()),
         NamedTool("get_project_metrics", "Read authorized project metrics, including closed-loop verification, traceability, and evidence-backed completion. Each dimension is separate. For an existing build, work.completion_estimate is reported-complete work items divided by all work items, and work.reported_completed_count is that numerator. closedloop.evidence_backed_completion counts only items a human has verified. Reported completion is an estimate and is not verification. Read-only. Requires ReadKnowledge.",
@@ -672,6 +676,7 @@ public sealed class McpServer
             "list_codebase_targets" => await ListCodebaseTargetsFromArgsAsync(scope, ct),
             "register_codebase_target" => await RegisterCodebaseFromArgsAsync(scope, args, ct),
             "list_schemas" => await ListSchemasAsync(ct),
+            "get_template" => KnowledgeTemplateView.Project(KnowledgeTemplateView.Require(RequireString(args, "typeId"))),
             "list_relation_types" => await ListRelationTypesAsync(ct),
             "list_work_items" => await ListWorkItemsFromArgsAsync(scope, ct),
             "get_project_metrics" => new
@@ -741,38 +746,57 @@ public sealed class McpServer
         var schemas = await _schemas.ListAsync(ct);
         var types = (await _knowledgeTypes.ListAsync(ct))
             .ToDictionary(type => type.TypeId, StringComparer.Ordinal);
+        var active = schemas.Where(schema => schema.IsActive).ToArray();
+        var versionsByType = active
+            .GroupBy(schema => schema.Namespace, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Select(schema => schema.Version).ToArray(), StringComparer.Ordinal);
+        string? Latest(string typeId) => versionsByType.TryGetValue(typeId, out var versions)
+            ? versions.First(version => KnowledgeTemplateView.IsLatest(version, versions))
+            : null;
         return new
         {
-            schemas = schemas
-                .Where(schema => schema.IsActive)
+            schemas = active
                 .OrderBy(schema => schema.Namespace, StringComparer.Ordinal)
-                .ThenBy(schema => schema.Version, StringComparer.Ordinal)
+                .ThenBy(schema => schema.Version, Comparer<string>.Create(CanonicalKnowledgeCatalogue.CompareVersions))
                 .Select(schema =>
                 {
                     types.TryGetValue(schema.Namespace, out var type);
+                    var template = KnowledgeTemplates.Find(schema.Namespace);
                     return new
                     {
                         id = schema.Id.Value,
                         typeId = schema.Namespace,
                         schemaVersion = schema.Version,
+                        isLatest = KnowledgeTemplateView.IsLatest(schema.Version, versionsByType[schema.Namespace]),
                         schema.Description,
                         isCanonical = type?.IsCanonical ?? false,
                         storageKind = type?.StorageKind.ToString() ?? KnowledgeStorageKind.KnowledgeEnvelope.ToString(),
                         contentSchema = SchemaExampleBuilder.ParseSchema(schema.Document),
-                        exampleContent = SchemaExampleBuilder.BuildExampleContent(schema.Document),
+                        exampleContent = template is not null && template.Version == schema.Version
+                            ? template.Example
+                            : SchemaExampleBuilder.BuildExampleContent(schema.Document),
                     };
                 })
                 .ToArray(),
             knowledgeTypes = types.Values
                 .OrderByDescending(type => type.IsCanonical)
                 .ThenBy(type => type.TypeId, StringComparer.Ordinal)
-                .Select(type => new
+                .Select(type =>
                 {
-                    typeId = type.TypeId,
-                    type.Description,
-                    storageKind = type.StorageKind.ToString(),
-                    type.IsCanonical,
-                    defaultClassification = type.DefaultClassification.ToString(),
+                    var template = KnowledgeTemplates.Find(type.TypeId);
+                    return new
+                    {
+                        typeId = type.TypeId,
+                        name = template?.Name,
+                        category = template?.Category,
+                        useFor = template?.UseFor,
+                        type.Description,
+                        latestSchemaVersion = Latest(type.TypeId),
+                        hasTemplate = template is not null,
+                        storageKind = type.StorageKind.ToString(),
+                        type.IsCanonical,
+                        defaultClassification = type.DefaultClassification.ToString(),
+                    };
                 })
                 .ToArray(),
         };

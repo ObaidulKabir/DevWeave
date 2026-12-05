@@ -3,6 +3,7 @@ using DevWeave.Application.Schema;
 using DevWeave.Api.Security;
 using DevWeave.Contracts.Schema.V1;
 using DevWeave.Domain.Schema;
+using DevWeave.Domain.Schema.Templates;
 
 namespace DevWeave.Api.Endpoints;
 
@@ -26,6 +27,8 @@ public static class SchemaEndpoints
         group.MapGet("", ListSchemasAsync);
         group.MapGet("/types", ListKnowledgeTypesAsync);
         group.MapGet("/discover", DiscoverSchemasAsync);
+        group.MapGet("/templates", ListTemplates);
+        group.MapGet("/templates/{typeId}", GetTemplate);
         group.MapGet("/{id:guid}", GetSchemaAsync);
 
         return endpoints;
@@ -113,6 +116,9 @@ public static class SchemaEndpoints
     {
         var schemas = await useCase.ExecuteAsync(ct);
         var typeById = (await types.ListAsync(ct)).ToDictionary(type => type.TypeId, StringComparer.Ordinal);
+        var versionsByType = schemas
+            .GroupBy(schema => schema.Namespace, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Select(schema => schema.Version).ToArray(), StringComparer.Ordinal);
         return Results.Ok(
             schemas.Select(schema =>
             {
@@ -121,8 +127,24 @@ public static class SchemaEndpoints
                     schema.Namespace,
                     schema.Version,
                     type?.IsCanonical ?? false,
-                    type?.StorageKind.ToString());
+                    type?.StorageKind.ToString(),
+                    KnowledgeTemplateView.IsLatest(schema.Version, versionsByType[schema.Namespace]));
             }).ToList());
+    }
+
+    private static IResult ListTemplates() =>
+        Results.Ok(KnowledgeTemplates.All.Select(KnowledgeTemplateView.Project).ToArray());
+
+    private static IResult GetTemplate(string typeId)
+    {
+        try
+        {
+            return Results.Ok(KnowledgeTemplateView.Project(KnowledgeTemplateView.Require(typeId)));
+        }
+        catch (NotFoundException ex)
+        {
+            return Results.NotFound(new { error = ex.Message });
+        }
     }
 
     private static async Task<IResult> GetSchemaAsync(

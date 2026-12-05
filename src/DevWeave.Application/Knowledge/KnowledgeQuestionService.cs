@@ -36,7 +36,8 @@ public sealed class KnowledgeQuestionService(
     IAuditRepository audit,
     IUnitOfWork uow,
     IAssistantRepository assistantSettings,
-    AssistantService assistant)
+    AssistantService assistant,
+    KnowledgeNeighbourhood neighbourhood)
 {
     public const string AssistantPurpose = "knowledge-question";
 
@@ -152,16 +153,22 @@ public sealed class KnowledgeQuestionService(
         var revision = await revisions.GetByIdAsync(tenant, question.RevisionId, ct)
             ?? throw new NotFoundException("The revision this question is about was not found.");
 
+        var context = await neighbourhood.DescribeAsync(tenant, item, settings.MaxClassification, question.Text, ct);
+
         var system =
             "You are the DevWeave assistant. A reviewer is deciding whether to approve one item in a software project's " +
-            "design, and has a question about it. Answer using only the item below. If the item does not say, answer that " +
-            "it does not say, and do not invent details or decisions. Do not approve, reject or rewrite the item. " +
-            "Answer in plain text, in at most about 150 words.";
+            "design, and has a question about it. Answer from the item first, and use the project context to explain how " +
+            "it connects to the rest of the design: what it is part of, what it is broken into, what it is related to and " +
+            "what work builds on it. Name the key of any other item you rely on. If neither the item nor the context says, " +
+            "answer that the design does not say, and do not invent details or decisions. Do not approve, reject or " +
+            "rewrite the item. Answer in plain text, in at most about 180 words.";
         var about = question.Field is { } field ? $"The question is about the \"{field}\" field.\n" : "";
         var prompt =
-            $"Item {item.Key}: {item.Title} (type {item.TypeId}, revision {revision.RevisionNumber})\n" +
+            $"# The item being reviewed\nItem {item.Key}: {item.Title} (type {item.TypeId}, revision {revision.RevisionNumber})\n" +
             (string.IsNullOrWhiteSpace(item.Description) ? "" : $"Description: {item.Description}\n") +
-            $"Content:\n{revision.Content}\n\n{about}Question: {question.Text}";
+            $"Content:\n{revision.Content}\n\n" +
+            $"# Project context around it\n{context}\n" +
+            $"# The reviewer's question\n{about}{question.Text}";
 
         var result = await assistant.RunAsync(tenant, item.ProjectId, actor, AssistantPurpose, system,
             [new AssistantMessage(AssistantMessageRole.User, prompt)], maxTokens: 600, effort: null, ct);

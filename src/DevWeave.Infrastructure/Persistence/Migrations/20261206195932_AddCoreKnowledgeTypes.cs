@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Globalization;
-using System.Linq;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -19,7 +17,7 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            InsertUnlessRegistered(migrationBuilder,
+            migrationBuilder.InsertUnlessRegistered(
                 "knowledge_type_definitions",
                 new[] { "TypeId", "CreatedAt", "DefaultClassification", "Description", "IsCanonical", "LifecyclePolicy", "MigrationStrategy", "Owner", "StorageKind" },
                 new object[,]
@@ -42,7 +40,7 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     { "verification.test-case", new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)), 2, "A planned check that something works.", true, "independent-review-verification-currency", "preserve-plan-star-aliases; prefer-canonical-for-new-items", "platform", 1 }
                 });
 
-            InsertUnlessRegistered(migrationBuilder,
+            migrationBuilder.InsertUnlessRegistered(
                 "schema_definitions",
                 new[] { "Id", "CreatedAt", "Description", "Document", "Namespace", "Owner", "PublishedAt", "Status", "Version" },
                 new object[,]
@@ -172,25 +170,5 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                 keyColumn: "Id",
                 keyValue: new Guid("fc13de04-b96e-5343-b4b9-76644ab0922f"));
         }
-
-        private static void InsertUnlessRegistered(MigrationBuilder migrationBuilder, string table, string[] columns, object[,] rows)
-        {
-            var names = string.Join(", ", columns.Select(column => $"\"{column}\""));
-            for (var row = 0; row < rows.GetLength(0); row++)
-            {
-                var values = string.Join(", ", Enumerable.Range(0, columns.Length).Select(column => Literal(rows[row, column])));
-                migrationBuilder.Sql($"INSERT INTO {table} ({names}) VALUES ({values}) ON CONFLICT DO NOTHING;");
-            }
-        }
-
-        private static string Literal(object value) => value switch
-        {
-            string text => $"'{text.Replace("'", "''", StringComparison.Ordinal)}'",
-            Guid id => $"'{id:D}'",
-            DateTimeOffset time => $"TIMESTAMPTZ '{time.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}+00'",
-            bool flag => flag ? "TRUE" : "FALSE",
-            int number => number.ToString(CultureInfo.InvariantCulture),
-            _ => throw new NotSupportedException($"No SQL literal for {value.GetType()}."),
-        };
     }
 }

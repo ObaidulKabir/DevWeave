@@ -28,7 +28,11 @@ public sealed record RelationTypeResponse(
     RelationCardinality Cardinality,
     RelationTypeStatus Status,
     string? Phrase = null,
-    string? InversePhrase = null);
+    string? InversePhrase = null,
+    string? Meaning = null,
+    string? Group = null,
+    bool WithinFamily = false,
+    bool Offered = true);
 
 /// <summary>
 /// A single explained traversal hop, normalized to the walk direction (SRS REL-005).

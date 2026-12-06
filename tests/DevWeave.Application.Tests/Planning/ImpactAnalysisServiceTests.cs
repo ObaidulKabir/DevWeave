@@ -12,8 +12,12 @@ namespace DevWeave.Application.Tests.Planning;
 
 public sealed class ImpactAnalysisServiceTests
 {
-    [Fact]
-    public async Task Analyze_marks_validates_neighbors_as_reverification_required()
+    // A clarified requirement only needs review by itself; it is the test behind it that has to be run again.
+    [Theory]
+    [InlineData(RelationTypeCodes.Validates, RequirementChangeKind.ThresholdTightened)]
+    [InlineData(RelationTypeCodes.Validates, RequirementChangeKind.Clarified)]
+    [InlineData(RelationTypeCodes.Verifies, RequirementChangeKind.Clarified)]
+    public async Task Analyze_marks_validates_neighbors_as_reverification_required(string relation, RequirementChangeKind change)
     {
         var fakes = new Fakes();
         var tenant = Tenant.Create("Impact Corp");
@@ -38,7 +42,7 @@ public sealed class ImpactAnalysisServiceTests
         await fakes.Revisions.AddAsync(testRevision);
 
         await fakes.Relationships.AddAsync(Relationship.Create(
-            tenant.Id, project.Id, test.Id, requirement.Id, RelationTypeCodes.Validates, actor.Id));
+            tenant.Id, project.Id, test.Id, requirement.Id, relation, actor.Id));
 
         var changeSet = RequirementChangeSet.Create(
             tenant.Id,
@@ -46,7 +50,7 @@ public sealed class ImpactAnalysisServiceTests
             actor.Id,
             [
                 new RequirementChangeDescriptor(
-                    RequirementChangeKind.ThresholdTightened,
+                    change,
                     [previous.Id],
                     [next.Id],
                     actor.Id,
@@ -61,7 +65,7 @@ public sealed class ImpactAnalysisServiceTests
         var finding = Assert.Single(report.Findings);
         Assert.Equal(test.Id.Value, finding.ItemId);
         Assert.Equal(ImpactDisposition.ReverificationRequired, finding.Disposition);
-        Assert.Contains("validates", finding.RelationPath, StringComparison.Ordinal);
+        Assert.Contains(relation, finding.RelationPath, StringComparison.Ordinal);
         Assert.Equal(ImpactAnalysisReport.CurrentRulesVersion, report.RulesVersion);
     }
 

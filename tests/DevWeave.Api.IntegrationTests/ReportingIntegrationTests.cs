@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DevWeave.Application.Projects;
 using DevWeave.Contracts.Activities.V1;
 using DevWeave.Contracts.Evidence.V1;
 using DevWeave.Contracts.Planned.V1;
@@ -83,7 +84,7 @@ public sealed class ReportingIntegrationTests : IClassFixture<IdentityTestFactor
         })
         {
             var metric = Assert.Single(metrics, candidate => candidate.Key == key);
-            Assert.Equal("closed-loop.1.0", metric.DefinitionVersion);
+            Assert.Equal(ClosedLoopAnalytics.DefinitionVersion, metric.DefinitionVersion);
             Assert.False(metric.IsEstimate);
         }
 
@@ -187,7 +188,7 @@ public sealed class ReportingIntegrationTests : IClassFixture<IdentityTestFactor
         var ownerMetrics = await GetMetricsAsync(ownerClient, tenant.Id, project.Id);
         var memberMetrics = await GetMetricsAsync(memberClient, tenant.Id, project.Id);
 
-        Assert.Equal("closed-loop.1.0", AssertMetric(ownerMetrics, "closedloop.traceability_coverage", 0.5m).DefinitionVersion);
+        Assert.Equal(ClosedLoopAnalytics.DefinitionVersion, AssertMetric(ownerMetrics, "closedloop.traceability_coverage", 0.5m).DefinitionVersion);
         Assert.Contains("Numerator 1, denominator 2", Population(ownerMetrics, "closedloop.traceability_coverage"), StringComparison.Ordinal);
         Assert.Contains("Numerator 1, denominator 1", Population(memberMetrics, "closedloop.traceability_coverage"), StringComparison.Ordinal);
         Assert.Contains("Numerator 2, denominator 2", Population(ownerMetrics, "closedloop.completeness"), StringComparison.Ordinal);

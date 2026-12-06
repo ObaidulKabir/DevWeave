@@ -93,7 +93,7 @@ public sealed class ImpactAnalysisService
                     neighbor.TypeId,
                     disposition,
                     nextPath,
-                    $"impact-rules-1.0:{kind}:{edge.RelationTypeCode}");
+                    $"{ImpactAnalysisReport.CurrentRulesVersion}:{kind}:{edge.RelationTypeCode}");
 
                 queue.Enqueue((neighborId, nextPath, kind));
             }
@@ -119,7 +119,7 @@ public sealed class ImpactAnalysisService
                         "work.package",
                         ImpactDisposition.Blocked,
                         $"{kind}/unscoped",
-                        $"impact-rules-1.0:{kind}:unscoped-package");
+                        $"{ImpactAnalysisReport.CurrentRulesVersion}:{kind}:unscoped-package");
                     continue;
                 }
 
@@ -133,7 +133,7 @@ public sealed class ImpactAnalysisService
                     "work.package",
                     DispositionForPackage(kind),
                     $"{kind}/work-package-scope",
-                    $"impact-rules-1.0:{kind}:work-package-scope");
+                    $"{ImpactAnalysisReport.CurrentRulesVersion}:{kind}:work-package-scope");
             }
         }
 
@@ -155,7 +155,7 @@ public sealed class ImpactAnalysisService
             (RequirementChangeKind.Replaced, _) => ImpactDisposition.Superseded,
             (RequirementChangeKind.Split, _) => ImpactDisposition.ReviewRequired,
             (RequirementChangeKind.Merged, _) => ImpactDisposition.ReviewRequired,
-            (_, RelationTypeCodes.Validates) => ImpactDisposition.ReverificationRequired,
+            (_, RelationTypeCodes.Validates or RelationTypeCodes.Verifies) => ImpactDisposition.ReverificationRequired,
             (RequirementChangeKind.Clarified, _) => ImpactDisposition.ReviewRequired,
             (RequirementChangeKind.ThresholdTightened, _) => ImpactDisposition.ReverificationRequired,
             (RequirementChangeKind.ThresholdRelaxed, _) => ImpactDisposition.ReviewRequired,

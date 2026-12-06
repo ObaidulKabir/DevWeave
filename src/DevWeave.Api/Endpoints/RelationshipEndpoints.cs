@@ -214,7 +214,8 @@ public static class RelationshipEndpoints
     {
         var types = await useCase.ExecuteAsync(ct);
 
-        return Results.Ok(types.Select(Map).ToList());
+        // In the catalogue's order, so related ones stand together; an installation's own come last.
+        return Results.Ok(types.OrderBy(type => RelationCatalogue.PositionOf(type.Code)).ThenBy(type => type.Code, StringComparer.Ordinal).Select(Map).ToList());
     }
 
     private static async Task<IResult> RegisterRelationTypeAsync(
@@ -308,7 +309,11 @@ public static class RelationshipEndpoints
             type.Cardinality,
             type.Status,
             RelationPhrases.Phrase(type.Code),
-            RelationPhrases.Inverse(type.Code));
+            RelationPhrases.Inverse(type.Code),
+            RelationCatalogue.Find(type.Code)?.Meaning,
+            RelationCatalogue.Find(type.Code)?.Group,
+            type.WithinFamily,
+            RelationCatalogue.Find(type.Code)?.Offered ?? true);
 
     private static TraversalResponse Map(TraversalResult result) =>
         new(

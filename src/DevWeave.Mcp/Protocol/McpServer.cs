@@ -242,7 +242,11 @@ public sealed class McpServer
             "C11 production — there is no deploy tool; deploy only after a human has verified and approved in Studio or the API. " +
             "C12 refused — -32009 conflict, -32004 not-found, -32003 forbidden, -32602 invalid, -32601 unknown tool; do not retry a conflict. " +
             "A second device must register its own runtime and must not heartbeat a lease held elsewhere. " +
-            "Design catalogue: Knowledge items and relations are the design. Every canonical type has a template — call " +
+            "Design catalogue: Knowledge items and relations are the design, and they can describe a whole application: " +
+            "vision, goals, personas and assumptions; terms, entities, business rules and domain events; requirements; flows, " +
+            "state machines and screens; components, interfaces, data stores, external systems and where they run; roles; " +
+            "test cases and risks; decisions and open questions. Record what only the owner can answer as an open question " +
+            "instead of guessing. The prompt describe_application turns an idea into a complete first plan. Every canonical type has a template — call " +
             "get_template(typeId) or read the MCP resource devweave://templates/{typeId} (devweave://catalogue lists them) " +
             "before writing an item: it says what the type is for and not for, gives each field's help and an example, a " +
             "checklist, the relations it usually has, what makes it ready to decide and ready to build, and a worked example. " +
@@ -250,8 +254,12 @@ public sealed class McpServer
             "New items use the isLatest schemaVersion; an item keeps the version it was created with, and its revisions use it. " +
             "Content may carry optional facets when its schema has them: priority (must, should, could, won't), value (low, " +
             "medium, high), effort (XS to XL), confidence, owner, dueBy (YYYY-MM-DD) and tags; set priority on every requirement. " +
-            "list_relation_types gives each code's phrase and inversePhrase (a component satisfies a requirement; the " +
-            "requirement is satisfied by the component) and the types allowed at each end. People review items in Studio " +
+            "list_relation_types and devweave://relations give each code's phrase and inversePhrase (a component satisfies a requirement; the " +
+            "requirement is satisfied by the component), its meaning and the types allowed at each end. Use the most specific " +
+            "relation that is true: satisfies when a part of the design meets a requirement, implements only when a component " +
+            "carries out an interface, specification or state machine, verifies for a test case, validates for what people said, " +
+            "governs for what must be followed when building, references when nothing else fits. A refused relation names " +
+            "the ones that would work. People review items in Studio " +
             "through a form labelled by the template, and may have the DevWeave assistant answer their questions about an " +
             "item; list_knowledge_questions marks those answeredByAssistant."
         };
@@ -555,7 +563,7 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("get_template", "Read the template for a Knowledge type: what it is for and not for, each field with a label, help, example and whether it is required, the shared facets (priority, value, effort, confidence, owner, dueBy, tags), a quality checklist, the relations it usually has, what makes it ready to decide and ready to build, a complete worked example, and the JSON Schema for new items. Use it to choose the right type and to write an item a person can approve without asking what you meant.",
             new { typeId = StringProp() }, new[] { "typeId" }),
-        NamedTool("list_relation_types", "List active relation types for plan-import relations. Call before propose_initial_plan if you include relations. Use code as relationTypeCode. Each type gives phrase (how it reads from the source: a component satisfies a requirement) and inversePhrase (from the target: the requirement is satisfied by the component), and allowedSourceTypeIds / allowedTargetTypeIds (empty means any type); a relation whose endpoints break those rules is refused. A template's typicalRelations (get_template) say which relations a type usually has. sourceRef and targetRef must be knowledge refs from the same bundle, not file paths.",
+        NamedTool("list_relation_types", "List active relation types for plan-import relations. Call before propose_initial_plan if you include relations. Use code as relationTypeCode. Each type gives phrase (how it reads from the source: a component satisfies a requirement) and inversePhrase (from the target: the requirement is satisfied by the component), a meaning, and allowedSourceTypeIds / allowedTargetTypeIds (empty means any type; withinFamily means both types share the part before the dot); a relation whose endpoints break those rules is refused, and the refusal names the relations that would work. Use the most specific one: verifies for a test, satisfies for a design that meets a requirement, references only when nothing else fits. A template's typicalRelations (get_template) say which relations a type usually has. sourceRef and targetRef must be knowledge refs from the same bundle, not file paths.",
             new { }, Array.Empty<string>()),
         NamedTool("get_project_metrics", "Read authorized project metrics, including closed-loop verification, traceability, and evidence-backed completion. Each dimension is separate. For an existing build, work.completion_estimate is reported-complete work items divided by all work items, and work.reported_completed_count is that numerator. closedloop.evidence_backed_completion counts only items a human has verified. Reported completion is an estimate and is not verification. Read-only. Requires ReadKnowledge.",
             new { }, Array.Empty<string>()),
@@ -843,19 +851,25 @@ public sealed class McpServer
         var types = await _relationTypes.ListActiveAsync(ct);
         return new
         {
+            // Relations kept only for existing designs are left out, so an agent does not start using them.
             relationTypes = types
-                .OrderBy(type => type.Code, StringComparer.Ordinal)
-                .Select(type => new
+                .Select(type => (Type: type, Definition: RelationCatalogue.Find(type.Code)))
+                .Where(entry => entry.Definition is not { Offered: false })
+                .OrderBy(entry => entry.Type.Code, StringComparer.Ordinal)
+                .Select(entry => new
                 {
-                    id = type.Id.Value,
-                    type.Code,
-                    type.Name,
-                    phrase = RelationPhrases.Phrase(type.Code),
-                    inversePhrase = RelationPhrases.Inverse(type.Code),
-                    allowedSourceTypeIds = type.AllowedSourceTypeIds,
-                    allowedTargetTypeIds = type.AllowedTargetTypeIds,
-                    direction = type.Direction.ToString(),
-                    cardinality = type.Cardinality.ToString(),
+                    id = entry.Type.Id.Value,
+                    entry.Type.Code,
+                    entry.Type.Name,
+                    phrase = RelationPhrases.Phrase(entry.Type.Code),
+                    inversePhrase = RelationPhrases.Inverse(entry.Type.Code),
+                    meaning = entry.Definition?.Meaning,
+                    group = entry.Definition?.Group,
+                    allowedSourceTypeIds = entry.Type.AllowedSourceTypeIds,
+                    allowedTargetTypeIds = entry.Type.AllowedTargetTypeIds,
+                    withinFamily = entry.Type.WithinFamily,
+                    direction = entry.Type.Direction.ToString(),
+                    cardinality = entry.Type.Cardinality.ToString(),
                 })
                 .ToArray(),
         };

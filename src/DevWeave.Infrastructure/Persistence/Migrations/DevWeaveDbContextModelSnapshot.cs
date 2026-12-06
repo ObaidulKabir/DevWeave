@@ -3240,6 +3240,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("WithinFamily")
+                        .HasColumnType("boolean");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Code")
@@ -3250,58 +3253,27 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.HasData(
                         new
                         {
-                            Id = new Guid("00000000-0000-0000-0000-000000000001"),
-                            AllowedSourceTypeIds = new string[0],
-                            AllowedTargetTypeIds = new string[0],
+                            Id = new Guid("00000000-0000-0000-0000-00000000000c"),
+                            AllowedSourceTypeIds = new[] { "strategy.goal", "plan.goal", "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion", "experience.screen", "behaviour.flow", "architecture.component", "design.component", "plan.component", "plan.module", "architecture.decision", "design.decision", "plan.decision" },
+                            AllowedTargetTypeIds = new[] { "strategy.goal", "plan.goal", "strategy.vision" },
                             Cardinality = 1,
-                            Code = "contains",
+                            Code = "contributes_to",
                             Direction = 1,
-                            Name = "Contains",
-                            Status = 1
+                            Name = "Contributes To",
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
-                            Id = new Guid("00000000-0000-0000-0000-000000000002"),
-                            AllowedSourceTypeIds = new string[0],
-                            AllowedTargetTypeIds = new string[0],
+                            Id = new Guid("00000000-0000-0000-0000-00000000000d"),
+                            AllowedSourceTypeIds = new[] { "strategy.goal", "plan.goal", "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion", "experience.screen", "behaviour.flow" },
+                            AllowedTargetTypeIds = new[] { "strategy.persona" },
                             Cardinality = 1,
-                            Code = "depends_on",
+                            Code = "serves",
                             Direction = 1,
-                            Name = "Depends On",
-                            Status = 1
-                        },
-                        new
-                        {
-                            Id = new Guid("00000000-0000-0000-0000-000000000003"),
-                            AllowedSourceTypeIds = new[] { "architecture.decision", "architecture.component", "architecture.interface", "specification.technical", "design.decision", "design.component", "plan.design", "plan.decision", "plan.specification", "plan.architecture" },
-                            AllowedTargetTypeIds = new[] { "requirements.functional", "requirements.nonfunctional", "requirements.constraint", "plan.requirement", "plan.constraint", "plan.acceptance", "plan.criterion" },
-                            Cardinality = 1,
-                            Code = "satisfies",
-                            Direction = 1,
-                            Name = "Satisfies",
-                            Status = 1
-                        },
-                        new
-                        {
-                            Id = new Guid("00000000-0000-0000-0000-000000000004"),
-                            AllowedSourceTypeIds = new[] { "architecture.component", "architecture.interface", "delivery.release", "delivery.deployment", "plan.implementation", "plan.component", "plan.module" },
-                            AllowedTargetTypeIds = new[] { "requirements.functional", "requirements.nonfunctional", "requirements.constraint", "specification.technical", "plan.requirement", "plan.constraint", "plan.specification" },
-                            Cardinality = 1,
-                            Code = "implements",
-                            Direction = 1,
-                            Name = "Implements",
-                            Status = 1
-                        },
-                        new
-                        {
-                            Id = new Guid("00000000-0000-0000-0000-000000000005"),
-                            AllowedSourceTypeIds = new[] { "learning.lesson", "experience.feedback", "plan.test", "plan.test-case", "plan.verification", "plan.evidence", "verification.test-case" },
-                            AllowedTargetTypeIds = new[] { "requirements.functional", "requirements.nonfunctional", "requirements.constraint", "plan.requirement", "plan.constraint", "plan.acceptance", "plan.criterion" },
-                            Cardinality = 1,
-                            Code = "validates",
-                            Direction = 1,
-                            Name = "Validates",
-                            Status = 1
+                            Name = "Serves",
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
@@ -3312,29 +3284,344 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                             Code = "derived_from",
                             Direction = 1,
                             Name = "Derived From",
-                            Status = 1
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
-                            Id = new Guid("00000000-0000-0000-0000-000000000007"),
+                            Id = new Guid("00000000-0000-0000-0000-00000000000e"),
                             AllowedSourceTypeIds = new string[0],
                             AllowedTargetTypeIds = new string[0],
                             Cardinality = 1,
-                            Code = "generated_by",
+                            Code = "refines",
                             Direction = 1,
-                            Name = "Generated By",
-                            Status = 1
+                            Name = "Refines",
+                            Status = 1,
+                            WithinFamily = true
                         },
                         new
                         {
-                            Id = new Guid("00000000-0000-0000-0000-000000000008"),
+                            Id = new Guid("00000000-0000-0000-0000-00000000000f"),
+                            AllowedSourceTypeIds = new string[0],
+                            AllowedTargetTypeIds = new[] { "strategy.assumption" },
+                            Cardinality = 1,
+                            Code = "based_on",
+                            Direction = 1,
+                            Name = "Based On",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000001"),
                             AllowedSourceTypeIds = new string[0],
                             AllowedTargetTypeIds = new string[0],
                             Cardinality = 1,
-                            Code = "approved_by",
+                            Code = "contains",
                             Direction = 1,
-                            Name = "Approved By",
-                            Status = 1
+                            Name = "Contains",
+                            Status = 1,
+                            WithinFamily = true
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000010"),
+                            AllowedSourceTypeIds = new[] { "domain.entity" },
+                            AllowedTargetTypeIds = new[] { "domain.entity" },
+                            Cardinality = 1,
+                            Code = "associates_with",
+                            Direction = 2,
+                            Name = "Associates With",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000002"),
+                            AllowedSourceTypeIds = new string[0],
+                            AllowedTargetTypeIds = new string[0],
+                            Cardinality = 1,
+                            Code = "depends_on",
+                            Direction = 1,
+                            Name = "Depends On",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000011"),
+                            AllowedSourceTypeIds = new[] { "domain.event", "strategy.persona", "architecture.external-system", "experience.screen", "behaviour.flow" },
+                            AllowedTargetTypeIds = new[] { "behaviour.flow", "behaviour.state-machine" },
+                            Cardinality = 1,
+                            Code = "triggers",
+                            Direction = 1,
+                            Name = "Triggers",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000012"),
+                            AllowedSourceTypeIds = new[] { "strategy.persona", "architecture.component", "design.component", "plan.component", "plan.module", "architecture.external-system", "security.role" },
+                            AllowedTargetTypeIds = new[] { "behaviour.flow" },
+                            Cardinality = 1,
+                            Code = "participates_in",
+                            Direction = 1,
+                            Name = "Participates In",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000013"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "behaviour.flow", "architecture.external-system" },
+                            AllowedTargetTypeIds = new[] { "domain.event" },
+                            Cardinality = 1,
+                            Code = "emits",
+                            Direction = 1,
+                            Name = "Emits",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000014"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "behaviour.flow", "domain.business-rule" },
+                            AllowedTargetTypeIds = new[] { "domain.event" },
+                            Cardinality = 1,
+                            Code = "reacts_to",
+                            Direction = 1,
+                            Name = "Reacts To",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000015"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "behaviour.flow", "experience.screen" },
+                            AllowedTargetTypeIds = new[] { "domain.entity", "architecture.data-store" },
+                            Cardinality = 1,
+                            Code = "reads",
+                            Direction = 1,
+                            Name = "Reads",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000016"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "behaviour.flow", "experience.screen" },
+                            AllowedTargetTypeIds = new[] { "domain.entity", "architecture.data-store" },
+                            Cardinality = 1,
+                            Code = "writes",
+                            Direction = 1,
+                            Name = "Writes",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000017"),
+                            AllowedSourceTypeIds = new[] { "architecture.data-store" },
+                            AllowedTargetTypeIds = new[] { "domain.entity" },
+                            Cardinality = 1,
+                            Code = "stores",
+                            Direction = 1,
+                            Name = "Stores",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000018"),
+                            AllowedSourceTypeIds = new[] { "architecture.data-store", "architecture.component", "design.component", "plan.component", "plan.module", "architecture.external-system" },
+                            AllowedTargetTypeIds = new[] { "architecture.data-store", "architecture.component", "design.component", "plan.component", "plan.module", "architecture.external-system" },
+                            Cardinality = 1,
+                            Code = "flows_to",
+                            Direction = 1,
+                            Name = "Flows To",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000003"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "architecture.interface", "architecture.data-store", "architecture.decision", "design.decision", "plan.decision", "specification.technical", "plan.specification", "experience.screen", "behaviour.flow", "behaviour.state-machine", "plan.design", "plan.architecture" },
+                            AllowedTargetTypeIds = new[] { "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion", "domain.business-rule" },
+                            Cardinality = 1,
+                            Code = "satisfies",
+                            Direction = 1,
+                            Name = "Satisfies",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000004"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "plan.implementation" },
+                            AllowedTargetTypeIds = new[] { "architecture.interface", "specification.technical", "plan.specification", "behaviour.state-machine", "plan.requirement", "plan.constraint" },
+                            Cardinality = 1,
+                            Code = "implements",
+                            Direction = 1,
+                            Name = "Implements",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000019"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "architecture.external-system" },
+                            AllowedTargetTypeIds = new[] { "architecture.interface" },
+                            Cardinality = 1,
+                            Code = "exposes",
+                            Direction = 1,
+                            Name = "Exposes",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001a"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module" },
+                            AllowedTargetTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "architecture.interface", "architecture.external-system", "architecture.data-store" },
+                            Cardinality = 1,
+                            Code = "uses",
+                            Direction = 1,
+                            Name = "Uses",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001b"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "architecture.data-store" },
+                            AllowedTargetTypeIds = new[] { "architecture.node", "delivery.environment" },
+                            Cardinality = 1,
+                            Code = "runs_on",
+                            Direction = 1,
+                            Name = "Runs On",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001c"),
+                            AllowedSourceTypeIds = new[] { "architecture.decision", "design.decision", "plan.decision", "requirements.constraint", "plan.constraint", "requirements.nonfunctional", "specification.technical", "plan.specification", "domain.business-rule" },
+                            AllowedTargetTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "architecture.interface", "architecture.data-store", "experience.screen", "behaviour.flow", "domain.entity" },
+                            Cardinality = 1,
+                            Code = "governs",
+                            Direction = 1,
+                            Name = "Governs",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001d"),
+                            AllowedSourceTypeIds = new[] { "security.role" },
+                            AllowedTargetTypeIds = new[] { "experience.screen", "architecture.interface", "domain.entity", "behaviour.flow", "architecture.data-store" },
+                            Cardinality = 1,
+                            Code = "grants",
+                            Direction = 1,
+                            Name = "Grants",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001e"),
+                            AllowedSourceTypeIds = new[] { "strategy.persona", "architecture.external-system" },
+                            AllowedTargetTypeIds = new[] { "security.role" },
+                            Cardinality = 1,
+                            Code = "holds",
+                            Direction = 1,
+                            Name = "Holds",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001f"),
+                            AllowedSourceTypeIds = new[] { "architecture.decision", "design.decision", "plan.decision", "architecture.component", "design.component", "plan.component", "plan.module", "specification.technical", "plan.specification" },
+                            AllowedTargetTypeIds = new[] { "domain.entity", "architecture.data-store", "architecture.component", "design.component", "plan.component", "plan.module" },
+                            Cardinality = 1,
+                            Code = "protects",
+                            Direction = 1,
+                            Name = "Protects",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000020"),
+                            AllowedSourceTypeIds = new[] { "governance.risk" },
+                            AllowedTargetTypeIds = new string[0],
+                            Cardinality = 1,
+                            Code = "threatens",
+                            Direction = 1,
+                            Name = "Threatens",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000021"),
+                            AllowedSourceTypeIds = new[] { "architecture.decision", "design.decision", "plan.decision", "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion", "architecture.component", "design.component", "plan.component", "plan.module", "verification.test-case" },
+                            AllowedTargetTypeIds = new[] { "governance.risk" },
+                            Cardinality = 1,
+                            Code = "mitigates",
+                            Direction = 1,
+                            Name = "Mitigates",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000022"),
+                            AllowedSourceTypeIds = new[] { "architecture.decision", "design.decision", "plan.decision" },
+                            AllowedTargetTypeIds = new[] { "governance.open-question" },
+                            Cardinality = 1,
+                            Code = "resolves",
+                            Direction = 1,
+                            Name = "Resolves",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000000b"),
+                            AllowedSourceTypeIds = new string[0],
+                            AllowedTargetTypeIds = new string[0],
+                            Cardinality = 1,
+                            Code = "conflicts_with",
+                            Direction = 2,
+                            Name = "Conflicts With",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000023"),
+                            AllowedSourceTypeIds = new[] { "verification.test-case", "plan.test", "plan.test-case", "plan.verification" },
+                            AllowedTargetTypeIds = new[] { "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion", "domain.business-rule", "architecture.interface", "behaviour.state-machine", "behaviour.flow" },
+                            Cardinality = 1,
+                            Code = "verifies",
+                            Direction = 1,
+                            Name = "Verifies",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000005"),
+                            AllowedSourceTypeIds = new[] { "experience.feedback", "learning.lesson", "plan.test", "plan.test-case", "plan.verification", "plan.evidence" },
+                            AllowedTargetTypeIds = new[] { "strategy.goal", "plan.goal", "strategy.assumption", "strategy.persona", "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion" },
+                            Cardinality = 1,
+                            Code = "validates",
+                            Direction = 1,
+                            Name = "Validates",
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
@@ -3345,7 +3632,8 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                             Code = "supersedes",
                             Direction = 1,
                             Name = "Supersedes",
-                            Status = 1
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
@@ -3356,18 +3644,32 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                             Code = "references",
                             Direction = 1,
                             Name = "References",
-                            Status = 1
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
-                            Id = new Guid("00000000-0000-0000-0000-00000000000b"),
+                            Id = new Guid("00000000-0000-0000-0000-000000000007"),
                             AllowedSourceTypeIds = new string[0],
                             AllowedTargetTypeIds = new string[0],
                             Cardinality = 1,
-                            Code = "conflicts_with",
+                            Code = "generated_by",
                             Direction = 1,
-                            Name = "Conflicts With",
-                            Status = 1
+                            Name = "Generated By",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000008"),
+                            AllowedSourceTypeIds = new string[0],
+                            AllowedTargetTypeIds = new string[0],
+                            Cardinality = 1,
+                            Code = "approved_by",
+                            Direction = 1,
+                            Name = "Approved By",
+                            Status = 1,
+                            WithinFamily = false
                         });
                 });
 

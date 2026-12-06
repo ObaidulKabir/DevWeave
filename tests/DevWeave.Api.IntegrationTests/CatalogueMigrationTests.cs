@@ -47,6 +47,31 @@ public sealed class CatalogueMigrationTests
         Assert.Null(await Scalar(db, """SELECT "Owner" AS "Value" FROM schema_definitions WHERE "Namespace" = 'strategy.persona'"""));
     }
 
+    [Fact]
+    public async Task Design_relations_are_added_around_one_the_installation_already_registered()
+    {
+        using var factory = new IdentityTestFactory();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        await db.GetService<IRelationalDatabaseCreator>().CreateAsync();
+        var migrator = db.GetService<IMigrator>();
+        var beforeRelations = db.Database.GetMigrations().Single(id => id.EndsWith("_AddCoreKnowledgeTypes", StringComparison.Ordinal));
+        await migrator.MigrateAsync(beforeRelations);
+
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            INSERT INTO relation_types ("Id", "Code", "Name", "AllowedSourceTypeIds", "AllowedTargetTypeIds", "Direction", "Cardinality", "Status")
+            VALUES ('22222222-2222-4222-8222-222222222222', 'uses', 'Our own uses', ARRAY[]::text[], ARRAY[]::text[], 1, 1, 1);
+            """);
+
+        await migrator.MigrateAsync();
+
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        Assert.Equal("Our own uses", await Scalar(db, """SELECT "Name" AS "Value" FROM relation_types WHERE "Code" = 'uses'"""));
+        Assert.Equal("35", await Scalar(db, """SELECT count(*)::text AS "Value" FROM relation_types"""));
+        Assert.Equal("true", await Scalar(db, """SELECT "WithinFamily"::text AS "Value" FROM relation_types WHERE "Code" = 'contains'"""));
+    }
+
     private static Task<string?> Scalar(DevWeaveDbContext db, string sql) =>
         db.Database.SqlQueryRaw<string?>(sql).SingleOrDefaultAsync();
 }

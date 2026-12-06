@@ -120,6 +120,9 @@ public sealed class McpCoordinationIntegrationTests : IClassFixture<IdentityTest
         Assert.Contains("get_template", instructions, StringComparison.Ordinal);
         Assert.Contains("devweave://templates/", instructions, StringComparison.Ordinal);
         Assert.Contains("draft_knowledge_item", instructions, StringComparison.Ordinal);
+        Assert.Contains("describe_application", instructions, StringComparison.Ordinal);
+        Assert.Contains("devweave://relations", instructions, StringComparison.Ordinal);
+        Assert.Contains("verifies for a test case", instructions, StringComparison.Ordinal);
         Assert.Contains("isLatest", instructions, StringComparison.Ordinal);
         Assert.Contains("facets", instructions, StringComparison.Ordinal);
         Assert.Contains("inversePhrase", instructions, StringComparison.Ordinal);

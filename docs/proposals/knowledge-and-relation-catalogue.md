@@ -262,6 +262,11 @@ A pack adds types; relations are shared. Field lists are settled when a pack is 
 
 ## 9. Relations
 
+As delivered (phase 3), four rules differ from the tables below. `contains` connects items of the same family, so earlier
+`plan.*` structures keep working. `supersedes` connects any two items, so a new item can replace one that uses an earlier
+type name. `contributes_to` also accepts a goal or a flow, `serves` a flow, and `emits` an external system. `approved_by`
+and `generated_by` stay registered, as SRS REL-003 requires, but are no longer offered.
+
 Every relation reads naturally from both ends ("REQ-ORDER **is verified by** TC-ORDER-1"), has endpoint rules, and may
 carry attributes. "Any" means any Knowledge type, including pack types.
 

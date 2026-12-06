@@ -130,7 +130,8 @@ public sealed class ClosedLoopAnalyticsTests
     [Theory]
     [InlineData("implements")]
     [InlineData("validates")]
-    public void Implements_and_validates_edges_count_as_traceability(string relationType)
+    [InlineData("verifies")]
+    public void Implements_validates_and_verifies_edges_count_as_traceability(string relationType)
     {
         var graph = NewGraph();
         var (requirement, _) = ApprovedRequirement(graph, "FR-1", "Checkout");

@@ -33,9 +33,14 @@ public static class KnowledgeTemplates
                 F("targetDate", "Target date", "When the outcome should be reached (YYYY-MM-DD).", TemplateInput.Date, "2027-06-30"),
             ],
             ["States an outcome, not a feature.", "Has at least one success measure with a number and a date.", "Someone owns it."],
-            [new("derived_from", "incoming", "requirements and constraints", "Requirements that exist because of this goal are derived from it.")],
+            [
+                new("contributes_to", "outgoing", "product vision", "The vision it is part of."),
+                new("contributes_to", "incoming", "functional requirement, quality requirement, constraint, screen, flow", "What moves it forward."),
+                new("serves", "outgoing", "persona", "Who benefits."),
+                new("validates", "incoming", "feedback, lesson", "What people said or experienced that confirms or contradicts it."),
+            ],
             ["Outcome stated.", "At least one success measure.", "An owner."],
-            ["Goals are not built directly. A goal is covered when the requirements derived from it are ready to build."],
+            ["Goals are not built directly. A goal is covered when the requirements that contribute to it are ready to build."],
             """
             {"statement":"Customers can order custom cakes online without calling the shop.","rationale":"Phone orders take about 20 minutes of staff time each, during baking hours.","successMeasures":["30% of custom-cake orders placed online by June 2027"],"owner":"Shop owner","targetDate":"2027-06-30","facets":{"priority":"must","value":"high","confidence":"medium"}}
             """),
@@ -56,7 +61,10 @@ public static class KnowledgeTemplates
                     choices: ["unvalidated", "confirmed", "refuted"]),
             ],
             ["Could turn out false.", "Says how to find out.", "Has someone and a date to find out by."],
-            [new("depends_on", "incoming", "any item", "Items that would be wrong if the assumption is refuted depend on it.")],
+            [
+                new("based_on", "incoming", "any item", "What needs another look if it turns out false."),
+                new("validates", "incoming", "feedback, lesson", "Evidence for or against it."),
+            ],
             ["Statement.", "How to find out.", "Who finds out."],
             ["Build on it only once it is confirmed, or record a decision that accepts the risk."],
             """
@@ -108,18 +116,20 @@ public static class KnowledgeTemplates
                 "Has a priority in its facets.",
             ],
             [
-                new("satisfies", "incoming", "component, interface, decision, technical specification", "The design elements that meet it."),
-                new("implements", "incoming", "component, interface, release", "What realises it."),
-                new("validates", "incoming", "test case, feedback, lesson", "Evidence that it works, or that it is right."),
-                new("derived_from", "outgoing", "goal, constraint", "Where it comes from."),
+                new("contributes_to", "outgoing", "goal", "The goal it moves forward."),
+                new("serves", "outgoing", "persona", "Who it is for."),
+                new("satisfies", "incoming", "component, interface, screen, flow, state machine, data store, decision, technical specification", "The parts of the design that meet it."),
+                new("verifies", "incoming", "test case", "The tests that prove it works."),
+                new("validates", "incoming", "feedback, lesson", "What people said or experienced about it."),
+                new("refines", "outgoing", "functional requirement", "A broader requirement it spells out."),
             ],
-            ["Description.", "At least one testable acceptance criterion.", "Priority set.", "Derived from a goal, or its source recorded."],
+            ["Description.", "At least one testable acceptance criterion.", "Priority set.", "Contributes to a goal, or serves a persona."],
             [
                 "Everything needed to decide.",
-                "Satisfied by at least one component, interface or decision.",
+                "Satisfied by a component, screen or flow.",
                 "Error cases recorded.",
-                "Validated by a test case.",
-                "No unresolved conflicts_with.",
+                "Verified by a test case.",
+                "No blocking question still open, and no unresolved conflict.",
             ],
             """
             {"description":"A customer can order a custom cake for a chosen date.","acceptanceCriteria":[{"id":"AC-1","statement":"Given an available date, when I order, then I get a confirmation."},{"id":"AC-2","statement":"Given a date less than two days away, when I choose it, then I am told the earliest date I can order for."}],"story":{"asA":"customer","iWant":"to order a custom cake online","soThat":"I don't have to call the shop"},"errorCases":[{"situation":"Payment is declined","expected":"The order is held for 30 minutes so the customer can pay another way, then released."}],"rationale":"Most custom-cake requests arrive by WhatsApp today.","source":"Shop owner interview","facets":{"priority":"must","value":"high","effort":"M","confidence":"high"}}
@@ -176,12 +186,13 @@ public static class KnowledgeTemplates
             ],
             ["Has a number, a unit and a condition.", "Says how it will be checked.", "Names the ISO 25010 characteristic."],
             [
-                new("satisfies", "incoming", "component, interface, decision, technical specification", "The design elements that meet it."),
-                new("validates", "incoming", "test case", "The test that proves it."),
-                new("derived_from", "outgoing", "goal, risk", "Why the level was set."),
+                new("governs", "outgoing", "component, interface, data store, screen, flow, entity", "What must reach it."),
+                new("satisfies", "incoming", "component, decision, technical specification", "What meets it."),
+                new("verifies", "incoming", "test case", "The tests that measure it."),
+                new("contributes_to", "outgoing", "goal", "The goal it moves forward."),
             ],
             ["A measurable target with unit and condition.", "The quality characteristic."],
-            ["Everything needed to decide.", "A verification method.", "Satisfied by the component or decision it constrains."],
+            ["Everything needed to decide.", "A verification method.", "Governs the components it constrains."],
             """
             {"statement":"Order confirmation appears quickly even at the Saturday peak.","qualityAttribute":"performance efficiency","metric":{"name":"order confirmation time","aggregation":"p95","unit":"ms"},"target":{"operator":"lte","value":800},"condition":{"workload":"50 orders a minute","environment":"production"},"verificationMethod":"Load test in staging before each release.","scenario":{"source":"Customers","stimulus":"place orders at the Saturday peak","environment":"normal operation","response":"each order is confirmed","responseMeasure":"95% within 800 ms"},"owner":"Tech lead","facets":{"priority":"should","value":"medium","effort":"S"}}
             """),
@@ -201,11 +212,13 @@ public static class KnowledgeTemplates
             ],
             ["States the limit precisely.", "Names its source.", "Says what it applies to."],
             [
-                new("satisfies", "incoming", "component, interface, decision, technical specification", "The design elements that respect it."),
-                new("derived_from", "incoming", "requirements, decisions", "What exists because of it."),
+                new("governs", "outgoing", "component, interface, data store, screen, flow, entity", "What must stay within it."),
+                new("satisfies", "incoming", "component, interface, decision, technical specification", "The parts of the design that respect it."),
+                new("derived_from", "incoming", "business rule, functional requirement, decision", "What exists because of it."),
+                new("verifies", "incoming", "test case", "The tests that prove it is respected."),
             ],
             ["Kind.", "Statement.", "Source."],
-            ["Satisfied by the components or decisions it limits."],
+            ["Governs the parts of the design it limits."],
             """
             {"constraintType":"regulatory","statement":"Card data must never be stored on our servers.","rationale":"Storing card data brings the full card-security audit into scope.","scope":"Checkout and payment","source":"PCI DSS v4.0","facets":{"priority":"must"}}
             """),
@@ -255,11 +268,14 @@ public static class KnowledgeTemplates
             ],
             [
                 new("satisfies", "outgoing", "functional requirement, quality requirement, constraint", "The requirements the decision meets."),
-                new("supersedes", "outgoing", "an earlier decision", "The decision it replaces."),
+                new("governs", "outgoing", "component, interface, data store, screen, flow, entity", "What must follow it."),
+                new("resolves", "outgoing", "open question", "The question it settles."),
+                new("mitigates", "outgoing", "risk", "A risk it makes smaller."),
+                new("supersedes", "outgoing", "decision", "The decision it replaces."),
                 new("conflicts_with", "outgoing", "any item", "What it cannot coexist with, until resolved."),
             ],
             ["Context.", "At least two options with pros and cons.", "Criteria."],
-            ["Status accepted.", "Linked to the requirements it satisfies."],
+            ["Status accepted.", "Resolves its question, or governs what it applies to."],
             """
             {"context":"Customers must pay online, and card data must never be stored on our servers.","decision":"Use the payment provider's hosted payment page.","criteria":[{"name":"Time to ship","weight":3},{"name":"Card-security scope","weight":5}],"options":[{"option":"Hosted payment page","pros":["Fastest to ship","No card data on our servers"],"cons":["Less control over the look"],"score":8},{"option":"Payment form in the app","pros":["Full control over the look"],"cons":["Card data passes through our servers","Yearly card-security audit"],"score":4}],"chosenOption":"Hosted payment page","consequences":["Checkout leaves our site for a moment","No card-security audit of our servers"],"status":"accepted","reversibility":"costly","confirmation":"Code review rejects any form field that collects a card number.","facets":{"priority":"must","confidence":"high"}}
             """),
@@ -283,12 +299,23 @@ public static class KnowledgeTemplates
             ["Has one clear responsibility.", "Kind and technology are set.", "The interfaces and data it needs are named."],
             [
                 new("satisfies", "outgoing", "functional requirement, quality requirement, constraint", "The requirements it meets."),
-                new("implements", "outgoing", "requirement, technical specification", "What it realises."),
-                new("depends_on", "outgoing", "component, interface", "What it needs at run time."),
+                new("exposes", "outgoing", "interface", "The interfaces it offers."),
+                new("uses", "outgoing", "component, interface, external system, data store", "What it calls while running."),
+                new("implements", "outgoing", "interface, technical specification, state machine", "Contracts and lifecycles it carries out."),
+                new("reads", "outgoing", "entity, data store", "Data it uses."),
+                new("writes", "outgoing", "entity, data store", "Data it changes."),
+                new("runs_on", "outgoing", "deployment node, environment", "Where it runs."),
                 new("contains", "outgoing", "component", "Its parts."),
+                new("governs", "incoming", "decision, constraint, quality requirement, technical specification, business rule", "What must be followed when building it."),
             ],
             ["Name.", "Responsibility.", "Kind."],
-            ["Technology set.", "Its interfaces named.", "Linked to the requirements it satisfies.", "Decisions that apply to it accepted."],
+            [
+                "Technology set, or a specification that governs it.",
+                "The interfaces it exposes and uses recorded.",
+                "The data it reads and writes recorded.",
+                "Where it runs recorded.",
+                "The decisions that govern it accepted.",
+            ],
             """
             {"name":"Order service","responsibility":"Takes and stores cake orders and their schedule. Does not take payments.","kind":"service","technologyReference":"ASP.NET Core","statefulness":"stateless","scaling":"Two instances behind the load balancer","interfaces":["API-ORDERS"],"dependencies":["CMP-DB"],"facets":{"priority":"must","effort":"L"}}
             """),
@@ -322,12 +349,15 @@ public static class KnowledgeTemplates
             ],
             ["Every operation has input, output and errors.", "Authentication is stated.", "Versioning and compatibility are stated."],
             [
+                new("exposes", "incoming", "component, external system", "What offers it."),
+                new("uses", "incoming", "component", "What calls it."),
                 new("satisfies", "outgoing", "functional requirement, quality requirement, constraint", "The requirements it meets."),
-                new("implements", "outgoing", "requirement, technical specification", "What it realises."),
-                new("depends_on", "incoming", "component", "Components that call it."),
+                new("grants", "incoming", "role", "Who may call it."),
+                new("verifies", "incoming", "test case", "The tests that prove the contract."),
+                new("supersedes", "outgoing", "interface", "The version it replaces."),
             ],
             ["Protocol.", "Operations named."],
-            ["Every operation has input, output and errors.", "Authentication.", "Versioning.", "Validated by a test case."],
+            ["Every operation has input, output and errors.", "Authentication.", "Versioning.", "Verified by a test case."],
             """
             {"protocol":"REST over HTTPS","operationDetails":[{"name":"POST /orders","input":"cake, size, flavour, date","output":"order id and status","errors":"400 invalid date, 409 slot taken"},{"name":"GET /orders/{id}","input":"order id","output":"order and status","errors":"404 not found"}],"authentication":"Customer session token","rateLimits":"10 orders a minute per customer","idempotency":"POST /orders takes an Idempotency-Key header","schemaReference":"api/orders.yaml","version":"1","versioningPolicy":"Breaking changes get a new major version; the previous one is kept for six months","owner":"Order team","facets":{"priority":"must","effort":"M"}}
             """),
@@ -347,11 +377,14 @@ public static class KnowledgeTemplates
             ],
             ["Rules use must, should and may.", "Each rule can be checked.", "The scope is clear."],
             [
-                new("implements", "incoming", "component, interface", "The parts that follow it."),
+                new("governs", "outgoing", "component, interface, data store, screen, flow, entity", "What must follow it."),
                 new("satisfies", "outgoing", "functional requirement, quality requirement, constraint", "The requirements it meets."),
+                new("implements", "incoming", "component", "What carries it out."),
+                new("protects", "outgoing", "entity, data store, component", "What it guards, for a security specification."),
+                new("supersedes", "outgoing", "technical specification", "The specification it replaces."),
             ],
             ["Purpose.", "Rules."],
-            ["Linked to the components that implement it.", "Every rule can be checked."],
+            ["Governs the components it is for, or is implemented by them.", "Every rule can be checked."],
             """
             {"purpose":"Keep logs useful without leaking personal data.","concern":"logging and monitoring","scope":"All services","normativeContent":"Logs must not contain names, phone numbers or addresses. Every request must log a correlation id.","references":["OWASP Logging Cheat Sheet"],"facets":{"priority":"should"}}
             """),
@@ -376,8 +409,8 @@ public static class KnowledgeTemplates
             ],
             ["Says what could happen and why.", "Likelihood and impact are rated.", "Has a response and an owner.", "Has an early warning sign."],
             [
-                new("derived_from", "incoming", "requirements, decisions", "What exists to reduce it."),
-                new("references", "outgoing", "the items it endangers", "What it threatens, until a dedicated relation exists."),
+                new("threatens", "outgoing", "any item", "What it would harm."),
+                new("mitigates", "incoming", "decision, functional requirement, quality requirement, constraint, component, test case", "What makes it smaller."),
             ],
             ["Risk described.", "Likelihood and impact.", "A response."],
             ["A mitigation recorded and owned."],
@@ -396,7 +429,11 @@ public static class KnowledgeTemplates
                 F("approvalRefs", "Approvals", "References to the approvals it needs, one per line.", TemplateInput.List, A("Owner sign-off")),
             ],
             ["The version follows the project's scheme.", "The scope lists what is in.", "Release notes are linked."],
-            [new("implements", "outgoing", "requirements", "The requirements it delivers.")],
+            [
+                new("references", "outgoing", "functional requirement, quality requirement, constraint, component", "What it ships."),
+                new("supersedes", "outgoing", "release", "The release before it."),
+                new("references", "incoming", "deployment", "Where it has been deployed."),
+            ],
             ["Version.", "Scope."],
             ["Linked to the requirements it ships."],
             """
@@ -414,7 +451,7 @@ public static class KnowledgeTemplates
                 F("timestamp", "When", "When it happened (ISO 8601).", TemplateInput.Text, "2027-03-01T10:00:00Z"),
             ],
             ["Names the release and the environment.", "Has a status and a time."],
-            [new("depends_on", "outgoing", "release", "The release it deployed.")],
+            [new("references", "outgoing", "release, environment", "What was deployed, and where.")],
             ["Release and environment named."],
             ["A deployment is a record, not something to build."],
             """
@@ -434,8 +471,8 @@ public static class KnowledgeTemplates
             ],
             ["Severity and impact are stated.", "The affected service is named.", "The resolution is linked once known."],
             [
-                new("references", "outgoing", "component", "The parts affected."),
-                new("derived_from", "incoming", "lessons, requirements", "What was learned or added because of it."),
+                new("references", "outgoing", "component, interface, external system", "What it happened to."),
+                new("derived_from", "incoming", "lesson, risk, technical specification", "What came out of it."),
             ],
             ["Severity.", "Summary."],
             ["An incident is a record; follow-up work comes from the lessons and requirements derived from it."],
@@ -457,7 +494,7 @@ public static class KnowledgeTemplates
             ],
             ["Says what happened and what to do differently.", "Names who should know it."],
             [
-                new("validates", "outgoing", "functional requirement, quality requirement, constraint", "Requirements it confirms or contradicts."),
+                new("validates", "outgoing", "goal, assumption, persona, functional requirement, quality requirement, constraint", "What it confirms or contradicts."),
                 new("derived_from", "outgoing", "incident", "Where it was learned."),
             ],
             ["Topic.", "What was learned."],
@@ -479,7 +516,7 @@ public static class KnowledgeTemplates
                 F("relatedItemRefs", "Related items", "Keys of the items it concerns, one per line.", TemplateInput.List, A("REQ-ORDER")),
             ],
             ["Close to the person's words.", "Says what happens next."],
-            [new("validates", "outgoing", "functional requirement, quality requirement, constraint", "Requirements it supports or contradicts.")],
+            [new("validates", "outgoing", "goal, assumption, persona, functional requirement, quality requirement, constraint", "What it confirms or contradicts.")],
             ["Source.", "Summary."],
             ["Feedback is a record; changes come from the requirements it leads to."],
             """

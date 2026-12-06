@@ -34,7 +34,7 @@ internal static class CoreKnowledgeTemplates
                 F("alternatives", "Alternatives", "What people use today instead, one per line.", TemplateInput.List, A("Calling the shop", "WhatsApp messages")),
             ],
             ["Names the people and their problem before the solution.", "Says what is out of scope.", "Has at least one measure with a number and a date."],
-            [new("derived_from", "incoming", "goals", "The goals that make the vision concrete are derived from it.")],
+            [new("contributes_to", "incoming", "goal", "The goals that make the vision concrete.")],
             ["Problem.", "For whom.", "What it offers.", "Scope, in and out."],
             ["A vision is not built directly. It is covered when its goals have requirements that are ready to build."],
             """
@@ -58,8 +58,10 @@ internal static class CoreKnowledgeTemplates
             ],
             ["Based on real people, or marked with low confidence.", "Goals are theirs, not the product's.", "Different enough from the other personas to change a decision."],
             [
-                new("references", "incoming", "functional requirement, screen, flow", "What is designed with this persona in mind."),
-                new("derived_from", "outgoing", "feedback", "Where what you know about them comes from."),
+                new("serves", "incoming", "goal, functional requirement, screen, flow", "What is designed for this person."),
+                new("participates_in", "outgoing", "flow", "What they do."),
+                new("holds", "outgoing", "role", "What they may do."),
+                new("validates", "incoming", "feedback, lesson", "Where what you know about them comes from."),
             ],
             ["Who they are.", "At least one goal.", "Where the description comes from."],
             ["A persona is not built directly. It is served when a screen or flow covers each of its goals."],
@@ -83,7 +85,10 @@ internal static class CoreKnowledgeTemplates
                 F("answer", "Answer", "The answer, or the key of the decision that settled it.", TemplateInput.LongText, "Full payment: see ADR-PAYMENT-TIMING"),
             ],
             ["Can be answered by a choice or a fact.", "Says what depends on it.", "Someone owns finding the answer, by a date."],
-            [new("depends_on", "incoming", "any item", "Items that cannot be finished until it is answered.")],
+            [
+                new("resolves", "incoming", "decision", "The decision that settles it."),
+                new("depends_on", "incoming", "any item", "What cannot be finished until it is answered."),
+            ],
             ["Question.", "Why it matters.", "Owner and date in its facets."],
             ["Answered, with the decision recorded and linked."],
             """
@@ -146,12 +151,16 @@ internal static class CoreKnowledgeTemplates
             ],
             ["Every attribute has a type.", "Something identifies it.", "Sensitive attributes are marked.", "The rules that must always hold are written down."],
             [
+                new("stores", "incoming", "data store", "Where it is kept."),
+                new("reads", "incoming", "component, flow, screen", "What uses it."),
+                new("writes", "incoming", "component, flow, screen", "What changes it."),
+                new("associates_with", "outgoing", "entity", "Entities it is linked to."),
                 new("contains", "outgoing", "entity", "Entities that only exist as part of it."),
-                new("depends_on", "incoming", "component, interface", "What works with this data."),
-                new("references", "incoming", "functional requirement, screen, business rule", "What is about it."),
+                new("governs", "incoming", "business rule, constraint, decision", "Rules it must follow."),
+                new("grants", "incoming", "role", "Who may use it."),
             ],
             ["Description.", "Attributes named."],
-            ["Every attribute typed.", "Identifier.", "What must always be true recorded.", "The data store that keeps it named."],
+            ["Every attribute typed.", "Identifier.", "What must always be true recorded.", "Stored in a data store."],
             """
             {"name":"Order","description":"A customer's request for one custom cake on one date.","attributes":[{"name":"orderNumber","type":"text","required":true,"unique":true},{"name":"pickUpDate","type":"date","required":true,"rules":"At least two days ahead"},{"name":"total","type":"money","required":true},{"name":"phone","type":"text","required":true,"sensitive":true,"description":"To reach the customer about the cake"}],"identifier":"orderNumber","invariants":["A confirmed order has been paid for"],"associations":[{"entity":"Customer","multiplicity":"many orders to one customer","description":"Who placed it"}],"retention":"Seven years, then deleted","facets":{"priority":"must"}}
             """),
@@ -176,12 +185,14 @@ internal static class CoreKnowledgeTemplates
             ],
             ["Two people would apply it the same way.", "Has an example at the edge of the rule.", "Names its exceptions and who decided it."],
             [
-                new("references", "incoming", "functional requirement, flow, screen", "What has to follow it."),
+                new("governs", "outgoing", "component, interface, data store, screen, flow, entity", "What has to follow it."),
+                new("satisfies", "incoming", "component, flow, screen, state machine", "What carries it out."),
+                new("verifies", "incoming", "test case", "The tests that prove it."),
                 new("derived_from", "outgoing", "constraint, decision", "Where it comes from."),
                 new("conflicts_with", "outgoing", "business rule", "A rule it cannot coexist with, until resolved."),
             ],
             ["Rule.", "At least one example.", "Source."],
-            ["An example at each edge.", "Exceptions recorded.", "Linked to what has to follow it."],
+            ["An example at each edge.", "Exceptions recorded.", "Governs what has to follow it."],
             """
             {"statement":"A cancelled order is refunded in full up to 48 hours before pick-up, and not at all after that.","kind":"policy","examples":[{"given":"Cancelled 49 hours before pick-up","then":"Full refund"},{"given":"Cancelled 47 hours before pick-up","then":"No refund"}],"exceptions":["The shop cancels: always a full refund"],"rationale":"Ingredients are bought two days ahead.","source":"Shop owner; terms of sale, section 4","facets":{"priority":"must"}}
             """),
@@ -204,7 +215,11 @@ internal static class CoreKnowledgeTemplates
                     ]),
             ],
             ["Named in the past tense.", "Means something to the business, not only to the code.", "Carries what those who react need."],
-            [new("depends_on", "incoming", "component, flow", "What reacts to it.")],
+            [
+                new("emits", "incoming", "component, flow, external system", "What makes it happen."),
+                new("reacts_to", "incoming", "component, flow, business rule", "What does something when it happens."),
+                new("triggers", "outgoing", "flow, state machine", "What it sets off."),
+            ],
             ["Name.", "Meaning."],
             ["What causes it recorded.", "What it carries recorded.", "What reacts to it linked."],
             """
@@ -242,7 +257,10 @@ internal static class CoreKnowledgeTemplates
             ["One state to start in.", "Every state can be reached, and left unless it is an end.", "What happens on a time-out or failure is a transition too."],
             [
                 new("depends_on", "outgoing", "entity", "The thing whose lifecycle it is."),
-                new("references", "incoming", "functional requirement, screen, component", "What shows or carries out the lifecycle."),
+                new("satisfies", "outgoing", "functional requirement, business rule", "What it is there for."),
+                new("implements", "incoming", "component", "What carries it out."),
+                new("triggers", "incoming", "domain event, screen, flow", "What moves it from one state to another."),
+                new("verifies", "incoming", "test case", "The tests that prove it."),
             ],
             ["States.", "Transitions."],
             ["A starting state.", "A cause for every transition.", "Time-outs and failures covered.", "Linked to its entity."],
@@ -276,11 +294,17 @@ internal static class CoreKnowledgeTemplates
             ],
             ["Every step says who does it.", "Every way it can end is listed.", "Says what happens when a step fails."],
             [
-                new("depends_on", "outgoing", "component, interface, entity", "What it needs to run."),
-                new("references", "incoming", "functional requirement, persona, business rule", "What it is for, and what it must follow."),
+                new("satisfies", "outgoing", "functional requirement, business rule", "What it is there for."),
+                new("serves", "outgoing", "persona", "Who it is for."),
+                new("triggers", "incoming", "persona, screen, domain event, external system, flow", "What starts it."),
+                new("participates_in", "incoming", "persona, component, external system, role", "Who and what takes part."),
+                new("reads", "outgoing", "entity, data store", "Data it uses."),
+                new("writes", "outgoing", "entity, data store", "Data it changes."),
+                new("emits", "outgoing", "domain event", "What others hear about."),
+                new("verifies", "incoming", "test case", "The tests that prove it."),
             ],
             ["Kind.", "What starts it.", "Steps."],
-            ["Every step has someone or something that does it.", "Failures covered.", "The ways it ends listed.", "Linked to the components that carry it out."],
+            ["Every step has someone or something that does it.", "Failures covered.", "The ways it ends listed.", "The components that take part recorded."],
             """
             {"kind":"user flow","trigger":"A customer presses Order on a cake.","participants":["Customer","Order service","Payment provider"],"steps":[{"by":"Customer","action":"Chooses size, flavour and date","data":"size, flavour, date"},{"by":"Order service","action":"Holds a slot and shows the total","condition":"The date has a free slot"},{"by":"Customer","action":"Pays on the provider's page"},{"by":"Payment provider","action":"Reports the payment as settled","data":"order number, amount"},{"by":"Order service","action":"Confirms the order and sends the confirmation"}],"outcomes":["Order confirmed","Slot released"],"errorHandling":"If the payment fails, the slot is kept for 30 minutes so the customer can try again.","facets":{"priority":"must","value":"high","effort":"L"}}
             """),
@@ -324,11 +348,16 @@ internal static class CoreKnowledgeTemplates
             ],
             ["Has one main purpose.", "Every action says what happens.", "Empty, loading and error states are described.", "Accessibility has been thought about."],
             [
-                new("references", "outgoing", "functional requirement, persona, entity", "What it is for, who it serves and what it shows."),
-                new("depends_on", "outgoing", "interface, component", "Where its data comes from."),
+                new("satisfies", "outgoing", "functional requirement", "What it is there for."),
+                new("serves", "outgoing", "persona", "Who it is for."),
+                new("reads", "outgoing", "entity", "What it shows."),
+                new("writes", "outgoing", "entity", "What it changes."),
+                new("triggers", "outgoing", "flow", "What it starts."),
+                new("depends_on", "outgoing", "interface", "Where its data comes from."),
+                new("grants", "incoming", "role", "Who may see it."),
             ],
             ["Purpose.", "What it shows."],
-            ["Every action has a result.", "Empty, loading and error states described.", "Linked to the requirements it meets and the interfaces it calls.", "Who may see it decided."],
+            ["Every action has a result.", "Empty, loading and error states described.", "Satisfies a requirement.", "At least one role gives access to it."],
             """
             {"purpose":"Choose a cake's size, flavour and pick-up date, and see the price.","platform":"web","keyContent":["The earliest date available","The total price"],"actions":[{"label":"Order","result":"Holds the slot and opens payment"},{"label":"Back","result":"Returns to the gallery and keeps the choices"}],"states":[{"state":"loading","shows":"The form with dates greyed out"},{"state":"error","shows":"The slot was just taken; here are the next three dates"}],"navigation":{"from":["Cake gallery"],"to":["Payment"]},"accessibilityNotes":"The date picker works with the keyboard and announces taken dates.","facets":{"priority":"must","effort":"M"}}
             """),
@@ -350,8 +379,11 @@ internal static class CoreKnowledgeTemplates
             ],
             ["Says what the product does when it is unavailable.", "Limits are known, not assumed.", "Cost is known."],
             [
-                new("depends_on", "incoming", "component, flow", "What stops working without it."),
-                new("contains", "outgoing", "interface", "The contracts it offers."),
+                new("uses", "incoming", "component", "What stops working without it."),
+                new("exposes", "outgoing", "interface", "The contracts it offers."),
+                new("participates_in", "outgoing", "flow", "Where it takes part."),
+                new("flows_to", "outgoing", "component, data store", "Where its data goes."),
+                new("holds", "outgoing", "role", "What it may do in the product."),
             ],
             ["Used for.", "Provided by.", "Cost."],
             ["How it is reached.", "Limits.", "What happens when it is down.", "Its interfaces recorded."],
@@ -381,11 +413,14 @@ internal static class CoreKnowledgeTemplates
             ],
             ["Its shape follows from the entities it keeps.", "Backup and restore are stated, not assumed.", "Sensitive data in it is known."],
             [
-                new("references", "outgoing", "entity", "The entities it keeps."),
-                new("depends_on", "incoming", "component", "What reads or writes it."),
+                new("stores", "outgoing", "entity", "The entities it keeps."),
+                new("uses", "incoming", "component", "What connects to it."),
+                new("flows_to", "outgoing", "data store, component, external system", "Where its data is copied."),
+                new("runs_on", "outgoing", "deployment node, environment", "Where it runs."),
+                new("governs", "incoming", "decision, constraint, quality requirement, technical specification", "What must be followed when building it."),
             ],
             ["Kind.", "What it keeps."],
-            ["Technology set.", "Tables or collections with their keys.", "Backup and retention.", "Linked to the entities it keeps."],
+            ["Technology set.", "Tables or collections with their keys.", "Backup and retention.", "The entities it stores recorded."],
             """
             {"kind":"relational","technology":"PostgreSQL","schemaOutline":[{"name":"orders","holds":"One order","keys":"order_number","indexes":"pick_up_date"},{"name":"slots","holds":"Baking capacity on one day","keys":"day"}],"retention":"Seven years for orders","backup":"Every night, kept for 30 days; restored within an hour.","sizing":"1 GB, growing 200 MB a year","facets":{"priority":"must"}}
             """),
@@ -403,11 +438,11 @@ internal static class CoreKnowledgeTemplates
             ],
             ["Says who provides it and where it is.", "Capacity is stated in numbers."],
             [
+                new("runs_on", "incoming", "component, data store", "What runs on it."),
                 new("contains", "outgoing", "deployment node", "Smaller places inside it."),
-                new("depends_on", "incoming", "component, data store", "What runs on it."),
             ],
             ["Kind.", "Provider."],
-            ["Where it is.", "Capacity.", "Linked to what runs on it."],
+            ["Where it is.", "Capacity.", "What runs on it recorded."],
             """
             {"kind":"server","provider":"A hosting company","region":"Frankfurt","capacity":"4 processors, 8 GB memory, 160 GB disk","operatingNotes":"Updates are installed on Monday mornings."}
             """),
@@ -432,7 +467,11 @@ internal static class CoreKnowledgeTemplates
                 F("separationOfDuties", "Must not be combined with", "Roles or duties one person may not also hold.", TemplateInput.LongText, "Whoever issues refunds."),
             ],
             ["Allows only what the job needs.", "Says who gives the role.", "Names what must not be combined."],
-            [new("references", "outgoing", "entity, screen, interface", "What it gives access to.")],
+            [
+                new("grants", "outgoing", "screen, interface, entity, flow, data store", "What it gives access to."),
+                new("holds", "incoming", "persona, external system", "Who has it."),
+                new("participates_in", "outgoing", "flow", "Where it takes part."),
+            ],
             ["Description.", "What it may do."],
             ["Every permission names what it applies to and the actions.", "Who gives the role.", "Every screen and interface has at least one role that may use it."],
             """
@@ -461,9 +500,12 @@ internal static class CoreKnowledgeTemplates
                 F("automated", "Automated", "Whether it runs without a person.", TemplateInput.YesNo, true),
             ],
             ["Fails if the behaviour is wrong.", "Every step has an expected result.", "Anyone can repeat it."],
-            [new("validates", "outgoing", "functional requirement, quality requirement, constraint", "What it checks.")],
+            [
+                new("verifies", "outgoing", "functional requirement, quality requirement, constraint, business rule, interface, state machine, flow", "What it checks."),
+                new("mitigates", "outgoing", "risk", "A risk it makes smaller."),
+            ],
             ["What it checks.", "Level."],
-            ["Steps with expected results.", "Test data.", "Linked to what it checks, with the criteria it covers."],
+            ["Steps with expected results.", "Test data.", "Verifies something, with the criteria it covers."],
             """
             {"objective":"An order cannot be placed for a date less than two days away.","level":"end-to-end","preconditions":["Today is Monday","Every day has a free slot"],"steps":[{"action":"Open the order form","expected":"Wednesday is the first date offered"},{"action":"Send an order for Tuesday directly to the order service","expected":"It is refused, and the earliest date is named"}],"testData":"One cake in the gallery","criteriaCovered":["REQ-ORDER AC-2"],"automated":true,"facets":{"priority":"must","effort":"S"}}
             """),
@@ -482,11 +524,11 @@ internal static class CoreKnowledgeTemplates
             ],
             ["Says what data it may hold.", "Says who may use it.", "Contains no passwords or keys."],
             [
-                new("contains", "outgoing", "deployment node", "The places it is made of."),
+                new("runs_on", "incoming", "component, data store", "What runs there."),
                 new("references", "incoming", "deployment", "What has been deployed to it."),
             ],
             ["Purpose.", "Data."],
-            ["Address.", "Access.", "Linked to the nodes it is made of."],
+            ["Address.", "Access.", "What runs there recorded."],
             """
             {"name":"Staging","purpose":"The shop owner tries each release here before customers see it.","url":"https://staging.example.com","dataPolicy":"synthetic","accessNotes":"Staff accounts only; the shop owner invites people."}
             """),

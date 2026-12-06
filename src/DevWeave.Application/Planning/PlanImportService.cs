@@ -439,7 +439,7 @@ public sealed class PlanImportService(
             var targetTypeId = payload.Knowledge.First(item => item.Ref == edge.TargetRef).TypeId;
             if (!type.Accepts(sourceTypeId, targetTypeId))
                 throw new ArgumentException(
-                    $"Relation type '{edge.RelationTypeCode}' does not allow '{sourceTypeId}' to '{targetTypeId}'.");
+                    RelationRefusal.Describe(await relationTypes.ListActiveAsync(ct), edge.RelationTypeCode, sourceTypeId, targetTypeId));
         }
 
         var milestoneRefs = new HashSet<string>(StringComparer.Ordinal);

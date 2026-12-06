@@ -35,12 +35,15 @@ Pick a case in section 4 before you call a tool.
 | URI | Contains |
 | --- | --- |
 | `devweave://catalogue` | Every type that has a template: `typeId`, name, category, key prefix, what it is for and not for, and the `schemaVersion` new items use |
+| `devweave://relations` | Every relation a design can use: its code, how it reads from each end, what it means, and the types it may connect |
 | `devweave://templates/{typeId}` | That type's template, exactly as `get_template` returns it |
 
-**Prompts.** Two prompts write or check one item from its template. Arguments are strings.
+**Prompts.** One prompt describes a whole application, and two write or check one item from its template. Arguments are
+strings.
 
 | Prompt | Arguments | Gives you |
 | --- | --- | --- |
+| `describe_application` | `idea` | Instructions to turn an idea into a complete first plan: every type and relation with what it is for, the order to work in, what to check before submitting, and how to submit it |
 | `draft_knowledge_item` | `typeId`, `idea` | Instructions to write one item from the idea: the fields with help and examples, the facets, the checklist, readiness, usual relations and a worked example, then how to submit it |
 | `review_knowledge_item` | `typeId`, `content` | Instructions to check content against the checklist and readiness, point by point, before you propose it |
 
@@ -58,7 +61,7 @@ collections:
 | `list_channels` | `{ "channels": [ { "id", "type", "channelType", ... } ] }` |
 | `list_messages` / `read_messages_after_cursor` | `{ "messages": [ ... ], "nextCursor" }` |
 | `list_schemas` | `{ "schemas": [ { typeId, schemaVersion, isLatest, isCanonical, storageKind, exampleContent, template, contentSchema } ], "knowledgeTypes": [ { typeId, name, category, useFor, latestSchemaVersion, hasTemplate } ] }` — prefer canonical ids such as `requirements.functional` / `requirements.nonfunctional`; legacy `plan.*` remains valid. A type with a template has `template` (its resource URI) and no `contentSchema`: read the schema with `get_template`. A type without one carries its `contentSchema` here |
-| `list_relation_types` | `{ "relationTypes": [ { "code", "name", "phrase", "inversePhrase", "allowedSourceTypeIds", "allowedTargetTypeIds", ... } ] }` |
+| `list_relation_types` | `{ "relationTypes": [ { "code", "name", "phrase", "inversePhrase", "meaning", "group", "allowedSourceTypeIds", "allowedTargetTypeIds", "withinFamily", ... } ] }` |
 | `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl" } ] }` |
 | `list_work_items` | `{ "workItems": [ { "id", "key", "plannedState", "reportedState", "verificationState", "approvalState", "version", ... } ] }` |
 | `list_work_packages` | `{ "workPackages": [ ... ] }` |
@@ -117,8 +120,13 @@ from them, so write each item so both can, without asking what you meant.
   them; set at least `priority` on every requirement.
 - **Relations.** `list_relation_types` gives each code's `phrase`, read from the source (a component
   *satisfies* a requirement), its `inversePhrase`, read from the target (the requirement *is satisfied by* the
-  component), and the types allowed at each end; a relation that breaks those is refused. Add the relations the
-  template lists where the other item exists.
+  component), its `meaning`, and the types allowed at each end (`withinFamily` means two items whose types share the part
+  before the dot, such as two requirements). A relation that breaks those is refused, and the refusal names the
+  relations that would work. Add the relations the template lists where the other item exists, and prefer the specific
+  one: `satisfies` when a part of the design meets a requirement, `implements` when a component carries out an interface,
+  a specification or a state machine, `verifies` for a test, `validates` for what people said, `governs` for a rule that
+  must be followed when building. `references` is for when nothing else fits. Where an item sits in the plan is the
+  outline, not a relation.
 - **What people see.** Studio shows each item in a form labelled by its template, with the checklist and readiness
   beside it, and reads relations from the item's side. A reviewer can have the DevWeave assistant answer a
   question about your item instead of waiting for you (C4b).
@@ -178,7 +186,7 @@ a person approved it, tests passed, git merged, or production changed.
 
 **Agent:** Planning.
 
-1. Design from the local repo. Do not upload source.
+1. Design from the local repo, or from the owner's idea with the prompt `describe_application`. Do not upload source. Record what only the owner can answer as an open question (`governance.open-question`) instead of guessing.
 2. `list_schemas`. Copy `typeId` and the `schemaVersion` marked `isLatest`. If `schemas` is empty, stop: the Owner must publish schemas. Agents cannot.
 3. Write each item from its type's template (`get_template`, or the prompt `draft_knowledge_item`): required fields filled, `facets.priority` set on requirements, the checklist met. Check doubtful ones with `review_knowledge_item`.
 4. For relations, `list_relation_types` and use an active `code` whose endpoint types fit. Add the relations each template lists where both items are in the bundle. `sourceRef` and `targetRef` are knowledge refs in this bundle, not file paths.

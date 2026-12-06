@@ -156,14 +156,27 @@ public sealed class KnowledgeTemplatesTests
 
     [Theory]
     [MemberData(nameof(TemplatedTypeIds))]
-    public void Typical_relations_name_only_relation_types_that_exist_and_are_offered(string typeId)
+    public void Every_relation_a_template_suggests_is_one_the_rules_allow(string typeId)
     {
-        string[] retired = [RelationTypeCodes.ApprovedBy, RelationTypeCodes.GeneratedBy];
-        foreach (var relation in KnowledgeTemplates.Find(typeId)!.Relations)
+        var typeByName = KnowledgeTemplates.All.ToDictionary(template => template.Name.ToLowerInvariant(), template => template.TypeId, StringComparer.Ordinal);
+        var relations = KnowledgeTemplates.Find(typeId)!.Relations;
+        Assert.NotEmpty(relations);
+        Assert.Equal(relations.Count, relations.Select(relation => (relation.Code, relation.Direction)).Distinct().Count());
+
+        foreach (var relation in relations)
         {
-            Assert.Contains(relation.Code, RelationTypeCodes.Canonical);
-            Assert.DoesNotContain(relation.Code, retired);
+            var definition = RelationCatalogue.Find(relation.Code);
+            Assert.True(definition is { Offered: true }, $"{typeId} suggests {relation.Code}, which is not offered for new designs");
             Assert.Contains(relation.Direction, new[] { "outgoing", "incoming" });
+
+            var rule = RelationType.Create(definition.Code, definition.Name, definition.Sources, definition.Targets, withinFamily: definition.WithinFamily);
+            var others = relation.With == "any item" ? KnowledgeTemplates.All.Select(template => template.TypeId) : relation.With.Split(", ").Select(name =>
+                typeByName.TryGetValue(name, out var other) ? other : throw new Xunit.Sdk.XunitException($"{typeId} suggests a relation with '{name}', which is no type's name"));
+            foreach (var other in others)
+            {
+                var (source, target) = relation.Direction == "outgoing" ? (typeId, other) : (other, typeId);
+                Assert.True(rule.Accepts(source, target), $"{typeId} suggests {relation.Code} from {source} to {target}, which the rules refuse");
+            }
         }
     }
 

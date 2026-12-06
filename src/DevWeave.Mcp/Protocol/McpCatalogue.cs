@@ -9,14 +9,16 @@ namespace DevWeave.Mcp.Protocol;
 
 /// <summary>
 /// The design catalogue as MCP resources and prompts, so any MCP client can browse it natively: the catalogue
-/// overview and each type's template as readable resources, and prompts that write or review one item from its
-/// template. The catalogue is platform-wide and holds no tenant data, so every caller that may open the project's
+/// overview, the relations and each type's template as readable resources, and prompts that describe a whole
+/// application, or write or review one item from its template. The catalogue is platform-wide and holds no tenant data, so every caller that may open the project's
 /// MCP endpoint may read it.
 /// </summary>
 public static class McpCatalogue
 {
     public const string CatalogueUri = "devweave://catalogue";
     public const string TemplateUriPrefix = "devweave://templates/";
+    public const string RelationsUri = "devweave://relations";
+    public const string DescribePrompt = "describe_application";
     public const string DraftPrompt = "draft_knowledge_item";
     public const string ReviewPrompt = "review_knowledge_item";
 
@@ -31,6 +33,13 @@ public static class McpCatalogue
                     uri = CatalogueUri,
                     name = "Design catalogue",
                     description = "Every Knowledge type that has a template: its name, category, what it is for, its key prefix and the schema version new items use.",
+                    mimeType = "application/json",
+                },
+                new
+                {
+                    uri = RelationsUri,
+                    name = "Relations",
+                    description = "Every relation a design can use: how it reads from each end, what it means and which types it may connect.",
                     mimeType = "application/json",
                 },
             }
@@ -65,8 +74,28 @@ public static class McpCatalogue
                     schemaVersion = template.Version,
                     template = TemplateUriPrefix + template.TypeId,
                 }).ToArray(),
+                relations = RelationsUri,
                 note = "Read a type's template (or call get_template) before writing an item of that type. " +
                        "Types without a template are listed by list_schemas.",
+            };
+        }
+        else if (string.Equals(uri, RelationsUri, StringComparison.Ordinal))
+        {
+            body = new
+            {
+                relations = OfferedRelations.Select(relation => new
+                {
+                    code = relation.Code,
+                    group = relation.Group,
+                    phrase = relation.Phrase,
+                    inversePhrase = relation.Inverse,
+                    meaning = relation.Meaning,
+                    from = TemplatedTypes(relation.Sources),
+                    to = TemplatedTypes(relation.Targets),
+                    withinFamily = relation.WithinFamily,
+                }).ToArray(),
+                note = "An empty from or to means any type. withinFamily means both types share the part before the dot. " +
+                       "Use the most specific relation that is true. Relations this installation added itself are listed by list_relation_types.",
             };
         }
         else if (uri.StartsWith(TemplateUriPrefix, StringComparison.Ordinal))
@@ -77,7 +106,7 @@ public static class McpCatalogue
         else
         {
             throw new NotFoundException(
-                $"No resource '{uri}'. Resources: {CatalogueUri} and {TemplateUriPrefix}{{typeId}}; resources/list names them all.");
+                $"No resource '{uri}'. Resources: {CatalogueUri}, {RelationsUri} and {TemplateUriPrefix}{{typeId}}; resources/list names them all.");
         }
 
         return new
@@ -90,6 +119,15 @@ public static class McpCatalogue
     {
         prompts = new object[]
         {
+            new
+            {
+                name = DescribePrompt,
+                description = "Describe a whole application from an idea as Knowledge items and relations, ready to submit with propose_initial_plan.",
+                arguments = new object[]
+                {
+                    new { name = "idea", description = "The application, in your own words: what it is, who it is for and anything already decided.", required = true },
+                },
+            },
             new
             {
                 name = DraftPrompt,
@@ -125,13 +163,14 @@ public static class McpCatalogue
 
         return name switch
         {
+            DescribePrompt => Prompt("Describe an application from an idea", DescribeText(Arg("idea"))),
             DraftPrompt => Prompt(
                 $"Write a {Require(Arg("typeId")).Name} from an idea",
                 DraftText(Require(Arg("typeId")), Arg("idea"))),
             ReviewPrompt => Prompt(
                 $"Review a {Require(Arg("typeId")).Name} against its template",
                 ReviewText(Require(Arg("typeId")), Arg("content"))),
-            _ => throw new NotFoundException($"No prompt '{name}'. Prompts: {DraftPrompt}, {ReviewPrompt}."),
+            _ => throw new NotFoundException($"No prompt '{name}'. Prompts: {DescribePrompt}, {DraftPrompt}, {ReviewPrompt}."),
         };
     }
 
@@ -142,6 +181,47 @@ public static class McpCatalogue
         description,
         messages = new[] { new { role = "user", content = new { type = "text", text } } },
     };
+
+    private static IEnumerable<RelationDefinition> OfferedRelations => RelationCatalogue.All.Where(relation => relation.Offered);
+
+    /// <summary>The types a rule names that have a template; the earlier plan.* and design.* names are for existing projects.</summary>
+    private static string[] TemplatedTypes(IReadOnlyList<string> typeIds) =>
+        typeIds.Where(typeId => KnowledgeTemplates.Find(typeId) is not null).ToArray();
+
+    private static string DescribeText(string idea)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Describe this application in DevWeave, so that a person can decide from it and an agent can build from it without asking what was meant.");
+        text.AppendLine();
+        text.AppendLine($"The application: {idea}");
+        text.AppendLine();
+        text.AppendLine("Work through the areas in this order, because each one builds on those before it. Read a type's template with get_template before writing the first item of that type. Use only the types the application needs.");
+        text.AppendLine();
+        foreach (var category in KnowledgeTemplates.All.GroupBy(template => template.Category))
+        {
+            text.AppendLine($"{category.Key}:");
+            foreach (var template in category)
+                text.AppendLine($"- {template.Name} ({template.TypeId}, keys {template.KeyPrefix}-...): {template.UseFor}");
+            text.AppendLine();
+        }
+        text.AppendLine("Connect the items as you go, with the most specific relation that is true. A relation is refused when its ends do not fit, and the refusal names the ones that would.");
+        text.AppendLine();
+        foreach (var group in OfferedRelations.GroupBy(relation => relation.Group))
+            text.AppendLine($"{group.Key}: {string.Join(" ", group.Select(relation => $"{relation.Code} - {relation.Meaning}"))}");
+        text.AppendLine();
+        text.AppendLine("Do not invent facts. What the idea does not say and only the owner can answer becomes an open question; what you take to be true becomes an assumption, with the items that rely on it based_on it.");
+        text.AppendLine();
+        text.AppendLine("Before you submit, check that:");
+        text.AppendLine("- every goal has requirements that contribute to it, and every persona is served by something;");
+        text.AppendLine("- every functional requirement has testable criteria and a priority, is satisfied by a part of the design, and is verified by a test case;");
+        text.AppendLine("- every entity is stored somewhere, and something reads or writes it;");
+        text.AppendLine("- every screen has a role that may use it, and every component runs on something;");
+        text.AppendLine("- every significant choice is a decision that says what it governs, and every risk that matters has something that mitigates it.");
+        text.AppendLine("Say which of these are not met yet, and why.");
+        text.AppendLine();
+        text.AppendLine("Submit everything in one propose_initial_plan, within the limits that tool states, with the product vision as the single outline root. The outline says where an item sits in the plan; relations say how items are connected. Add work items that each deliver and check one piece. Then tell the owner to review it in Studio under Plan import. If the project already has an outline, propose_plan_expansion adds one child at a time instead.");
+        return text.ToString();
+    }
 
     private static string DraftText(KnowledgeTemplate template, string idea)
     {

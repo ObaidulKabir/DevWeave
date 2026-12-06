@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using DevWeave.Application.Abstractions;
+using DevWeave.Domain.Relations;
 using DevWeave.Domain.Schema;
 using DevWeave.Domain.Schema.Templates;
 
@@ -33,6 +34,8 @@ public static class KnowledgeTemplateView
         {
             code = relation.Code,
             direction = relation.Direction,
+            // How it reads from this type's side: "satisfies" when outgoing, "is verified by" when incoming.
+            phrase = relation.Direction == "outgoing" ? RelationPhrases.Phrase(relation.Code) : RelationPhrases.Inverse(relation.Code),
             with = relation.With,
             why = relation.Why,
         }).ToArray(),

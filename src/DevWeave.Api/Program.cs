@@ -17,6 +17,11 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddProblemDetails();
+
+// A request the API cannot read is answered the same way in every environment: a 4xx that names the field. By
+// default only Development throws (which surfaced as a 500) and other environments answer with an empty 400.
+builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
+builder.Services.AddExceptionHandler<DevWeave.Api.UnreadableRequestHandler>();
 builder.Services.AddHealthChecks();
 
 // Serialize contract enums as their names (e.g. "Human", "Active") rather than numeric literals.

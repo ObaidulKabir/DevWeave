@@ -16,11 +16,18 @@ interface SchemaRecord {
   document: string | Record<string, unknown>;
 }
 
-interface RelationTypeRecord {
+/** A relation as the platform describes it. An empty list of types means any type. */
+export interface RelationTypeView {
   code: string;
   name?: string;
   phrase?: string | null;
   inversePhrase?: string | null;
+  meaning?: string | null;
+  group?: string | null;
+  allowedSourceTypeIds?: string[];
+  allowedTargetTypeIds?: string[];
+  withinFamily?: boolean;
+  offered?: boolean;
 }
 
 export interface RelationPhrase {
@@ -50,7 +57,7 @@ function cachedList<T>(path: string) {
 
 const schemaList = cachedList<SchemaRecord>('/schemas');
 const templateList = cachedList<TemplateView>('/schemas/templates');
-const relationTypeList = cachedList<RelationTypeRecord>('/relation-types');
+const relationTypeList = cachedList<RelationTypeView>('/relation-types');
 
 /** Forget what was fetched (tests, or after signing in as someone else). */
 export function resetCatalogueCache() {
@@ -119,6 +126,26 @@ export function useTemplates(): TemplateView[] {
 export function useTemplate(typeId: string | null | undefined): TemplateView | null {
   const templates = useTemplates();
   return typeId ? templates.find((template) => template.typeId === typeId) ?? null : null;
+}
+
+/** Every registered relation. Empty until loaded or when it cannot be read. */
+export function useRelationTypes(): RelationTypeView[] {
+  const [types, setTypes] = useState<RelationTypeView[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    relationTypeList
+      .load()
+      .then((list) => {
+        if (!cancelled) setTypes(list);
+      })
+      .catch(() => {
+        if (!cancelled) setTypes([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return types;
 }
 
 /** How each relation code reads from its source and from its target. */

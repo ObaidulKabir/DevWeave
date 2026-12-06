@@ -122,8 +122,11 @@ public sealed partial class KnowledgeNeighbourhood(
                 var outgoing = edge.SourceItemId == item.Id;
                 if (Visible(outgoing ? edge.TargetItemId : edge.SourceItemId) is not { } other)
                     continue;
-                var verb = edge.RelationTypeCode.Replace('_', ' ');
-                var lead = outgoing ? $"This item {verb} " : $"This item is the target of \"{verb}\" from ";
+                var lead = outgoing
+                    ? $"This item {RelationPhrases.Phrase(edge.RelationTypeCode)} "
+                    : RelationPhrases.Inverse(edge.RelationTypeCode) is { } inverse
+                        ? $"This item {inverse} "
+                        : $"This item is the target of \"{RelationPhrases.Phrase(edge.RelationTypeCode)}\" from ";
                 if (!string.IsNullOrWhiteSpace(edge.Rationale))
                     lead = $"(because: {Clip(edge.Rationale, 300)}) {lead}";
                 if (!await AddItemAsync(lead, other))

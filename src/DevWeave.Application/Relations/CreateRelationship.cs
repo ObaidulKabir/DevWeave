@@ -78,7 +78,7 @@ public sealed class CreateRelationship
         if (!relationType.Accepts(source.TypeId, target.TypeId))
             throw new RelationTypeMismatchException(
                 "endpoint-type-not-allowed",
-                $"Relation type '{relationTypeCode}' does not permit '{source.TypeId}' -> '{target.TypeId}'.");
+                RelationRefusal.Describe(await _relationTypes.ListActiveAsync(ct), relationTypeCode, source.TypeId, target.TypeId));
 
         await EnforceCardinalityAsync(relationType, tenantId, sourceItemId, targetItemId, ct);
 

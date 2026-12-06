@@ -85,6 +85,11 @@ warning when they differ), `GET /version` (signed in) and the MCP
 | R2 hybrid growth | Optional managed runners, billing automation, client portal, more than one code host, MCP operational diagnostics | After R1 is recorded closed | Managed compute stays optional and separately metered |
 | R3 / FUT | Private cloud, federation, residency, JSON-LD interchange, partner attribution | After R2, or on the dated waiver | EXP-004 no earlier than 2027-06-01 |
 
+The **design catalogue** (templates, guided forms, Knowledge types and relations) extends what Foundation MVP already
+has: Knowledge, schemas and relations. It is delivered beside R1, in the phases of
+`docs/proposals/knowledge-and-relation-catalogue.md` section 13, and adds no R2 behaviour. Phases 1 and 2 were
+delivered on 2026-12-06; phase 3 is open. A pull request for it names the catalogue and its phase as what it serves.
+
 SRS §13.1 is the source of that split. R1 increments stay in the order already
 in SRS §16.11: R1-A plan lock, R1-B runtimes and packages, R1-C leases, R1-D
 integration queue. One increment at a time.

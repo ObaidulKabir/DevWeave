@@ -3,7 +3,8 @@ namespace DevWeave.Domain.Relations;
 /// <summary>
 /// A platform-global relation type (SRS REL-002). A type defines the permitted endpoint knowledge
 /// types, the edge direction, and the cardinality. Endpoint-type lists are optional: an empty list
-/// means "any knowledge type is permitted" for that endpoint. Only Active types may back a concrete
+/// means "any knowledge type is permitted" for that endpoint. A type that stays within a family connects only
+/// items whose types share the part before the dot, such as two requirements. Only Active types may back a concrete
 /// <see cref="Relationship"/> (BR-007).
 /// </summary>
 public sealed class RelationType
@@ -13,6 +14,7 @@ public sealed class RelationType
     public string Name { get; }
     public IReadOnlyCollection<string> AllowedSourceTypeIds { get; }
     public IReadOnlyCollection<string> AllowedTargetTypeIds { get; }
+    public bool WithinFamily { get; }
     public RelationDirection Direction { get; }
     public RelationCardinality Cardinality { get; }
     public RelationTypeStatus Status { get; private set; }
@@ -23,6 +25,7 @@ public sealed class RelationType
         string name,
         IReadOnlyCollection<string> allowedSourceTypeIds,
         IReadOnlyCollection<string> allowedTargetTypeIds,
+        bool withinFamily,
         RelationDirection direction,
         RelationCardinality cardinality,
         RelationTypeStatus status)
@@ -32,6 +35,7 @@ public sealed class RelationType
         Name = name;
         AllowedSourceTypeIds = allowedSourceTypeIds;
         AllowedTargetTypeIds = allowedTargetTypeIds;
+        WithinFamily = withinFamily;
         Direction = direction;
         Cardinality = cardinality;
         Status = status;
@@ -43,7 +47,8 @@ public sealed class RelationType
         IReadOnlyCollection<string>? allowedSourceTypeIds = null,
         IReadOnlyCollection<string>? allowedTargetTypeIds = null,
         RelationDirection direction = RelationDirection.Forward,
-        RelationCardinality cardinality = RelationCardinality.ManyToMany)
+        RelationCardinality cardinality = RelationCardinality.ManyToMany,
+        bool withinFamily = false)
     {
         if (string.IsNullOrWhiteSpace(code))
             throw new ArgumentException("Relation type code is required.", nameof(code));
@@ -57,6 +62,7 @@ public sealed class RelationType
             name,
             Normalize(allowedSourceTypeIds),
             Normalize(allowedTargetTypeIds),
+            withinFamily,
             direction,
             cardinality,
             RelationTypeStatus.Active);
@@ -76,7 +82,14 @@ public sealed class RelationType
             !AllowedTargetTypeIds.Contains(targetTypeId, StringComparer.Ordinal))
             return false;
 
-        return true;
+        return !WithinFamily || string.Equals(FamilyOf(sourceTypeId), FamilyOf(targetTypeId), StringComparison.Ordinal);
+    }
+
+    /// <summary>"requirements.functional" belongs to the family "requirements".</summary>
+    private static string FamilyOf(string typeId)
+    {
+        var dot = typeId.IndexOf('.', StringComparison.Ordinal);
+        return dot < 0 ? typeId : typeId[..dot];
     }
 
     public void Deprecate()

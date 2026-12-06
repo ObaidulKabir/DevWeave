@@ -58,7 +58,8 @@ public sealed record ImpactFinding(
 /// </summary>
 public sealed class ImpactAnalysisReport
 {
-    public const string CurrentRulesVersion = "impact-rules-1.0";
+    /// <summary>1.1 follows verifies and refines as well as the relations 1.0 followed.</summary>
+    public const string CurrentRulesVersion = "impact-rules-1.1";
 
     private readonly List<ImpactFinding> _findings;
 
@@ -126,7 +127,10 @@ public sealed class ImpactAnalysisReport
     }
 }
 
-/// <summary>Relation codes that expand the requirement-impact closure.</summary>
+/// <summary>
+/// Relation codes that expand the requirement-impact closure. The closure is followed both ways, so relations that fan out
+/// to unrelated items (a decision that governs ten components, a goal many requirements contribute to) stay out of it.
+/// </summary>
 public static class ImpactRelationCodes
 {
     public static readonly IReadOnlySet<string> Closure = new HashSet<string>(StringComparer.Ordinal)
@@ -137,6 +141,8 @@ public static class ImpactRelationCodes
         RelationTypeCodes.DependsOn,
         RelationTypeCodes.DerivedFrom,
         RelationTypeCodes.Supersedes,
+        RelationTypeCodes.Verifies,
+        RelationTypeCodes.Refines,
     };
 }
 

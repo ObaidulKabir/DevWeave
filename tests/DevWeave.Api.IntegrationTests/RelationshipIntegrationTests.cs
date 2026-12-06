@@ -48,14 +48,16 @@ public sealed class RelationshipIntegrationTests : IClassFixture<IdentityTestFac
     {
         var types = await ListRelationTypesAsync();
 
-        Assert.Equal(11, types.Count);
-        Assert.Equal(
-            RelationTypeCodes.Canonical.OrderBy(c => c, StringComparer.Ordinal),
-            types.Select(t => t.Code).OrderBy(c => c, StringComparer.Ordinal));
+        // The eleven the SRS mandates are among the platform's relations, which are listed in the catalogue's order.
+        Assert.Empty(RelationTypeCodes.Canonical.Except(types.Select(t => t.Code), StringComparer.Ordinal));
+        Assert.Equal(RelationCatalogue.All.Select(r => r.Code), types.Select(t => t.Code));
         Assert.All(types, t =>
         {
             Assert.Equal(RelationTypeStatus.Active, t.Status);
-            Assert.Equal(RelationDirection.Forward, t.Direction);
+            Assert.Equal(t.Code is "conflicts_with" or "associates_with" ? RelationDirection.Bidirectional : RelationDirection.Forward, t.Direction);
+            Assert.False(string.IsNullOrWhiteSpace(t.Meaning));
+            Assert.False(string.IsNullOrWhiteSpace(t.Group));
+            Assert.Equal(t.Code is not ("approved_by" or "generated_by"), t.Offered);
             Assert.Equal(RelationCardinality.ManyToMany, t.Cardinality);
             Assert.False(string.IsNullOrWhiteSpace(t.Phrase));
             Assert.False(string.IsNullOrWhiteSpace(t.InversePhrase));

@@ -428,13 +428,14 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
             return document!.RootElement.Clone();
         }
 
-        // The design catalogue is published as MCP resources: the overview and one template per canonical type.
+        // The design catalogue is published as MCP resources: the overview, the relations and one template per canonical type.
         var resources = await CallAsync(planner, 1, McpMethods.ListResources, new { });
         var resourceUris = resources.GetProperty("result").GetProperty("resources").EnumerateArray()
             .Select(resource => resource.GetProperty("uri").GetString()).ToArray();
         Assert.Contains("devweave://catalogue", resourceUris);
         Assert.Contains("devweave://templates/requirements.functional", resourceUris);
-        Assert.Equal(1 + KnowledgeTemplates.All.Count, resourceUris.Length);
+        Assert.Contains("devweave://relations", resourceUris);
+        Assert.Equal(2 + KnowledgeTemplates.All.Count, resourceUris.Length);
         Assert.Equal("public", resources.GetProperty("result").GetProperty("cacheScope").GetString());
         Assert.Equal("complete", resources.GetProperty("result").GetProperty("resultType").GetString());
         Assert.Equal(0, resources.GetProperty("result").GetProperty("ttlMs").GetInt32());
@@ -452,12 +453,30 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         using (var catalogue = JsonDocument.Parse(catalogueResource.GetProperty("result").GetProperty("contents")[0].GetProperty("text").GetString()!))
             Assert.Equal(KnowledgeTemplates.All.Count, catalogue.RootElement.GetProperty("types").GetArrayLength());
 
-        // Prompts write or review one item from its template.
+        // The relations, with their meaning and the types people see; those kept for existing designs are left out.
+        var relationsResource = await CallAsync(planner, 16, McpMethods.ReadResource, new { uri = "devweave://relations" });
+        using (var relations = JsonDocument.Parse(relationsResource.GetProperty("result").GetProperty("contents")[0].GetProperty("text").GetString()!))
+        {
+            var listed = relations.RootElement.GetProperty("relations").EnumerateArray().ToDictionary(relation => relation.GetProperty("code").GetString()!);
+            Assert.Equal(RelationCatalogue.All.Where(relation => relation.Offered).Select(relation => relation.Code), listed.Keys);
+            Assert.Equal("is verified by", listed["verifies"].GetProperty("inversePhrase").GetString());
+            Assert.Equal(["verification.test-case"], listed["verifies"].GetProperty("from").EnumerateArray().Select(type => type.GetString()));
+            Assert.True(listed["refines"].GetProperty("withinFamily").GetBoolean());
+        }
+
+        // Prompts describe an application, or write or review one item from its template.
         var prompts = await CallAsync(planner, 2, McpMethods.ListPrompts, new { });
         Assert.Equal(
-            ["draft_knowledge_item", "review_knowledge_item"],
+            ["describe_application", "draft_knowledge_item", "review_knowledge_item"],
             prompts.GetProperty("result").GetProperty("prompts").EnumerateArray().Select(prompt => prompt.GetProperty("name").GetString()));
         Assert.Equal("complete", prompts.GetProperty("result").GetProperty("resultType").GetString());
+        var describe = await CallAsync(planner, 17, McpMethods.GetPrompt, new { name = "describe_application", arguments = new { idea = "A shop that sells custom cakes online" } });
+        var describeText = describe.GetProperty("result").GetProperty("messages")[0].GetProperty("content").GetProperty("text").GetString()!;
+        Assert.Contains("A shop that sells custom cakes online", describeText);
+        Assert.All(KnowledgeTemplates.All, template => Assert.Contains($"({template.TypeId}, ", describeText));
+        Assert.All(RelationCatalogue.All.Where(relation => relation.Offered), relation => Assert.Contains($"{relation.Code} - ", describeText));
+        Assert.DoesNotContain("approved_by", describeText);
+        Assert.Contains("propose_initial_plan", describeText);
         var draft = await CallAsync(planner, 13, McpMethods.GetPrompt, new
         {
             name = "draft_knowledge_item",
@@ -938,6 +957,13 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
             McpJson.Payload(relations.RootElement).GetProperty("relationTypes").EnumerateArray(),
             relation => relation.GetProperty("code").GetString() == "satisfies");
         Assert.Equal("is satisfied by", satisfies.GetProperty("inversePhrase").GetString());
+        Assert.Contains("meets a requirement", satisfies.GetProperty("meaning").GetString(), StringComparison.Ordinal);
+
+        // Relations kept only for existing designs are not offered to agents.
+        var offered = McpJson.Payload(relations.RootElement).GetProperty("relationTypes").EnumerateArray().Select(relation => relation.GetProperty("code").GetString()).ToArray();
+        Assert.Contains("verifies", offered);
+        Assert.DoesNotContain("approved_by", offered);
+        Assert.DoesNotContain("generated_by", offered);
         Assert.Contains(satisfies.GetProperty("allowedSourceTypeIds").EnumerateArray(), type => type.GetString() == "architecture.decision");
         Assert.Contains(satisfies.GetProperty("allowedTargetTypeIds").EnumerateArray(), type => type.GetString() == "requirements.functional");
 
@@ -1441,6 +1467,8 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         Assert.Contains(fields, f => f.GetProperty("name").GetString() == "errorCases" && !f.GetProperty("required").GetBoolean());
         Assert.Contains(template.GetProperty("facets").EnumerateArray(), f => f.GetProperty("name").GetString() == "priority");
         Assert.NotEmpty(template.GetProperty("readyToBuild").EnumerateArray());
+        Assert.Contains(template.GetProperty("typicalRelations").EnumerateArray(), r =>
+            r.GetProperty("code").GetString() == "verifies" && r.GetProperty("phrase").GetString() == "is verified by");
         Assert.True(template.GetProperty("contentSchema").GetProperty("properties").TryGetProperty("facets", out _));
         var example = template.GetProperty("example").GetRawText();
 
@@ -1455,13 +1483,17 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         var latest = functional.Single(s => s.GetProperty("schemaVersion").GetString() == "1.1");
         Assert.True(latest.GetProperty("isLatest").GetBoolean());
         Assert.Contains("errorCases", latest.GetProperty("exampleContent").GetString(), StringComparison.Ordinal);
+
+        // The listing stays readable: a templated type points to its template instead of repeating its long schema.
+        Assert.Equal("devweave://templates/requirements.functional", latest.GetProperty("template").GetString());
+        Assert.Equal(JsonValueKind.Null, latest.GetProperty("contentSchema").ValueKind);
         var type = listed.GetProperty("knowledgeTypes").EnumerateArray().Single(t => t.GetProperty("typeId").GetString() == "requirements.functional");
         Assert.Equal("Functional requirement", type.GetProperty("name").GetString());
         Assert.Equal("1.1", type.GetProperty("latestSchemaVersion").GetString());
 
         // Studio reads the same templates over REST, and discovery marks the version to offer.
         using var all = await ReadOkAsync<JsonDocument>(await owner.GetAsync("/schemas/templates"), HttpStatusCode.OK);
-        Assert.Equal(CanonicalKnowledgeCatalogue.SchemaDocuments.Count, all.RootElement.GetArrayLength());
+        Assert.Equal(KnowledgeTemplates.All.Count, all.RootElement.GetArrayLength());
         using (var one = await owner.GetAsync("/schemas/templates/requirements.functional"))
             Assert.Equal(HttpStatusCode.OK, one.StatusCode);
         using (var none = await owner.GetAsync("/schemas/templates/no.such.type"))
@@ -1484,6 +1516,81 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         using (var good = await owner.PostAsJsonAsync($"/tenants/{tenant}/knowledge/{itemId}/revisions",
                    new AddRevisionRequest(0, "1.1", example, seed.Owner.Id.Value, "First draft", null, null), JsonOptions))
             Assert.Equal(HttpStatusCode.Created, good.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_agent_describes_an_application_with_every_core_type_and_the_owner_approves_it()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var url = McpUrl(seed);
+        var s = Guid.NewGuid().ToString("N")[..6];
+
+        // Each item is its template's worked example, under the version list_schemas marks as the one to use.
+        var core = KnowledgeTemplates.All.Except(KnowledgeTemplates.Enriched).ToList();
+        using var schemas = await CallToolAsync(agent, url, 1, new { name = "list_schemas", arguments = new { } });
+        var latest = McpJson.Payload(schemas.RootElement).GetProperty("schemas").EnumerateArray()
+            .Where(schema => schema.GetProperty("isLatest").GetBoolean())
+            .ToDictionary(schema => schema.GetProperty("typeId").GetString()!, schema => schema.GetProperty("schemaVersion").GetString()!);
+        Assert.All(core, template => Assert.Equal(template.Version, latest[template.TypeId]));
+
+        (string From, string Code, string To)[] relations =
+        [
+            ("FLOW", "serves", "PER"), ("PER", "holds", "ROLE"), ("ROLE", "grants", "SCR"), ("SCR", "triggers", "FLOW"), ("SCR", "reads", "ENT"),
+            ("FLOW", "writes", "ENT"), ("FLOW", "emits", "EVT"), ("DS", "stores", "ENT"), ("DS", "runs_on", "NODE"), ("DS", "flows_to", "EXT"),
+            ("SCR", "satisfies", "RULE"), ("RULE", "governs", "FLOW"), ("TC", "verifies", "RULE"), ("EVT", "triggers", "SM"), ("SCR", "contributes_to", "VIS"),
+        ];
+
+        // A relation the rules refuse is answered with the ones that would work.
+        await AssertRefusedAsync(agent, url, 20, new
+        {
+            idempotencyKey = $"core-types-refused-{s}",
+            requireEmptyProject = true,
+            knowledge = core.Where(template => template.KeyPrefix is "VIS" or "TC" or "RULE").Select(template => new
+            {
+                @ref = template.KeyPrefix, key = $"{template.KeyPrefix}-{s}", title = template.Name, typeId = template.TypeId,
+                schemaVersion = template.Version, classification = "Internal", representationKind = "StructuredData",
+                content = template.Example.Trim(), reason = "Describe the cake shop",
+            }).ToArray(),
+            outline = new object[]
+            {
+                new { itemRef = "VIS", parentRef = (string?)null, position = 0 },
+                new { itemRef = "TC", parentRef = "VIS", position = 0 },
+                new { itemRef = "RULE", parentRef = "VIS", position = 1 },
+            },
+            relations = new object[] { new { sourceRef = "TC", targetRef = "RULE", relationTypeCode = "validates" } },
+        }, -32602, "invalid", "Allowed in this direction: verifies,", "propose_initial_plan");
+
+        using var plan = await CallToolAsync(agent, url, 2, new
+        {
+            name = "propose_initial_plan",
+            arguments = new
+            {
+                idempotencyKey = $"core-types-{s}",
+                requireEmptyProject = true,
+                knowledge = core.Select(template => new
+                {
+                    @ref = template.KeyPrefix, key = $"{template.KeyPrefix}-{s}", title = template.Name, typeId = template.TypeId,
+                    schemaVersion = template.Version, classification = "Internal", representationKind = "StructuredData",
+                    content = template.Example.Trim(), reason = "Describe the cake shop",
+                }).ToArray(),
+                outline = core.Select((template, index) => new
+                {
+                    itemRef = template.KeyPrefix, parentRef = template.KeyPrefix == "VIS" ? null : "VIS", position = index,
+                }).ToArray(),
+                relations = relations.Select(r => new { sourceRef = r.From, targetRef = r.To, relationTypeCode = r.Code }).ToArray(),
+            },
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        var items = await db.KnowledgeItems.Where(item => item.ProjectId == seed.Project.Id).ToListAsync();
+        Assert.Equal(core.Select(template => template.TypeId).Order(StringComparer.Ordinal), items.Select(item => item.TypeId).Order(StringComparer.Ordinal));
+        Assert.All(items, item => Assert.NotNull(item.CurrentRevisionId));
+        Assert.Equal(
+            relations.Select(r => r.Code).Order(StringComparer.Ordinal),
+            (await db.Relationships.Where(edge => edge.ProjectId == seed.Project.Id).Select(edge => edge.RelationTypeCode).ToListAsync()).Order(StringComparer.Ordinal));
     }
 
     [Fact]

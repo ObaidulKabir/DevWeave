@@ -2,13 +2,13 @@ using DevWeave.Domain.Relations;
 
 namespace DevWeave.Domain.Tests.Relations;
 
-/// <summary>Every canonical relation reads naturally from both ends, so Studio never shows a bare code.</summary>
+/// <summary>Every platform relation reads naturally from both ends, so Studio never shows a bare code.</summary>
 public sealed class RelationPhrasesTests
 {
     [Fact]
-    public void Every_canonical_relation_has_a_phrase_and_an_inverse()
+    public void Every_platform_relation_has_a_phrase_and_an_inverse()
     {
-        foreach (var code in RelationTypeCodes.Canonical)
+        foreach (var code in RelationCatalogue.All.Select(relation => relation.Code))
         {
             Assert.False(string.IsNullOrWhiteSpace(RelationPhrases.Phrase(code)), code);
             Assert.False(string.IsNullOrWhiteSpace(RelationPhrases.Inverse(code)), code);

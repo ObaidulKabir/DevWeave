@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using DevWeave.Application.Projects;
 using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Application.Planning;
 using DevWeave.Contracts.Planned.V1;
@@ -102,7 +103,7 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         Assert.Contains(metrics, metric => metric.GetProperty("key").GetString() == "closedloop.actionability");
         var coverage = Assert.Single(metrics, metric =>
             metric.GetProperty("key").GetString() == "closedloop.requirement_verification_coverage");
-        Assert.Equal("closed-loop.1.0", coverage.GetProperty("definitionVersion").GetString());
+        Assert.Equal(ClosedLoopAnalytics.DefinitionVersion, coverage.GetProperty("definitionVersion").GetString());
     }
 
     [Fact]

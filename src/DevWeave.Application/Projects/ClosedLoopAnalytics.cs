@@ -28,7 +28,8 @@ public sealed record ClosedLoopPopulation(
 /// </summary>
 public static class ClosedLoopAnalytics
 {
-    public const string DefinitionVersion = "closed-loop.1.0";
+    /// <summary>1.1 counts a verifies edge as a trace, as 1.0 counted validates.</summary>
+    public const string DefinitionVersion = "closed-loop.1.1";
 
     private static readonly HashSet<string> RequirementTypes = new(StringComparer.Ordinal)
     {
@@ -45,6 +46,7 @@ public static class ClosedLoopAnalytics
         RelationTypeCodes.Satisfies,
         RelationTypeCodes.Implements,
         RelationTypeCodes.Validates,
+        RelationTypeCodes.Verifies,
     };
 
     public static IReadOnlyList<MetricView> Compute(ClosedLoopPopulation population)
@@ -99,7 +101,7 @@ public static class ClosedLoopAnalytics
                 traced,
                 approved.Length,
                 now,
-                "Approved requirements with an active satisfies, implements, or validates edge",
+                "Approved requirements with an active satisfies, implements, verifies, or validates edge",
                 "Requirements without one of those edges, and revoked edges, are outside the numerator"),
             Metric(
                 "closedloop.evidence_backed_completion",

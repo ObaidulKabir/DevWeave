@@ -5,14 +5,17 @@ using DevWeave.Domain.Knowledge;
 namespace DevWeave.Domain.Schema;
 
 /// <summary>
-/// Platform-owned Appendix A catalogue entries and JSON Schema documents for Knowledge-backed
-/// types. Aggregate-mapped concepts are catalogue-only and must not receive schema documents here.
+/// Platform-owned catalogue entries and JSON Schema documents for Knowledge-backed types: the Appendix A types, and
+/// the core types that start with a template. Aggregate-mapped concepts are catalogue-only and must not receive schema
+/// documents here.
 /// </summary>
 public static class CanonicalKnowledgeCatalogue
 {
     public const string SchemaVersion = "1.0";
     public const string Owner = "platform";
     public static readonly DateTimeOffset SeededAt = new(2026, 11, 20, 0, 0, 0, TimeSpan.Zero);
+
+    public static readonly DateTimeOffset CoreTypesSeededAt = new(2026, 12, 7, 0, 0, 0, TimeSpan.Zero);
 
     public static IReadOnlyList<KnowledgeTypeDefinition> Types { get; } =
     [
@@ -34,8 +37,25 @@ public static class CanonicalKnowledgeCatalogue
         Type("operation.incident", "Operational event or incident.", KnowledgeStorageKind.KnowledgeEnvelope, Classification.Confidential),
         Type("learning.lesson", "Educational explanation or retrospective.", KnowledgeStorageKind.KnowledgeEnvelope, Classification.Internal),
         Type("experience.feedback", "User or stakeholder feedback.", KnowledgeStorageKind.KnowledgeEnvelope, Classification.Internal),
+        CoreType("strategy.vision", "Whose problem the product solves, how, and its scope."),
+        CoreType("strategy.persona", "A kind of person the design serves."),
+        CoreType("governance.open-question", "Something that must be decided and has not been."),
+        CoreType("domain.term", "A word with a precise meaning in this business."),
+        CoreType("domain.entity", "A thing the product keeps data about."),
+        CoreType("domain.business-rule", "A policy, limit or calculation the business imposes."),
+        CoreType("domain.event", "Something that happened that other parts react to."),
+        CoreType("behaviour.state-machine", "The lifecycle of one thing."),
+        CoreType("behaviour.flow", "Steps over time between people and parts."),
+        CoreType("experience.screen", "A page, view or terminal screen."),
+        CoreType("architecture.external-system", "A system outside the product that it depends on."),
+        CoreType("architecture.data-store", "Where data physically lives and its shape."),
+        CoreType("architecture.node", "Where components run."),
+        CoreType("security.role", "What a kind of user or system may do."),
+        CoreType("verification.test-case", "A planned check that something works."),
+        CoreType("delivery.environment", "A place the whole product runs for a purpose."),
     ];
 
+    /// <summary>Version 1.0 schema documents of the types that existed before templates.</summary>
     public static IReadOnlyDictionary<string, string> SchemaDocuments { get; } =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -219,15 +239,17 @@ public static class CanonicalKnowledgeCatalogue
     public static readonly DateTimeOffset TemplatesSeededAt = new(2026, 12, 6, 0, 0, 0, TimeSpan.Zero);
 
     /// <summary>
-    /// Version 1.1 schema documents, built from the templates on top of the 1.0 documents above. Items keep the version
-    /// they were created with, so 1.0 stays published for existing items while new items use 1.1.
+    /// The schema document each template validates new items against. For a type that existed before templates it is
+    /// version 1.1, built on top of the 1.0 document above: items keep the version they were created with, so 1.0 stays
+    /// published for existing items while new items use 1.1. A core type's only document is its template's, version 1.0.
     /// </summary>
     public static IReadOnlyDictionary<string, string> TemplateSchemaDocuments { get; } =
         Templates.KnowledgeTemplates.All
-            .Where(template => SchemaDocuments.ContainsKey(template.TypeId))
             .ToDictionary(
                 template => template.TypeId,
-                template => Templates.KnowledgeTemplateSchema.Build(SchemaDocuments[template.TypeId], template),
+                template => SchemaDocuments.TryGetValue(template.TypeId, out var earlier)
+                    ? Templates.KnowledgeTemplateSchema.Build(earlier, template)
+                    : Templates.KnowledgeTemplateSchema.Build(template),
                 StringComparer.Ordinal);
 
     public static IEnumerable<SchemaDefinition> PublishedSchemas()
@@ -252,14 +274,15 @@ public static class CanonicalKnowledgeCatalogue
             if (!TemplateSchemaDocuments.TryGetValue(type.TypeId, out var document))
                 continue;
 
+            var version = Templates.KnowledgeTemplates.Find(type.TypeId)!.Version;
             yield return SchemaDefinition.CreatePublishedSeed(
-                StableSchemaId(type.TypeId, Templates.KnowledgeTemplates.Version),
+                StableSchemaId(type.TypeId, version),
                 type.TypeId,
-                Templates.KnowledgeTemplates.Version,
+                version,
                 Owner,
                 type.Description,
                 document,
-                TemplatesSeededAt);
+                SchemaDocuments.ContainsKey(type.TypeId) ? TemplatesSeededAt : CoreTypesSeededAt);
         }
     }
 
@@ -281,11 +304,15 @@ public static class CanonicalKnowledgeCatalogue
     private static string MinifyJson(string document) =>
         string.Join(' ', document.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
+    private static KnowledgeTypeDefinition CoreType(string typeId, string description) =>
+        Type(typeId, description, KnowledgeStorageKind.KnowledgeEnvelope, Classification.Internal, CoreTypesSeededAt);
+
     private static KnowledgeTypeDefinition Type(
         string typeId,
         string description,
         KnowledgeStorageKind storageKind,
-        Classification defaultClassification) =>
+        Classification defaultClassification,
+        DateTimeOffset? seededAt = null) =>
         KnowledgeTypeDefinition.Create(
             typeId,
             Owner,
@@ -297,7 +324,7 @@ public static class CanonicalKnowledgeCatalogue
             migrationStrategy: storageKind == KnowledgeStorageKind.KnowledgeEnvelope
                 ? "preserve-plan-star-aliases; prefer-canonical-for-new-items"
                 : "map-to-existing-aggregate; do-not-duplicate-as-knowledge",
-            SeededAt);
+            seededAt ?? SeededAt);
 
     private static string ObjectSchema(params (string Name, string Type, bool Required)[] properties)
     {

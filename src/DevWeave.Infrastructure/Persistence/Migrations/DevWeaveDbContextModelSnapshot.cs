@@ -3240,6 +3240,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("WithinFamily")
+                        .HasColumnType("boolean");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Code")
@@ -3250,58 +3253,27 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.HasData(
                         new
                         {
-                            Id = new Guid("00000000-0000-0000-0000-000000000001"),
-                            AllowedSourceTypeIds = new string[0],
-                            AllowedTargetTypeIds = new string[0],
+                            Id = new Guid("00000000-0000-0000-0000-00000000000c"),
+                            AllowedSourceTypeIds = new[] { "strategy.goal", "plan.goal", "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion", "experience.screen", "behaviour.flow", "architecture.component", "design.component", "plan.component", "plan.module", "architecture.decision", "design.decision", "plan.decision" },
+                            AllowedTargetTypeIds = new[] { "strategy.goal", "plan.goal", "strategy.vision" },
                             Cardinality = 1,
-                            Code = "contains",
+                            Code = "contributes_to",
                             Direction = 1,
-                            Name = "Contains",
-                            Status = 1
+                            Name = "Contributes To",
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
-                            Id = new Guid("00000000-0000-0000-0000-000000000002"),
-                            AllowedSourceTypeIds = new string[0],
-                            AllowedTargetTypeIds = new string[0],
+                            Id = new Guid("00000000-0000-0000-0000-00000000000d"),
+                            AllowedSourceTypeIds = new[] { "strategy.goal", "plan.goal", "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion", "experience.screen", "behaviour.flow" },
+                            AllowedTargetTypeIds = new[] { "strategy.persona" },
                             Cardinality = 1,
-                            Code = "depends_on",
+                            Code = "serves",
                             Direction = 1,
-                            Name = "Depends On",
-                            Status = 1
-                        },
-                        new
-                        {
-                            Id = new Guid("00000000-0000-0000-0000-000000000003"),
-                            AllowedSourceTypeIds = new[] { "architecture.decision", "architecture.component", "architecture.interface", "specification.technical", "design.decision", "design.component", "plan.design", "plan.decision", "plan.specification", "plan.architecture" },
-                            AllowedTargetTypeIds = new[] { "requirements.functional", "requirements.nonfunctional", "requirements.constraint", "plan.requirement", "plan.constraint", "plan.acceptance", "plan.criterion" },
-                            Cardinality = 1,
-                            Code = "satisfies",
-                            Direction = 1,
-                            Name = "Satisfies",
-                            Status = 1
-                        },
-                        new
-                        {
-                            Id = new Guid("00000000-0000-0000-0000-000000000004"),
-                            AllowedSourceTypeIds = new[] { "architecture.component", "architecture.interface", "delivery.release", "delivery.deployment", "plan.implementation", "plan.component", "plan.module" },
-                            AllowedTargetTypeIds = new[] { "requirements.functional", "requirements.nonfunctional", "requirements.constraint", "specification.technical", "plan.requirement", "plan.constraint", "plan.specification" },
-                            Cardinality = 1,
-                            Code = "implements",
-                            Direction = 1,
-                            Name = "Implements",
-                            Status = 1
-                        },
-                        new
-                        {
-                            Id = new Guid("00000000-0000-0000-0000-000000000005"),
-                            AllowedSourceTypeIds = new[] { "learning.lesson", "experience.feedback", "plan.test", "plan.test-case", "plan.verification", "plan.evidence", "verification.test-case" },
-                            AllowedTargetTypeIds = new[] { "requirements.functional", "requirements.nonfunctional", "requirements.constraint", "plan.requirement", "plan.constraint", "plan.acceptance", "plan.criterion" },
-                            Cardinality = 1,
-                            Code = "validates",
-                            Direction = 1,
-                            Name = "Validates",
-                            Status = 1
+                            Name = "Serves",
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
@@ -3312,29 +3284,344 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                             Code = "derived_from",
                             Direction = 1,
                             Name = "Derived From",
-                            Status = 1
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
-                            Id = new Guid("00000000-0000-0000-0000-000000000007"),
+                            Id = new Guid("00000000-0000-0000-0000-00000000000e"),
                             AllowedSourceTypeIds = new string[0],
                             AllowedTargetTypeIds = new string[0],
                             Cardinality = 1,
-                            Code = "generated_by",
+                            Code = "refines",
                             Direction = 1,
-                            Name = "Generated By",
-                            Status = 1
+                            Name = "Refines",
+                            Status = 1,
+                            WithinFamily = true
                         },
                         new
                         {
-                            Id = new Guid("00000000-0000-0000-0000-000000000008"),
+                            Id = new Guid("00000000-0000-0000-0000-00000000000f"),
+                            AllowedSourceTypeIds = new string[0],
+                            AllowedTargetTypeIds = new[] { "strategy.assumption" },
+                            Cardinality = 1,
+                            Code = "based_on",
+                            Direction = 1,
+                            Name = "Based On",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000001"),
                             AllowedSourceTypeIds = new string[0],
                             AllowedTargetTypeIds = new string[0],
                             Cardinality = 1,
-                            Code = "approved_by",
+                            Code = "contains",
                             Direction = 1,
-                            Name = "Approved By",
-                            Status = 1
+                            Name = "Contains",
+                            Status = 1,
+                            WithinFamily = true
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000010"),
+                            AllowedSourceTypeIds = new[] { "domain.entity" },
+                            AllowedTargetTypeIds = new[] { "domain.entity" },
+                            Cardinality = 1,
+                            Code = "associates_with",
+                            Direction = 2,
+                            Name = "Associates With",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000002"),
+                            AllowedSourceTypeIds = new string[0],
+                            AllowedTargetTypeIds = new string[0],
+                            Cardinality = 1,
+                            Code = "depends_on",
+                            Direction = 1,
+                            Name = "Depends On",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000011"),
+                            AllowedSourceTypeIds = new[] { "domain.event", "strategy.persona", "architecture.external-system", "experience.screen", "behaviour.flow" },
+                            AllowedTargetTypeIds = new[] { "behaviour.flow", "behaviour.state-machine" },
+                            Cardinality = 1,
+                            Code = "triggers",
+                            Direction = 1,
+                            Name = "Triggers",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000012"),
+                            AllowedSourceTypeIds = new[] { "strategy.persona", "architecture.component", "design.component", "plan.component", "plan.module", "architecture.external-system", "security.role" },
+                            AllowedTargetTypeIds = new[] { "behaviour.flow" },
+                            Cardinality = 1,
+                            Code = "participates_in",
+                            Direction = 1,
+                            Name = "Participates In",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000013"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "behaviour.flow", "architecture.external-system" },
+                            AllowedTargetTypeIds = new[] { "domain.event" },
+                            Cardinality = 1,
+                            Code = "emits",
+                            Direction = 1,
+                            Name = "Emits",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000014"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "behaviour.flow", "domain.business-rule" },
+                            AllowedTargetTypeIds = new[] { "domain.event" },
+                            Cardinality = 1,
+                            Code = "reacts_to",
+                            Direction = 1,
+                            Name = "Reacts To",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000015"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "behaviour.flow", "experience.screen" },
+                            AllowedTargetTypeIds = new[] { "domain.entity", "architecture.data-store" },
+                            Cardinality = 1,
+                            Code = "reads",
+                            Direction = 1,
+                            Name = "Reads",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000016"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "behaviour.flow", "experience.screen" },
+                            AllowedTargetTypeIds = new[] { "domain.entity", "architecture.data-store" },
+                            Cardinality = 1,
+                            Code = "writes",
+                            Direction = 1,
+                            Name = "Writes",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000017"),
+                            AllowedSourceTypeIds = new[] { "architecture.data-store" },
+                            AllowedTargetTypeIds = new[] { "domain.entity" },
+                            Cardinality = 1,
+                            Code = "stores",
+                            Direction = 1,
+                            Name = "Stores",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000018"),
+                            AllowedSourceTypeIds = new[] { "architecture.data-store", "architecture.component", "design.component", "plan.component", "plan.module", "architecture.external-system" },
+                            AllowedTargetTypeIds = new[] { "architecture.data-store", "architecture.component", "design.component", "plan.component", "plan.module", "architecture.external-system" },
+                            Cardinality = 1,
+                            Code = "flows_to",
+                            Direction = 1,
+                            Name = "Flows To",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000003"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "architecture.interface", "architecture.data-store", "architecture.decision", "design.decision", "plan.decision", "specification.technical", "plan.specification", "experience.screen", "behaviour.flow", "behaviour.state-machine", "plan.design", "plan.architecture" },
+                            AllowedTargetTypeIds = new[] { "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion", "domain.business-rule" },
+                            Cardinality = 1,
+                            Code = "satisfies",
+                            Direction = 1,
+                            Name = "Satisfies",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000004"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "plan.implementation" },
+                            AllowedTargetTypeIds = new[] { "architecture.interface", "specification.technical", "plan.specification", "behaviour.state-machine", "plan.requirement", "plan.constraint" },
+                            Cardinality = 1,
+                            Code = "implements",
+                            Direction = 1,
+                            Name = "Implements",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000019"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "architecture.external-system" },
+                            AllowedTargetTypeIds = new[] { "architecture.interface" },
+                            Cardinality = 1,
+                            Code = "exposes",
+                            Direction = 1,
+                            Name = "Exposes",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001a"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module" },
+                            AllowedTargetTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "architecture.interface", "architecture.external-system", "architecture.data-store" },
+                            Cardinality = 1,
+                            Code = "uses",
+                            Direction = 1,
+                            Name = "Uses",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001b"),
+                            AllowedSourceTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "architecture.data-store" },
+                            AllowedTargetTypeIds = new[] { "architecture.node", "delivery.environment" },
+                            Cardinality = 1,
+                            Code = "runs_on",
+                            Direction = 1,
+                            Name = "Runs On",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001c"),
+                            AllowedSourceTypeIds = new[] { "architecture.decision", "design.decision", "plan.decision", "requirements.constraint", "plan.constraint", "requirements.nonfunctional", "specification.technical", "plan.specification", "domain.business-rule" },
+                            AllowedTargetTypeIds = new[] { "architecture.component", "design.component", "plan.component", "plan.module", "architecture.interface", "architecture.data-store", "experience.screen", "behaviour.flow", "domain.entity" },
+                            Cardinality = 1,
+                            Code = "governs",
+                            Direction = 1,
+                            Name = "Governs",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001d"),
+                            AllowedSourceTypeIds = new[] { "security.role" },
+                            AllowedTargetTypeIds = new[] { "experience.screen", "architecture.interface", "domain.entity", "behaviour.flow", "architecture.data-store" },
+                            Cardinality = 1,
+                            Code = "grants",
+                            Direction = 1,
+                            Name = "Grants",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001e"),
+                            AllowedSourceTypeIds = new[] { "strategy.persona", "architecture.external-system" },
+                            AllowedTargetTypeIds = new[] { "security.role" },
+                            Cardinality = 1,
+                            Code = "holds",
+                            Direction = 1,
+                            Name = "Holds",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001f"),
+                            AllowedSourceTypeIds = new[] { "architecture.decision", "design.decision", "plan.decision", "architecture.component", "design.component", "plan.component", "plan.module", "specification.technical", "plan.specification" },
+                            AllowedTargetTypeIds = new[] { "domain.entity", "architecture.data-store", "architecture.component", "design.component", "plan.component", "plan.module" },
+                            Cardinality = 1,
+                            Code = "protects",
+                            Direction = 1,
+                            Name = "Protects",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000020"),
+                            AllowedSourceTypeIds = new[] { "governance.risk" },
+                            AllowedTargetTypeIds = new string[0],
+                            Cardinality = 1,
+                            Code = "threatens",
+                            Direction = 1,
+                            Name = "Threatens",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000021"),
+                            AllowedSourceTypeIds = new[] { "architecture.decision", "design.decision", "plan.decision", "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion", "architecture.component", "design.component", "plan.component", "plan.module", "verification.test-case" },
+                            AllowedTargetTypeIds = new[] { "governance.risk" },
+                            Cardinality = 1,
+                            Code = "mitigates",
+                            Direction = 1,
+                            Name = "Mitigates",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000022"),
+                            AllowedSourceTypeIds = new[] { "architecture.decision", "design.decision", "plan.decision" },
+                            AllowedTargetTypeIds = new[] { "governance.open-question" },
+                            Cardinality = 1,
+                            Code = "resolves",
+                            Direction = 1,
+                            Name = "Resolves",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000000b"),
+                            AllowedSourceTypeIds = new string[0],
+                            AllowedTargetTypeIds = new string[0],
+                            Cardinality = 1,
+                            Code = "conflicts_with",
+                            Direction = 2,
+                            Name = "Conflicts With",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000023"),
+                            AllowedSourceTypeIds = new[] { "verification.test-case", "plan.test", "plan.test-case", "plan.verification" },
+                            AllowedTargetTypeIds = new[] { "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion", "domain.business-rule", "architecture.interface", "behaviour.state-machine", "behaviour.flow" },
+                            Cardinality = 1,
+                            Code = "verifies",
+                            Direction = 1,
+                            Name = "Verifies",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000005"),
+                            AllowedSourceTypeIds = new[] { "experience.feedback", "learning.lesson", "plan.test", "plan.test-case", "plan.verification", "plan.evidence" },
+                            AllowedTargetTypeIds = new[] { "strategy.goal", "plan.goal", "strategy.assumption", "strategy.persona", "requirements.functional", "plan.requirement", "requirements.nonfunctional", "requirements.constraint", "plan.constraint", "plan.acceptance", "plan.criterion" },
+                            Cardinality = 1,
+                            Code = "validates",
+                            Direction = 1,
+                            Name = "Validates",
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
@@ -3345,7 +3632,8 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                             Code = "supersedes",
                             Direction = 1,
                             Name = "Supersedes",
-                            Status = 1
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
@@ -3356,18 +3644,32 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                             Code = "references",
                             Direction = 1,
                             Name = "References",
-                            Status = 1
+                            Status = 1,
+                            WithinFamily = false
                         },
                         new
                         {
-                            Id = new Guid("00000000-0000-0000-0000-00000000000b"),
+                            Id = new Guid("00000000-0000-0000-0000-000000000007"),
                             AllowedSourceTypeIds = new string[0],
                             AllowedTargetTypeIds = new string[0],
                             Cardinality = 1,
-                            Code = "conflicts_with",
+                            Code = "generated_by",
                             Direction = 1,
-                            Name = "Conflicts With",
-                            Status = 1
+                            Name = "Generated By",
+                            Status = 1,
+                            WithinFamily = false
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000008"),
+                            AllowedSourceTypeIds = new string[0],
+                            AllowedTargetTypeIds = new string[0],
+                            Cardinality = 1,
+                            Code = "approved_by",
+                            Direction = 1,
+                            Name = "Approved By",
+                            Status = 1,
+                            WithinFamily = false
                         });
                 });
 
@@ -3691,6 +3993,198 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                             CreatedAt = new DateTimeOffset(new DateTime(2026, 11, 20, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             DefaultClassification = 2,
                             Description = "User or stakeholder feedback.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "strategy.vision",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "Whose problem the product solves, how, and its scope.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "strategy.persona",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "A kind of person the design serves.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "governance.open-question",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "Something that must be decided and has not been.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "domain.term",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "A word with a precise meaning in this business.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "domain.entity",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "A thing the product keeps data about.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "domain.business-rule",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "A policy, limit or calculation the business imposes.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "domain.event",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "Something that happened that other parts react to.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "behaviour.state-machine",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "The lifecycle of one thing.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "behaviour.flow",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "Steps over time between people and parts.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "experience.screen",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "A page, view or terminal screen.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "architecture.external-system",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "A system outside the product that it depends on.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "architecture.data-store",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "Where data physically lives and its shape.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "architecture.node",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "Where components run.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "security.role",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "What a kind of user or system may do.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "verification.test-case",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "A planned check that something works.",
+                            IsCanonical = true,
+                            LifecyclePolicy = "independent-review-verification-currency",
+                            MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
+                            Owner = "platform",
+                            StorageKind = 1
+                        },
+                        new
+                        {
+                            TypeId = "delivery.environment",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DefaultClassification = 2,
+                            Description = "A place the whole product runs for a purpose.",
                             IsCanonical = true,
                             LifecyclePolicy = "independent-review-verification-currency",
                             MigrationStrategy = "preserve-plan-star-aliases; prefer-canonical-for-new-items",
@@ -4104,6 +4598,198 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                             PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 6, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Status = 2,
                             Version = "1.1"
+                        },
+                        new
+                        {
+                            Id = new Guid("79295cc9-2dc7-2048-a3e2-5808ae5c0bb8"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Whose problem the product solves, how, and its scope.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Product vision\",\"description\":\"The one-page statement of the product: whose problem it solves, how, and what is in and out of scope. One per application.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"problem\",\"targetUsers\",\"valueProposition\"],\"properties\":{\"problem\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Problem\",\"description\":\"The problem worth solving, from the point of view of the people who have it.\",\"examples\":[\"Ordering a custom cake takes a phone call during baking hours, and details get lost.\"]},\"targetUsers\":{\"type\":\"string\",\"minLength\":1,\"title\":\"For whom\",\"description\":\"The people it is for, most important first.\",\"examples\":[\"Customers within 10 km who order a cake for an occasion; the shop\\u0027s staff who take and bake those orders.\"]},\"valueProposition\":{\"type\":\"string\",\"minLength\":1,\"title\":\"What it offers\",\"description\":\"What they get that they do not have today.\",\"examples\":[\"Order and pay for a custom cake in five minutes, with the date confirmed on the spot.\"]},\"inScope\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"In scope\",\"description\":\"What the product will do, one per line.\",\"examples\":[[\"Custom cake orders\",\"Online payment\",\"Pick-up dates\"]]},\"outOfScope\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Out of scope\",\"description\":\"What it will not do, so nobody assumes it, one per line.\",\"examples\":[[\"Delivery\",\"Wholesale orders\"]]},\"successMeasures\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Success measures\",\"description\":\"How you will know it worked: a measure, a target and a date, one per line.\",\"examples\":[[\"30% of custom-cake orders placed online by June 2027\"]]},\"alternatives\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Alternatives\",\"description\":\"What people use today instead, one per line.\",\"examples\":[[\"Calling the shop\",\"WhatsApp messages\"]]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "strategy.vision",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("03c10f5e-79ae-da4c-b36f-1ae30f5f48b8"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "A kind of person the design serves.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Persona\",\"description\":\"A kind of person the design serves, described well enough to settle arguments about what they need.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\",\"role\",\"goals\"],\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Name\",\"description\":\"A short name people will use in conversation.\",\"examples\":[\"Busy parent\"]},\"role\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Who they are\",\"description\":\"Their part in the story, in one sentence.\",\"examples\":[\"Orders a birthday cake two or three times a year, usually late in the evening.\"]},\"goals\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":1,\"title\":\"Goals\",\"description\":\"What they are trying to get done, one per line.\",\"examples\":[[\"Have the right cake ready on the day\",\"Finish the order in one sitting\"]]},\"painPoints\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Pain points\",\"description\":\"What gets in their way today, one per line.\",\"examples\":[[\"The shop is closed when they have time\"]]},\"context\":{\"type\":\"string\",\"title\":\"Context\",\"description\":\"Where, when and on what device they use the product.\",\"examples\":[\"On a phone, one-handed, after the children are asleep.\"]},\"skillsAndAccessibility\":{\"type\":\"string\",\"title\":\"Skills and accessibility\",\"description\":\"What they know, and what the design must accommodate.\",\"examples\":[\"Comfortable with online shopping; some use large text.\"]},\"quote\":{\"type\":\"string\",\"title\":\"In their words\",\"description\":\"Something they said that captures it.\",\"examples\":[\"I just want to know it will be there on Saturday.\"]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "strategy.persona",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("dd255f53-5cf6-2849-bd28-717d99ef9101"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Something that must be decided and has not been.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Open question\",\"description\":\"Something that must be decided before the design can be finished, and has not been.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"question\",\"whyItMatters\"],\"properties\":{\"question\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Question\",\"description\":\"The question, answerable by a choice or a fact.\",\"examples\":[\"Do we take full payment when the cake is ordered, or a deposit?\"]},\"whyItMatters\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Why it matters\",\"description\":\"What waits for the answer, or goes wrong without it.\",\"examples\":[\"The checkout flow, the refund rules and the payment contract all depend on it.\"]},\"options\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Options\",\"description\":\"The answers being considered, one per line.\",\"examples\":[[\"Full payment\",\"30% deposit, the rest at pick-up\"]]},\"blocking\":{\"type\":\"boolean\",\"title\":\"Blocking\",\"description\":\"Whether work has to stop until it is answered.\",\"examples\":[true]},\"status\":{\"type\":\"string\",\"enum\":[\"open\",\"answered\",\"deferred\"],\"title\":\"Status\",\"description\":\"Where it stands.\",\"examples\":[\"open\"]},\"answer\":{\"type\":\"string\",\"title\":\"Answer\",\"description\":\"The answer, or the key of the decision that settled it.\",\"examples\":[\"Full payment: see ADR-PAYMENT-TIMING\"]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "governance.open-question",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("690b907a-1b9a-6845-a0a9-418c09505186"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "A word with a precise meaning in this business.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Term\",\"description\":\"A word with a precise meaning in this business, so people, screens and code all use it the same way.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"term\",\"definition\"],\"properties\":{\"term\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Term\",\"description\":\"The word or phrase, as it should be used.\",\"examples\":[\"Slot\"]},\"definition\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Definition\",\"description\":\"What it means here, precisely enough to settle a disagreement.\",\"examples\":[\"One unit of baking capacity on one day. A two-tier cake takes two slots.\"]},\"synonyms\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Also called\",\"description\":\"Other words people use for it, one per line.\",\"examples\":[[\"Baking place\"]]},\"examples\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Examples\",\"description\":\"Uses that make the meaning clear, one per line.\",\"examples\":[[\"Saturday has 12 slots; 9 are taken\"]]},\"notToBeConfusedWith\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Not to be confused with\",\"description\":\"Similar words with another meaning, one per line.\",\"examples\":[[\"Pick-up time: when the customer collects the cake\"]]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "domain.term",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("f464037d-6828-9940-a175-9ece6b5a25b9"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "A thing the product keeps data about.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Entity\",\"description\":\"A thing the product keeps data about: what it means, its attributes, and what must always be true of it.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\",\"description\",\"attributes\"],\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Name\",\"description\":\"The singular name.\",\"examples\":[\"Order\"]},\"description\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Description\",\"description\":\"What one of them is, in the business\\u0027s words.\",\"examples\":[\"A customer\\u0027s request for one custom cake on one date.\"]},\"attributes\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"name\":{\"type\":\"string\",\"title\":\"Name\",\"description\":\"The attribute\\u0027s name.\",\"examples\":[\"pickUpDate\"],\"minLength\":1},\"type\":{\"type\":\"string\",\"title\":\"Type\",\"description\":\"What kind of value: text, whole number, money, date, yes or no, a code list, another entity.\",\"examples\":[\"date\"],\"minLength\":1},\"required\":{\"type\":\"boolean\",\"title\":\"Always present\",\"description\":\"Whether every one of them has it.\",\"examples\":[true]},\"unique\":{\"type\":\"boolean\",\"title\":\"Unique\",\"description\":\"Whether no two may share the value.\",\"examples\":[false]},\"sensitive\":{\"type\":\"boolean\",\"title\":\"Sensitive\",\"description\":\"Whether it is personal or confidential and needs protecting.\",\"examples\":[false]},\"rules\":{\"type\":\"string\",\"title\":\"Rules\",\"description\":\"Limits on the value.\",\"examples\":[\"At least two days ahead\"]},\"description\":{\"type\":\"string\",\"title\":\"Meaning\",\"description\":\"What it means, when the name does not say.\",\"examples\":[\"The day the customer collects the cake\"]}},\"required\":[\"name\",\"type\"]},\"minItems\":1,\"title\":\"Attributes\",\"description\":\"The facts kept about it.\",\"examples\":[[{\"name\":\"pickUpDate\",\"type\":\"date\",\"required\":true,\"rules\":\"At least two days ahead\"}]]},\"identifier\":{\"type\":\"string\",\"title\":\"Identifier\",\"description\":\"What tells one from another.\",\"examples\":[\"orderNumber\"]},\"invariants\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Always true\",\"description\":\"What must hold at all times, one per line.\",\"examples\":[[\"A confirmed order has been paid for\"]]},\"associations\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"entity\":{\"type\":\"string\",\"title\":\"Entity\",\"description\":\"The other entity.\",\"examples\":[\"Customer\"],\"minLength\":1},\"multiplicity\":{\"type\":\"string\",\"title\":\"How many\",\"description\":\"How many of each can be linked.\",\"examples\":[\"many orders to one customer\"]},\"description\":{\"type\":\"string\",\"title\":\"Meaning\",\"description\":\"What the link means.\",\"examples\":[\"Who placed it\"]}},\"required\":[\"entity\"]},\"title\":\"Associations\",\"description\":\"The other entities it is linked to.\",\"examples\":[[{\"entity\":\"Customer\",\"multiplicity\":\"many orders to one customer\"}]]},\"retention\":{\"type\":\"string\",\"title\":\"Retention\",\"description\":\"How long it is kept, and what happens then.\",\"examples\":[\"Seven years, then deleted\"]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "domain.entity",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("fc13de04-b96e-5343-b4b9-76644ab0922f"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "A policy, limit or calculation the business imposes.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Business rule\",\"description\":\"A policy, limit or calculation the business imposes, whatever screens or code carry it out.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"statement\",\"examples\"],\"properties\":{\"statement\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Rule\",\"description\":\"The rule, precise enough that two people apply it the same way.\",\"examples\":[\"A cancelled order is refunded in full up to 48 hours before pick-up, and not at all after that.\"]},\"kind\":{\"type\":\"string\",\"enum\":[\"validation\",\"calculation\",\"policy\",\"authorisation\",\"inference\"],\"title\":\"Kind\",\"description\":\"What sort of rule it is.\",\"examples\":[\"policy\"]},\"examples\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"given\":{\"type\":\"string\",\"title\":\"Given\",\"description\":\"The situation.\",\"examples\":[\"Cancelled 49 hours before pick-up\"],\"minLength\":1},\"then\":{\"type\":\"string\",\"title\":\"Then\",\"description\":\"What the rule says happens.\",\"examples\":[\"Full refund\"],\"minLength\":1}},\"required\":[\"given\",\"then\"]},\"minItems\":1,\"title\":\"Examples\",\"description\":\"Situations and the result the rule gives, including one at the edge.\",\"examples\":[[{\"given\":\"Cancelled 49 hours before pick-up\",\"then\":\"Full refund\"}]]},\"exceptions\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Exceptions\",\"description\":\"When the rule does not apply, one per line.\",\"examples\":[[\"The shop cancels: always a full refund\"]]},\"rationale\":{\"type\":\"string\",\"title\":\"Why\",\"description\":\"Why the business has the rule.\",\"examples\":[\"Ingredients are bought two days ahead.\"]},\"source\":{\"type\":\"string\",\"title\":\"Source\",\"description\":\"Who decided it, or the document it comes from.\",\"examples\":[\"Shop owner; terms of sale, section 4\"]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "domain.business-rule",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("06dbf3b8-6f3c-2146-8db5-7678a29931d8"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Something that happened that other parts react to.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Domain event\",\"description\":\"Something that happened in the business that other parts react to, named in the past tense.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\",\"meaning\"],\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Name\",\"description\":\"What happened, in the past tense.\",\"examples\":[\"Order confirmed\"]},\"meaning\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Meaning\",\"description\":\"What is now true that was not before.\",\"examples\":[\"The order is paid for and its slot is taken.\"]},\"trigger\":{\"type\":\"string\",\"title\":\"Caused by\",\"description\":\"What makes it happen.\",\"examples\":[\"The payment provider reports the payment as settled.\"]},\"payload\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"name\":{\"type\":\"string\",\"title\":\"Name\",\"description\":\"The fact\\u0027s name.\",\"examples\":[\"orderNumber\"],\"minLength\":1},\"type\":{\"type\":\"string\",\"title\":\"Type\",\"description\":\"What kind of value it is.\",\"examples\":[\"text\"]},\"description\":{\"type\":\"string\",\"title\":\"Meaning\",\"description\":\"What it means, when the name does not say.\",\"examples\":[\"The order that was confirmed\"]}},\"required\":[\"name\"]},\"title\":\"Carries\",\"description\":\"The facts it carries, so whoever reacts need not ask.\",\"examples\":[[{\"name\":\"orderNumber\",\"type\":\"text\"}]]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "domain.event",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("66f9cfc7-eeb1-b24a-b4ca-82cc8bbb826b"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "The lifecycle of one thing.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"State machine\",\"description\":\"The lifecycle of one thing: the states it can be in and what moves it from one to the next.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"subject\",\"states\",\"transitions\"],\"properties\":{\"subject\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Of what\",\"description\":\"The thing whose lifecycle this is.\",\"examples\":[\"Order\"]},\"states\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"name\":{\"type\":\"string\",\"title\":\"State\",\"description\":\"The state\\u0027s name.\",\"examples\":[\"Awaiting payment\"],\"minLength\":1},\"meaning\":{\"type\":\"string\",\"title\":\"Meaning\",\"description\":\"What is true while it is in this state.\",\"examples\":[\"The slot is held for 30 minutes\"]},\"initial\":{\"type\":\"boolean\",\"title\":\"Starts here\",\"description\":\"Whether it begins in this state.\",\"examples\":[true]},\"final\":{\"type\":\"boolean\",\"title\":\"Ends here\",\"description\":\"Whether nothing follows this state.\",\"examples\":[false]}},\"required\":[\"name\"]},\"minItems\":1,\"title\":\"States\",\"description\":\"Every state it can be in.\",\"examples\":[[{\"name\":\"Awaiting payment\",\"meaning\":\"The slot is held for 30 minutes\",\"initial\":true}]]},\"transitions\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"from\":{\"type\":\"string\",\"title\":\"From\",\"description\":\"The state it leaves.\",\"examples\":[\"Awaiting payment\"],\"minLength\":1},\"to\":{\"type\":\"string\",\"title\":\"To\",\"description\":\"The state it enters.\",\"examples\":[\"Confirmed\"],\"minLength\":1},\"event\":{\"type\":\"string\",\"title\":\"When\",\"description\":\"What causes the move.\",\"examples\":[\"Payment settled\"],\"minLength\":1},\"guard\":{\"type\":\"string\",\"title\":\"Only if\",\"description\":\"A condition that must hold.\",\"examples\":[\"Within 30 minutes\"]},\"action\":{\"type\":\"string\",\"title\":\"Then\",\"description\":\"What is done as it moves.\",\"examples\":[\"Send the confirmation\"]}},\"required\":[\"from\",\"to\",\"event\"]},\"minItems\":1,\"title\":\"Transitions\",\"description\":\"What moves it from one state to another.\",\"examples\":[[{\"from\":\"Awaiting payment\",\"to\":\"Confirmed\",\"event\":\"Payment settled\"}]]},\"invariants\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Always true\",\"description\":\"What holds in every state, one per line.\",\"examples\":[[\"An order never returns to Awaiting payment\"]]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "behaviour.state-machine",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("f3124b6e-02de-664b-9aa2-de4f0b8570d7"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Steps over time between people and parts.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Flow\",\"description\":\"Steps over time: a user flow, a sequence between parts at run time, a business process, a scheduled job or a batch.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"kind\",\"trigger\",\"participants\",\"steps\"],\"properties\":{\"kind\":{\"type\":\"string\",\"enum\":[\"user flow\",\"runtime sequence\",\"business process\",\"scheduled job\",\"batch\"],\"title\":\"Kind\",\"description\":\"What sort of flow it is.\",\"examples\":[\"user flow\"]},\"trigger\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Starts when\",\"description\":\"What sets it off.\",\"examples\":[\"A customer presses Order on a cake.\"]},\"participants\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":1,\"title\":\"Who takes part\",\"description\":\"The people, components and systems involved, one per line.\",\"examples\":[[\"Customer\",\"Order service\",\"Payment provider\"]]},\"steps\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"by\":{\"type\":\"string\",\"title\":\"By\",\"description\":\"Who or what does it.\",\"examples\":[\"Customer\"],\"minLength\":1},\"action\":{\"type\":\"string\",\"title\":\"Does\",\"description\":\"What is done.\",\"examples\":[\"Chooses size, flavour and date\"],\"minLength\":1},\"data\":{\"type\":\"string\",\"title\":\"Data\",\"description\":\"What is passed on or changed.\",\"examples\":[\"size, flavour, date\"]},\"condition\":{\"type\":\"string\",\"title\":\"Only if\",\"description\":\"When this step happens, if not always.\",\"examples\":[\"The date has a free slot\"]},\"next\":{\"type\":\"string\",\"title\":\"Then\",\"description\":\"Where it goes next, if not to the following step.\",\"examples\":[\"Step 5\"]}},\"required\":[\"by\",\"action\"]},\"minItems\":1,\"title\":\"Steps\",\"description\":\"What happens, in order.\",\"examples\":[[{\"by\":\"Customer\",\"action\":\"Chooses size, flavour and date\"}]]},\"outcomes\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Ends with\",\"description\":\"The ways it can end, one per line.\",\"examples\":[[\"Order confirmed\",\"Slot released\"]]},\"errorHandling\":{\"type\":\"string\",\"title\":\"When it goes wrong\",\"description\":\"What happens if a step fails or takes too long.\",\"examples\":[\"If the payment fails, the slot is kept for 30 minutes so the customer can try again.\"]},\"schedule\":{\"type\":\"string\",\"title\":\"Schedule\",\"description\":\"When it runs, for a scheduled job or a batch.\",\"examples\":[\"Every night at 02:00\"]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "behaviour.flow",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("c845ff35-5c14-cd4a-96ec-7f9274f7e51b"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "A page, view or terminal screen.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Screen\",\"description\":\"A page, view or terminal screen: what it is for, what it shows, and what a person can do there.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"purpose\",\"keyContent\",\"actions\"],\"properties\":{\"purpose\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Purpose\",\"description\":\"What a person comes here to do.\",\"examples\":[\"Choose a cake\\u0027s size, flavour and pick-up date, and see the price.\"]},\"platform\":{\"type\":\"string\",\"enum\":[\"web\",\"iOS\",\"Android\",\"desktop\",\"TV\",\"kiosk\",\"terminal\",\"other\"],\"title\":\"Platform\",\"description\":\"Where it runs.\",\"examples\":[\"web\"]},\"keyContent\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":1,\"title\":\"Shows\",\"description\":\"What must be visible, most important first, one per line.\",\"examples\":[[\"The earliest date available\",\"The total price\"]]},\"actions\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"label\":{\"type\":\"string\",\"title\":\"Action\",\"description\":\"What it is called on the screen.\",\"examples\":[\"Order\"],\"minLength\":1},\"result\":{\"type\":\"string\",\"title\":\"Result\",\"description\":\"What happens.\",\"examples\":[\"Holds the slot and opens payment\"],\"minLength\":1}},\"required\":[\"label\",\"result\"]},\"minItems\":1,\"title\":\"Actions\",\"description\":\"What a person can do, and what happens.\",\"examples\":[[{\"label\":\"Order\",\"result\":\"Holds the slot and opens payment\"}]]},\"states\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"state\":{\"type\":\"string\",\"enum\":[\"empty\",\"loading\",\"error\",\"success\",\"offline\",\"no access\"],\"title\":\"State\",\"description\":\"Which state.\",\"examples\":[\"error\"]},\"shows\":{\"type\":\"string\",\"title\":\"Shows\",\"description\":\"What the person sees then.\",\"examples\":[\"The slot was just taken; here are the next three dates\"],\"minLength\":1}},\"required\":[\"state\",\"shows\"]},\"title\":\"States\",\"description\":\"What it looks like when things are not ideal.\",\"examples\":[[{\"state\":\"error\",\"shows\":\"The slot was just taken; here are the next three dates\"}]]},\"navigation\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"from\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"From\",\"description\":\"Where a person comes from, one per line.\",\"examples\":[[\"Cake gallery\"]]},\"to\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"To\",\"description\":\"Where they can go next, one per line.\",\"examples\":[[\"Payment\"]]}},\"title\":\"Navigation\",\"description\":\"How a person gets here and where they can go.\",\"examples\":[{\"from\":[\"Cake gallery\"],\"to\":[\"Payment\"]}]},\"designReference\":{\"type\":\"string\",\"title\":\"Design\",\"description\":\"Where the visual design lives.\",\"examples\":[\"Design file, page Order\"]},\"accessibilityNotes\":{\"type\":\"string\",\"title\":\"Accessibility\",\"description\":\"What it needs for keyboard, screen reader, contrast and text size.\",\"examples\":[\"The date picker works with the keyboard and announces taken dates.\"]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "experience.screen",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("899a1e1e-84e2-6b49-85d6-29cc021fa7ff"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "A system outside the product that it depends on.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"External system\",\"description\":\"A system outside the product that it depends on and someone else runs.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\",\"purpose\"],\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Name\",\"description\":\"The system\\u0027s name.\",\"examples\":[\"Payment provider\"]},\"purpose\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Used for\",\"description\":\"What the product needs it for.\",\"examples\":[\"Takes card payments on its own page and reports the result.\"]},\"provider\":{\"type\":\"string\",\"title\":\"Provided by\",\"description\":\"Who runs it.\",\"examples\":[\"An external payment company\"]},\"interfaceSummary\":{\"type\":\"string\",\"title\":\"How it is reached\",\"description\":\"The interfaces used, in short.\",\"examples\":[\"A hosted payment page, and a signed callback when a payment settles.\"]},\"limits\":{\"type\":\"string\",\"title\":\"Limits\",\"description\":\"Rates, quotas and sizes it allows.\",\"examples\":[\"100 requests a second; callbacks are retried for 24 hours.\"]},\"reliabilityExpectations\":{\"type\":\"string\",\"title\":\"Reliability\",\"description\":\"How reliable it is, and what the product does when it is down.\",\"examples\":[\"99.9% a month. When it is down, orders are kept for 30 minutes and the customer is told.\"]},\"costNotes\":{\"type\":\"string\",\"title\":\"Cost\",\"description\":\"What it costs, and what drives the cost.\",\"examples\":[\"A fixed fee plus a percentage of each payment.\"]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "architecture.external-system",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("a49213e4-966f-9b48-bad0-c3a9fca15aa8"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Where data physically lives and its shape.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Data store\",\"description\":\"Where data physically lives and its shape: a database, cache, search index, bucket, queue of record, file or ledger.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"kind\"],\"properties\":{\"kind\":{\"type\":\"string\",\"enum\":[\"relational\",\"document\",\"key-value\",\"search\",\"object storage\",\"cache\",\"time series\",\"graph\",\"file\",\"ledger\",\"other\"],\"title\":\"Kind\",\"description\":\"What sort of store it is.\",\"examples\":[\"relational\"]},\"technology\":{\"type\":\"string\",\"title\":\"Technology\",\"description\":\"The product used, or the specification that fixes it.\",\"examples\":[\"PostgreSQL\"]},\"schemaOutline\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"name\":{\"type\":\"string\",\"title\":\"Name\",\"description\":\"The table, collection, bucket or index.\",\"examples\":[\"orders\"],\"minLength\":1},\"holds\":{\"type\":\"string\",\"title\":\"Holds\",\"description\":\"What one row or object is.\",\"examples\":[\"One order\"]},\"keys\":{\"type\":\"string\",\"title\":\"Keys\",\"description\":\"What identifies a row or object.\",\"examples\":[\"order_number\"]},\"indexes\":{\"type\":\"string\",\"title\":\"Indexes\",\"description\":\"What else it is looked up by.\",\"examples\":[\"pick_up_date\"]}},\"required\":[\"name\"]},\"title\":\"Shape\",\"description\":\"Its tables, collections, buckets or indexes.\",\"examples\":[[{\"name\":\"orders\",\"keys\":\"order_number\",\"indexes\":\"pick_up_date\"}]]},\"retention\":{\"type\":\"string\",\"title\":\"Retention\",\"description\":\"How long data is kept.\",\"examples\":[\"Seven years for orders\"]},\"backup\":{\"type\":\"string\",\"title\":\"Backup\",\"description\":\"How it is backed up, and how quickly it can be restored.\",\"examples\":[\"Every night, kept for 30 days; restored within an hour.\"]},\"sizing\":{\"type\":\"string\",\"title\":\"Size\",\"description\":\"How much data, and how fast it grows.\",\"examples\":[\"1 GB, growing 200 MB a year\"]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "architecture.data-store",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("a823e93d-8207-1b46-ba9d-96d6fe01b23a"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "Where components run.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Deployment node\",\"description\":\"Where components run: a cloud service, cluster, server, serverless platform, device, browser or phone.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"kind\"],\"properties\":{\"kind\":{\"type\":\"string\",\"enum\":[\"server\",\"virtual machine\",\"container cluster\",\"serverless platform\",\"managed cloud service\",\"browser\",\"phone or tablet\",\"device\",\"edge location\",\"other\"],\"title\":\"Kind\",\"description\":\"What sort of place it is.\",\"examples\":[\"server\"]},\"provider\":{\"type\":\"string\",\"title\":\"Provider\",\"description\":\"Who provides it.\",\"examples\":[\"A hosting company\"]},\"region\":{\"type\":\"string\",\"title\":\"Where\",\"description\":\"The region or site.\",\"examples\":[\"Frankfurt\"]},\"capacity\":{\"type\":\"string\",\"title\":\"Capacity\",\"description\":\"Processors, memory, storage, or how it scales.\",\"examples\":[\"4 processors, 8 GB memory, 160 GB disk\"]},\"operatingNotes\":{\"type\":\"string\",\"title\":\"Operating notes\",\"description\":\"What someone needs to know to keep it running.\",\"examples\":[\"Updates are installed on Monday mornings.\"]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "architecture.node",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("04c283e1-ec69-d74a-8445-1b5e3a60ba9c"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "What a kind of user or system may do.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Role\",\"description\":\"What a kind of user or system may do in the product.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\",\"description\",\"permissions\"],\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Name\",\"description\":\"The role\\u0027s name.\",\"examples\":[\"Baker\"]},\"description\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Description\",\"description\":\"What someone in this role is responsible for.\",\"examples\":[\"Bakes the day\\u0027s orders and marks them as ready.\"]},\"permissions\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"resource\":{\"type\":\"string\",\"title\":\"On\",\"description\":\"The entity, screen or operation.\",\"examples\":[\"Order\"],\"minLength\":1},\"actions\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Actions\",\"description\":\"What may be done with it, one per line.\",\"examples\":[[\"see\",\"mark as ready\"]],\"minItems\":1},\"condition\":{\"type\":\"string\",\"title\":\"Only if\",\"description\":\"A limit on which ones, or when.\",\"examples\":[\"Orders for today and tomorrow\"]}},\"required\":[\"resource\",\"actions\"]},\"minItems\":1,\"title\":\"May do\",\"description\":\"What the role allows. Anything not listed is refused.\",\"examples\":[[{\"resource\":\"Order\",\"actions\":[\"see\",\"mark as ready\"]}]]},\"assignment\":{\"type\":\"string\",\"title\":\"Given to\",\"description\":\"Who gets the role, and who decides.\",\"examples\":[\"Kitchen staff; the shop owner assigns it.\"]},\"separationOfDuties\":{\"type\":\"string\",\"title\":\"Must not be combined with\",\"description\":\"Roles or duties one person may not also hold.\",\"examples\":[\"Whoever issues refunds.\"]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "security.role",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("838444a4-034b-1844-a4ab-d9dc60506cfa"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "A planned check that something works.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Test case\",\"description\":\"A planned check that something works, described so anyone can carry it out and get the same answer.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"objective\",\"level\",\"steps\"],\"properties\":{\"objective\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Checks that\",\"description\":\"What the test proves.\",\"examples\":[\"An order cannot be placed for a date less than two days away.\"]},\"level\":{\"type\":\"string\",\"enum\":[\"unit\",\"integration\",\"contract\",\"end-to-end\",\"manual\",\"performance\",\"security\",\"accessibility\",\"usability\"],\"title\":\"Level\",\"description\":\"What sort of test it is.\",\"examples\":[\"end-to-end\"]},\"preconditions\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Before\",\"description\":\"What must be true before it starts, one per line.\",\"examples\":[[\"Today is Monday\",\"Every day has a free slot\"]]},\"steps\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"action\":{\"type\":\"string\",\"title\":\"Do\",\"description\":\"What to do.\",\"examples\":[\"Open the order form\"],\"minLength\":1},\"expected\":{\"type\":\"string\",\"title\":\"Expect\",\"description\":\"What should happen.\",\"examples\":[\"Wednesday is the first date offered\"],\"minLength\":1}},\"required\":[\"action\",\"expected\"]},\"minItems\":1,\"title\":\"Steps\",\"description\":\"What to do, and what should happen.\",\"examples\":[[{\"action\":\"Open the order form\",\"expected\":\"Wednesday is the first date offered\"}]]},\"testData\":{\"type\":\"string\",\"title\":\"Test data\",\"description\":\"The data it needs.\",\"examples\":[\"One cake in the gallery\"]},\"criteriaCovered\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Criteria covered\",\"description\":\"The acceptance criteria it checks, one per line.\",\"examples\":[[\"REQ-ORDER AC-2\"]]},\"automated\":{\"type\":\"boolean\",\"title\":\"Automated\",\"description\":\"Whether it runs without a person.\",\"examples\":[true]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "verification.test-case",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
+                        },
+                        new
+                        {
+                            Id = new Guid("c5f9cfb9-f449-f74a-8220-1f712a00dc93"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Description = "A place the whole product runs for a purpose.",
+                            Document = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Environment\",\"description\":\"A place the whole product runs for a purpose: development, test, staging, production.\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\",\"purpose\"],\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Name\",\"description\":\"The environment\\u0027s name.\",\"examples\":[\"Staging\"]},\"purpose\":{\"type\":\"string\",\"minLength\":1,\"title\":\"Purpose\",\"description\":\"What it is for.\",\"examples\":[\"The shop owner tries each release here before customers see it.\"]},\"url\":{\"type\":\"string\",\"title\":\"Address\",\"description\":\"Where it is reached.\",\"examples\":[\"https://staging.example.com\"]},\"dataPolicy\":{\"type\":\"string\",\"enum\":[\"real\",\"masked\",\"synthetic\"],\"title\":\"Data\",\"description\":\"What data it may hold.\",\"examples\":[\"synthetic\"]},\"accessNotes\":{\"type\":\"string\",\"title\":\"Access\",\"description\":\"Who may use it and how they get in. Never a password or key.\",\"examples\":[\"Staff accounts only; the shop owner invites people.\"]},\"facets\":{\"type\":\"object\",\"additionalProperties\":false,\"title\":\"Facets\",\"description\":\"Facts for weighing this item against others. All optional.\",\"properties\":{\"priority\":{\"type\":\"string\",\"enum\":[\"must\",\"should\",\"could\",\"won\\u0027t\"],\"title\":\"Priority\",\"description\":\"How much it matters for this release: must, should, could, or won\\u0027t (not this time).\",\"examples\":[\"must\"]},\"value\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Value\",\"description\":\"What it is worth to users or the business, compared with other items.\",\"examples\":[\"high\"]},\"effort\":{\"type\":\"string\",\"enum\":[\"XS\",\"S\",\"M\",\"L\",\"XL\"],\"title\":\"Effort\",\"description\":\"Rough size of the work it implies, so it can be weighed against value and rolled up.\",\"examples\":[\"M\"]},\"confidence\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\"],\"title\":\"Confidence\",\"description\":\"How sure the author is. Low confidence is a reason to ask a question or try something small first.\",\"examples\":[\"medium\"]},\"owner\":{\"type\":\"string\",\"title\":\"Owner\",\"description\":\"The person, role or team who answers for it.\",\"examples\":[\"Product owner\"]},\"dueBy\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"Needed by\",\"description\":\"When it is needed, as a date (YYYY-MM-DD).\",\"examples\":[\"2027-03-31\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"title\":\"Tags\",\"description\":\"Short labels for filtering.\",\"examples\":[[\"checkout\",\"mvp\"]]}}}}}",
+                            Namespace = "delivery.environment",
+                            Owner = "platform",
+                            PublishedAt = new DateTimeOffset(new DateTime(2026, 12, 7, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Status = 2,
+                            Version = "1.0"
                         });
                 });
 

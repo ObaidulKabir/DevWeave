@@ -1,25 +1,23 @@
 using System.Text.Json.Nodes;
+using static DevWeave.Domain.Schema.Templates.TemplateCategories;
+using static DevWeave.Domain.Schema.Templates.TemplateParts;
 
 namespace DevWeave.Domain.Schema.Templates;
 
 /// <summary>
-/// The platform's templates for the canonical Knowledge types, version 1.1. Each keeps every field its 1.0 schema had,
-/// with the same rules, and adds help, examples, optional fields and the shared facets. Typical relations name only
-/// relation types that exist today, with endpoints those types accept.
+/// The platform's templates: one per canonical Knowledge type. Typical relations name only relation types that exist
+/// today, with endpoints those types accept.
 /// </summary>
 public static class KnowledgeTemplates
 {
+    /// <summary>The version that gave the types that existed before templates theirs.</summary>
     public const string Version = "1.1";
 
-    private const string Strategy = "Strategy and scope";
-    private const string Decisions = "Decisions";
-    private const string Requirements = "Requirements";
-    private const string Experience = "Experience";
-    private const string Architecture = "Architecture and data";
-    private const string Quality = "Quality and verification";
-    private const string Delivery = "Delivery and operations";
-
-    public static IReadOnlyList<KnowledgeTemplate> All { get; } =
+    /// <summary>
+    /// Types that had a 1.0 schema before templates existed. Each keeps every field of that schema, with the same rules,
+    /// and adds help, examples, optional fields and the shared facets.
+    /// </summary>
+    public static IReadOnlyList<KnowledgeTemplate> Enriched { get; } =
     [
         new("strategy.goal", Version, "Goal", Strategy, "GOAL",
             "An outcome the product must achieve, stated so you can tell whether it was achieved.",
@@ -268,7 +266,7 @@ public static class KnowledgeTemplates
 
         new("architecture.component", Version, "Component", Architecture, "CMP",
             "A part of the product that runs or ships: an app, a service, a function, a worker, a library, firmware.",
-            "A system someone else runs that you only call: describe its contract as an interface.",
+            "A system someone else runs that you only call (use an external system), or the place data lives (use a data store).",
             [
                 F("name", "Name", "The component's name, as people call it.", TemplateInput.Text, "Order service", required: true),
                 F("responsibility", "Responsibility", "What it is responsible for, and what it is not.", TemplateInput.LongText,
@@ -489,12 +487,10 @@ public static class KnowledgeTemplates
             """),
     ];
 
+    /// <summary>Every template, by category, the existing types of a category before its newer ones.</summary>
+    public static IReadOnlyList<KnowledgeTemplate> All { get; } =
+        Enriched.Concat(CoreKnowledgeTemplates.All).OrderBy(template => TemplateCategories.OrderOf(template.Category)).ToArray();
+
     public static KnowledgeTemplate? Find(string typeId) =>
         All.FirstOrDefault(template => string.Equals(template.TypeId, typeId, StringComparison.Ordinal));
-
-    private static TemplateField F(string name, string label, string help, TemplateInput input, JsonNode? example = null,
-        bool required = false, IReadOnlyList<string>? choices = null, IReadOnlyList<TemplateField>? columns = null) =>
-        new(name, label, help, input, example, required, choices, columns);
-
-    private static JsonArray A(params string[] values) => new(values.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray());
 }

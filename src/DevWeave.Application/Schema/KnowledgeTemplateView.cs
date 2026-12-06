@@ -51,6 +51,15 @@ public static class KnowledgeTemplateView
         ?? throw new NotFoundException(
             $"No template for '{typeId}'. Templates exist for: {string.Join(", ", KnowledgeTemplates.All.Select(t => t.TypeId))}.");
 
+    /// <summary>
+    /// The template that describes this schema's type, or null when there is none. A type an installation registered
+    /// itself is not described by a platform template of the same name.
+    /// </summary>
+    public static KnowledgeTemplate? For(SchemaDefinition schema) =>
+        schema.Id == CanonicalKnowledgeCatalogue.StableSchemaId(schema.Namespace, schema.Version)
+            ? KnowledgeTemplates.Find(schema.Namespace)
+            : null;
+
     /// <summary>Whether <paramref name="version"/> is the newest active version among <paramref name="versions"/> of one type.</summary>
     public static bool IsLatest(string version, IEnumerable<string> versions) =>
         versions.All(other => CanonicalKnowledgeCatalogue.CompareVersions(version, other) >= 0);

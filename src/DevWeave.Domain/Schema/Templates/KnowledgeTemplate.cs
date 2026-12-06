@@ -13,6 +13,7 @@ public enum TemplateInput
     List,
     Table,
     Group,
+    YesNo,
 }
 
 /// <summary>

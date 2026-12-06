@@ -57,7 +57,7 @@ collections:
 | --- | --- |
 | `list_channels` | `{ "channels": [ { "id", "type", "channelType", ... } ] }` |
 | `list_messages` / `read_messages_after_cursor` | `{ "messages": [ ... ], "nextCursor" }` |
-| `list_schemas` | `{ "schemas": [ { typeId, schemaVersion, isLatest, isCanonical, storageKind, contentSchema, exampleContent } ], "knowledgeTypes": [ { typeId, name, category, useFor, latestSchemaVersion, hasTemplate } ] }` — prefer canonical ids such as `requirements.functional` / `requirements.nonfunctional`; legacy `plan.*` remains valid |
+| `list_schemas` | `{ "schemas": [ { typeId, schemaVersion, isLatest, isCanonical, storageKind, exampleContent, template, contentSchema } ], "knowledgeTypes": [ { typeId, name, category, useFor, latestSchemaVersion, hasTemplate } ] }` — prefer canonical ids such as `requirements.functional` / `requirements.nonfunctional`; legacy `plan.*` remains valid. A type with a template has `template` (its resource URI) and no `contentSchema`: read the schema with `get_template`. A type without one carries its `contentSchema` here |
 | `list_relation_types` | `{ "relationTypes": [ { "code", "name", "phrase", "inversePhrase", "allowedSourceTypeIds", "allowedTargetTypeIds", ... } ] }` |
 | `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl" } ] }` |
 | `list_work_items` | `{ "workItems": [ { "id", "key", "plannedState", "reportedState", "verificationState", "approvalState", "version", ... } ] }` |

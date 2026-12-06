@@ -15,17 +15,90 @@ public sealed class KnowledgeTemplatesTests
         return data;
     }
 
+    /// <summary>Types that had a 1.0 schema before templates; their template is version 1.1.</summary>
+    public static TheoryData<string> EnrichedTypeIds()
+    {
+        var data = new TheoryData<string>();
+        foreach (var template in KnowledgeTemplates.Enriched)
+            data.Add(template.TypeId);
+        return data;
+    }
+
+    /// <summary>Types that start with a template, at version 1.0.</summary>
+    public static TheoryData<string> CoreTypeIds()
+    {
+        var data = new TheoryData<string>();
+        foreach (var template in KnowledgeTemplates.All.Except(KnowledgeTemplates.Enriched))
+            data.Add(template.TypeId);
+        return data;
+    }
+
     [Fact]
-    public void Every_canonical_knowledge_type_with_a_schema_has_a_template()
+    public void Every_canonical_knowledge_type_has_a_template()
     {
         Assert.Equal(
-            CanonicalKnowledgeCatalogue.SchemaDocuments.Keys.Order(StringComparer.Ordinal),
+            CanonicalKnowledgeCatalogue.Types.Where(type => type.AllowsKnowledgeEnvelope).Select(type => type.TypeId).Order(StringComparer.Ordinal),
             KnowledgeTemplates.All.Select(template => template.TypeId).Order(StringComparer.Ordinal));
-        Assert.All(KnowledgeTemplates.All, template => Assert.Equal("1.1", template.Version));
+
+        Assert.Equal(
+            CanonicalKnowledgeCatalogue.SchemaDocuments.Keys.Order(StringComparer.Ordinal),
+            KnowledgeTemplates.Enriched.Select(template => template.TypeId).Order(StringComparer.Ordinal));
+        Assert.All(KnowledgeTemplates.Enriched, template => Assert.Equal("1.1", template.Version));
+
+        var core = KnowledgeTemplates.All.Except(KnowledgeTemplates.Enriched).ToList();
+        Assert.Equal(16, core.Count);
+        Assert.All(core, template => Assert.Equal("1.0", template.Version));
+    }
+
+    [Fact]
+    public void Key_prefixes_tell_the_types_apart_and_templates_are_grouped_by_category()
+    {
+        Assert.Equal(KnowledgeTemplates.All.Count, KnowledgeTemplates.All.Select(template => template.KeyPrefix).Distinct(StringComparer.Ordinal).Count());
+
+        // Each category appears once, as one run, so pickers and agents read related types together.
+        var runs = KnowledgeTemplates.All.Select(template => template.Category).Aggregate(new List<string>(), (seen, category) =>
+        {
+            if (seen.Count == 0 || seen[^1] != category)
+                seen.Add(category);
+            return seen;
+        });
+        Assert.Equal(runs.Distinct(StringComparer.Ordinal), runs);
     }
 
     [Theory]
-    [MemberData(nameof(TemplatedTypeIds))]
+    [MemberData(nameof(CoreTypeIds))]
+    public void A_core_types_schema_is_its_template_and_its_required_fields_may_not_be_blank(string typeId)
+    {
+        var template = KnowledgeTemplates.Find(typeId)!;
+        var schema = JsonNode.Parse(CanonicalKnowledgeCatalogue.TemplateSchemaDocuments[typeId])!.AsObject();
+
+        Assert.False(schema["additionalProperties"]!.GetValue<bool>());
+        Assert.Equal(
+            template.Fields.Where(field => field.Required).Select(field => field.Name),
+            schema["required"]!.AsArray().Select(node => node!.GetValue<string>()));
+        Assert.NotEmpty(schema["required"]!.AsArray());
+
+        var properties = schema["properties"]!.AsObject();
+        Assert.Equal(
+            template.Fields.Select(field => field.Name).Append(KnowledgeFacets.PropertyName),
+            properties.Select(property => property.Key));
+        Assert.All(template.Fields, field => AssertNotBlank($"{typeId}.{field.Name}", field, properties[field.Name]!.AsObject()));
+        Assert.All(template.Fields, field => AssertDescribed(typeId, field));
+    }
+
+    private static void AssertNotBlank(string path, TemplateField field, JsonObject schema)
+    {
+        if (field.Required && field.Input is TemplateInput.Text or TemplateInput.LongText)
+            Assert.True(schema["minLength"]?.GetValue<int>() == 1, $"{path} may be empty text");
+        if (field.Required && field.Input is TemplateInput.List or TemplateInput.Table)
+            Assert.True(schema["minItems"]?.GetValue<int>() == 1, $"{path} may be an empty list");
+        var columns = (field.Input == TemplateInput.Table ? schema["items"] : schema)!["properties"] as JsonObject;
+        foreach (var column in field.Columns ?? [])
+            AssertNotBlank($"{path}.{column.Name}", column, columns![column.Name]!.AsObject());
+    }
+
+    [Theory]
+    [MemberData(nameof(EnrichedTypeIds))]
     public void Version_1_1_keeps_every_1_0_field_with_exactly_the_same_rules(string typeId)
     {
         var before = JsonNode.Parse(CanonicalKnowledgeCatalogue.SchemaDocuments[typeId])!.AsObject();
@@ -47,7 +120,7 @@ public sealed class KnowledgeTemplatesTests
     }
 
     [Theory]
-    [MemberData(nameof(TemplatedTypeIds))]
+    [MemberData(nameof(EnrichedTypeIds))]
     public void Every_field_is_described_and_only_the_1_0_required_fields_are_required(string typeId)
     {
         var template = KnowledgeTemplates.Find(typeId)!;
@@ -113,7 +186,8 @@ public sealed class KnowledgeTemplatesTests
         }
 
         var published = CanonicalKnowledgeCatalogue.PublishedSchemas().ToList();
-        Assert.Equal(CanonicalKnowledgeCatalogue.SchemaDocuments.Count * 2, published.Count);
+        var core = KnowledgeTemplates.All.Count - KnowledgeTemplates.Enriched.Count;
+        Assert.Equal(CanonicalKnowledgeCatalogue.SchemaDocuments.Count * 2 + core, published.Count);
         Assert.Equal(published.Count, published.Select(schema => schema.Id).Distinct().Count());
         Assert.Equal(published.Count, published.Select(schema => (schema.Namespace, schema.Version)).Distinct().Count());
         Assert.All(published, schema => Assert.True(schema.IsActive));

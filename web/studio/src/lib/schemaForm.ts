@@ -11,7 +11,7 @@ export interface TemplateFieldView {
   name: string;
   label: string;
   help: string;
-  input: 'text' | 'longText' | 'number' | 'date' | 'choice' | 'list' | 'table' | 'group';
+  input: 'text' | 'longText' | 'number' | 'date' | 'choice' | 'list' | 'table' | 'group' | 'yesNo';
   required: boolean;
   example?: unknown;
   choices?: string[] | null;

@@ -465,7 +465,7 @@ public sealed class McpServer
                             schemaVersion = StringProp("Must match list_schemas.schemaVersion. Use the version marked isLatest."),
                             classification = StringProp("Public, Internal, Confidential, or Restricted. Must not exceed the agent grant ceiling."),
                             representationKind = StringProp("Text, StructuredData, Diagram, Chart, Document, Media, or ExternalReference. SourceCode is refused."),
-                            content = StringProp("Item body as a JSON-encoded string that conforms to the type's list_schemas.contentSchema (see exampleContent and the template's example), for example \"{\\\"statement\\\":\\\"...\\\"}\". May include an optional facets object (priority, value, effort, confidence, owner, dueBy, tags) when the schema has one. Plain prose is rejected. Not source code or secrets. Max 100000 characters."),
+                            content = StringProp("Item body as a JSON-encoded string that conforms to the type's schema (get_template.contentSchema, or list_schemas.contentSchema for a type without a template; see exampleContent), for example \"{\\\"statement\\\":\\\"...\\\"}\". May include an optional facets object (priority, value, effort, confidence, owner, dueBy, tags) when the schema has one. Plain prose is rejected. Not source code or secrets. Max 100000 characters."),
                             reason = StringProp("Why this item belongs in the initial plan."),
                             description = StringProp("Optional longer summary."),
                         },
@@ -551,7 +551,7 @@ public sealed class McpServer
                 baseCommitSha = StringProp("7-40 character hex SHA."),
             },
             ["provider", "repositoryId", "targetBranch", "baseCommitSha"]),
-        NamedTool("list_schemas", "List active published Knowledge schemas plus catalogue metadata (name, category, useFor, isCanonical, storageKind). Each type may have several active versions: create new items with the schema marked isLatest, and call get_template for that type's fields, guidance, checklist and a worked example. An item keeps the version it was created with. Prefer canonical typeIds such as requirements.functional / requirements.nonfunctional for new plans; legacy plan.* schemas remain valid. Call before propose_initial_plan and copy typeId (namespace) and schemaVersion. Each schema carries contentSchema (the JSON Schema its content must satisfy) and exampleContent (a valid starting document); knowledge content is the JSON-encoded string of an object that conforms to contentSchema, not free text. Aggregate-mapped catalogue concepts (planning.work-item, execution.activity-report, verification.result) are not Knowledge schemas.",
+        NamedTool("list_schemas", "List active published Knowledge schemas plus catalogue metadata (name, category, useFor, isCanonical, storageKind). Each type may have several active versions: create new items with the schema marked isLatest, and call get_template for that type's fields, guidance, checklist and a worked example. An item keeps the version it was created with. Prefer canonical typeIds such as requirements.functional / requirements.nonfunctional for new plans; legacy plan.* schemas remain valid. Call before propose_initial_plan and copy typeId (namespace) and schemaVersion. Each schema carries exampleContent (a valid starting document). A type with a template names it in template: call get_template for its JSON Schema and guidance. A type without one carries contentSchema here. Knowledge content is the JSON-encoded string of an object that conforms to that schema, not free text. Aggregate-mapped catalogue concepts (planning.work-item, execution.activity-report, verification.result) are not Knowledge schemas.",
             new { }, Array.Empty<string>()),
         NamedTool("get_template", "Read the template for a Knowledge type: what it is for and not for, each field with a label, help, example and whether it is required, the shared facets (priority, value, effort, confidence, owner, dueBy, tags), a quality checklist, the relations it usually has, what makes it ready to decide and ready to build, a complete worked example, and the JSON Schema for new items. Use it to choose the right type and to write an item a person can approve without asking what you meant.",
             new { typeId = StringProp() }, new[] { "typeId" }),
@@ -795,7 +795,7 @@ public sealed class McpServer
                 .Select(schema =>
                 {
                     types.TryGetValue(schema.Namespace, out var type);
-                    var template = KnowledgeTemplates.Find(schema.Namespace);
+                    var template = KnowledgeTemplateView.For(schema);
                     return new
                     {
                         id = schema.Id.Value,
@@ -805,7 +805,9 @@ public sealed class McpServer
                         schema.Description,
                         isCanonical = type?.IsCanonical ?? false,
                         storageKind = type?.StorageKind.ToString() ?? KnowledgeStorageKind.KnowledgeEnvelope.ToString(),
-                        contentSchema = SchemaExampleBuilder.ParseSchema(schema.Document),
+                        // A templated type's schema is long and get_template returns it, so only the others carry theirs here.
+                        template = template is null ? null : McpCatalogue.TemplateUriPrefix + template.TypeId,
+                        contentSchema = template is null ? SchemaExampleBuilder.ParseSchema(schema.Document) : null,
                         exampleContent = template is not null && template.Version == schema.Version
                             ? template.Example
                             : SchemaExampleBuilder.BuildExampleContent(schema.Document),

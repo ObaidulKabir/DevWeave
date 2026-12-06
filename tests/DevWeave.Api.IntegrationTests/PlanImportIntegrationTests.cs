@@ -1455,13 +1455,17 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         var latest = functional.Single(s => s.GetProperty("schemaVersion").GetString() == "1.1");
         Assert.True(latest.GetProperty("isLatest").GetBoolean());
         Assert.Contains("errorCases", latest.GetProperty("exampleContent").GetString(), StringComparison.Ordinal);
+
+        // The listing stays readable: a templated type points to its template instead of repeating its long schema.
+        Assert.Equal("devweave://templates/requirements.functional", latest.GetProperty("template").GetString());
+        Assert.Equal(JsonValueKind.Null, latest.GetProperty("contentSchema").ValueKind);
         var type = listed.GetProperty("knowledgeTypes").EnumerateArray().Single(t => t.GetProperty("typeId").GetString() == "requirements.functional");
         Assert.Equal("Functional requirement", type.GetProperty("name").GetString());
         Assert.Equal("1.1", type.GetProperty("latestSchemaVersion").GetString());
 
         // Studio reads the same templates over REST, and discovery marks the version to offer.
         using var all = await ReadOkAsync<JsonDocument>(await owner.GetAsync("/schemas/templates"), HttpStatusCode.OK);
-        Assert.Equal(CanonicalKnowledgeCatalogue.SchemaDocuments.Count, all.RootElement.GetArrayLength());
+        Assert.Equal(KnowledgeTemplates.All.Count, all.RootElement.GetArrayLength());
         using (var one = await owner.GetAsync("/schemas/templates/requirements.functional"))
             Assert.Equal(HttpStatusCode.OK, one.StatusCode);
         using (var none = await owner.GetAsync("/schemas/templates/no.such.type"))
@@ -1484,6 +1488,50 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         using (var good = await owner.PostAsJsonAsync($"/tenants/{tenant}/knowledge/{itemId}/revisions",
                    new AddRevisionRequest(0, "1.1", example, seed.Owner.Id.Value, "First draft", null, null), JsonOptions))
             Assert.Equal(HttpStatusCode.Created, good.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_agent_describes_an_application_with_every_core_type_and_the_owner_approves_it()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var url = McpUrl(seed);
+        var s = Guid.NewGuid().ToString("N")[..6];
+
+        // Each item is its template's worked example, under the version list_schemas marks as the one to use.
+        var core = KnowledgeTemplates.All.Except(KnowledgeTemplates.Enriched).ToList();
+        using var schemas = await CallToolAsync(agent, url, 1, new { name = "list_schemas", arguments = new { } });
+        var latest = McpJson.Payload(schemas.RootElement).GetProperty("schemas").EnumerateArray()
+            .Where(schema => schema.GetProperty("isLatest").GetBoolean())
+            .ToDictionary(schema => schema.GetProperty("typeId").GetString()!, schema => schema.GetProperty("schemaVersion").GetString()!);
+        Assert.All(core, template => Assert.Equal(template.Version, latest[template.TypeId]));
+
+        using var plan = await CallToolAsync(agent, url, 2, new
+        {
+            name = "propose_initial_plan",
+            arguments = new
+            {
+                idempotencyKey = $"core-types-{s}",
+                requireEmptyProject = true,
+                knowledge = core.Select(template => new
+                {
+                    @ref = template.KeyPrefix, key = $"{template.KeyPrefix}-{s}", title = template.Name, typeId = template.TypeId,
+                    schemaVersion = template.Version, classification = "Internal", representationKind = "StructuredData",
+                    content = template.Example.Trim(), reason = "Describe the cake shop",
+                }).ToArray(),
+                outline = core.Select((template, index) => new
+                {
+                    itemRef = template.KeyPrefix, parentRef = template.KeyPrefix == "VIS" ? null : "VIS", position = index,
+                }).ToArray(),
+            },
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        var items = await db.KnowledgeItems.Where(item => item.ProjectId == seed.Project.Id).ToListAsync();
+        Assert.Equal(core.Select(template => template.TypeId).Order(StringComparer.Ordinal), items.Select(item => item.TypeId).Order(StringComparer.Ordinal));
+        Assert.All(items, item => Assert.NotNull(item.CurrentRevisionId));
     }
 
     [Fact]

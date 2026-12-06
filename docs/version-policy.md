@@ -68,7 +68,7 @@ Where it comes from:
 | --- | --- |
 | `dotnet build` / `dotnet run` | `Directory.Build.props` reads `VERSION` and counts commits with git |
 | Studio dev server and `npm run build` | `web/studio/build-info.mjs` does the same |
-| Production deploy | `.github/workflows/ci.yml` computes `DEVWEAVE_VERSION` and `BUILD_COMMIT` in the server's checkout; `docker compose` passes both into every image |
+| Production deploy | `.github/workflows/ci.yml` computes `DEVWEAVE_VERSION` and `BUILD_COMMIT` when it builds the images; `docker compose` passes both into every image, and the version is the image's tag (`docs/ops/deploy.md`) |
 | Local `docker compose --build` | Set `DEVWEAVE_VERSION` and `BUILD_COMMIT` first (commands in the header of `docker-compose.yml`) |
 
 Where it is shown: the landing page footer (no sign-in needed), the build

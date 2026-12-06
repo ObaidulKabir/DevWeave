@@ -9,7 +9,8 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a pull request replaces its run. On main a run may be deploying, so the next one waits for it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend:
@@ -80,14 +81,59 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # The three images are built here, never on the production server: compiling there starved the running site.
+  # Pull requests build them too, so a broken Dockerfile shows up before it is merged; only main publishes them.
+  images:
+    name: Images (build)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      REGISTRY: ghcr.io/obaidulkabir
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The version counts the commits on main (docs/version-policy.md), so the whole history is needed.
+          fetch-depth: 0
+
+      - name: Work out the version
+        id: version
+        run: |
+          version="$(tr -d '[:space:]' < VERSION).$(git rev-list --count --first-parent HEAD)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "DEVWEAVE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD_COMMIT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          echo "DevWeave $version"
+
+      - name: Build
+        run: docker compose -f docker-compose.yml --profile app build api workers studio
+
+      - name: Publish
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for service in api workers studio; do
+            docker tag "devweave-$service" "$REGISTRY/devweave-$service:$DEVWEAVE_VERSION"
+            docker push "$REGISTRY/devweave-$service:$DEVWEAVE_VERSION"
+          done
+
   # ─── Deploy to Production ────────────────────────────────────────
   # Only on pushes to main — never on pull_request (avoids deploying feature branches).
   deploy:
     name: Deploy to production
     runs-on: ubuntu-latest
     environment: production
-    needs: [backend, frontend]
+    needs: [backend, frontend, images]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
 
     steps:
       - name: Update Code on Server
@@ -102,54 +148,25 @@ jobs:
             cd  ${{ secrets.APP_PATH }}
             git fetch -p
             git checkout ${{ github.ref_name }}
-            git reset --hard origin/${{ github.ref_name }}
+            git reset --hard ${{ github.sha }}
 
-      - name: Build and Deploy Containers
+      - name: Start the New Version
         uses: appleboy/ssh-action@b0a8f324e192469585a608d1f586061cf28a6571
+        env:
+          DEVWEAVE_VERSION: ${{ needs.images.outputs.version }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
           port: 22
-          command_timeout: 40m
+          command_timeout: 15m
+          envs: DEVWEAVE_VERSION,GHCR_USER,GHCR_TOKEN
           script: |
             set -euo pipefail
             cd  ${{ secrets.APP_PATH }}
-            echo "Disk before cleanup:"
-            df -h /
-            docker system df || true
-            # The publish step fails with "No space left on device" when old images and
-            # build cache are still on the host. Remove those before building. Do not
-            # prune volumes: Postgres and object storage data live there.
-            docker container prune -f || true
-            docker image prune -af || true
-            docker buildx prune -af || true
-            docker builder prune -af || true
-            echo "Disk after cleanup:"
-            df -h /
-            # One DevWeave version per build (docs/version-policy.md): MAJOR.MINOR from VERSION plus the number of
-            # commits on main's first-parent line, so every merge to main raises it and the same commit always gets
-            # the same number. docker compose passes it and the commit into every image.
-            if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then git fetch --unshallow; fi
-            export BUILD_COMMIT="$(git rev-parse --short HEAD)"
-            export DEVWEAVE_VERSION="$(tr -d '[:space:]' < VERSION).$(git rev-list --count --first-parent HEAD)"
-            echo "Building DevWeave ${DEVWEAVE_VERSION} (${BUILD_COMMIT})"
-            # One service at a time. Publishing api and workers together filled the disk.
-            docker compose -f docker-compose.yml --profile=app build api
-            docker compose -f docker-compose.yml --profile=app build workers
-            docker compose -f docker-compose.yml --profile=app build studio
-            docker compose -f docker-compose.yml --profile=app up -d --no-build
-            docker image prune -f || true
-            # Probe over the compose network: the host API port may not be published.
-            # Studio (nginx) ships wget; the API applies migrations before listening.
-            for attempt in $(seq 1 36); do
-              if docker compose -f docker-compose.yml exec -T studio \
-                wget -qO- http://api:8080/health/ready >/dev/null 2>&1; then
-                exit 0
-              fi
-              sleep 5
-            done
-            echo "API did not become ready after migrate/startup" >&2
-            docker compose -f docker-compose.yml ps >&2 || true
-            docker compose -f docker-compose.yml logs --tail=160 api object-storage >&2 || true
-            exit 1
+            # This job's own token, which GitHub revokes when the job ends; signed out again either way.
+            trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            bash scripts/ops/deploy-version.sh "$DEVWEAVE_VERSION"

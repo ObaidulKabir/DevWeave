@@ -9,6 +9,8 @@ ARG BUILD_COMMIT=unknown
 RUN dotnet publish src/DevWeave.Workers/DevWeave.Workers.csproj -c Release -o /app --no-self-contained     "-p:DevWeaveVersion=${DEVWEAVE_VERSION}" "-p:SourceRevisionId=${BUILD_COMMIT}"
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0 AS final
+# Links this package to the repository so the workflow token is allowed to push it.
+LABEL org.opencontainers.image.source="https://github.com/ObaidulKabir/DevWeave"
 WORKDIR /app
 COPY --from=build /app .
 USER $APP_UID

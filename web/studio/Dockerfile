@@ -16,6 +16,8 @@ ENV VITE_DEVWEAVE_VERSION=$VITE_DEVWEAVE_VERSION
 RUN npm run build
 
 FROM nginx:1.27-alpine
+# Links this package to the repository so the workflow token is allowed to push it.
+LABEL org.opencontainers.image.source="https://github.com/ObaidulKabir/DevWeave"
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

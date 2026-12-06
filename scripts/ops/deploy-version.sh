@@ -6,7 +6,7 @@
 set -euo pipefail
 
 version="${1:?usage: deploy-version.sh <version, for example 1.4.85>}"
-registry="${DEVWEAVE_REGISTRY:-ghcr.io/obaidulkabir}"
+registry="${DEVWEAVE_REGISTRY:-ghcr.io/obaidulkabir/devweave}"
 services="api workers studio"
 compose="docker compose -f docker-compose.yml --profile app"
 
@@ -15,12 +15,12 @@ df -h /
 
 # Fetch everything first. If a download fails, the running version has not been touched.
 for service in $services; do
-  docker pull "$registry/devweave-$service:$version"
+  docker pull "$registry/$service:$version"
 done
 
 # The names docker compose gives these services, so a plain "docker compose up -d" later starts this version too.
 for service in $services; do
-  docker tag "$registry/devweave-$service:$version" "devweave-$service:latest"
+  docker tag "$registry/$service:$version" "devweave-$service:latest"
 done
 $compose up -d --no-build
 

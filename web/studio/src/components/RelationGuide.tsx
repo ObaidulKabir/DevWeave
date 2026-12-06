@@ -56,6 +56,7 @@ export function RelationGuide() {
                 <dd className="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">
                   {type.meaning ? `${type.meaning} ` : ''}
                   {endpointRule(type, names)}
+                  {type.details?.length ? ` It can also say: ${type.details.map((field) => field.label.toLowerCase()).join(', ')}.` : ''}
                 </dd>
               </div>
             ))}

@@ -958,6 +958,12 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
             relation => relation.GetProperty("code").GetString() == "satisfies");
         Assert.Equal("is satisfied by", satisfies.GetProperty("inversePhrase").GetString());
         Assert.Contains("meets a requirement", satisfies.GetProperty("meaning").GetString(), StringComparison.Ordinal);
+        Assert.Empty(satisfies.GetProperty("details").EnumerateArray());
+        var uses = Assert.Single(
+            McpJson.Payload(relations.RootElement).GetProperty("relationTypes").EnumerateArray(),
+            relation => relation.GetProperty("code").GetString() == "uses");
+        var mode = Assert.Single(uses.GetProperty("details").EnumerateArray(), field => field.GetProperty("name").GetString() == "mode");
+        Assert.Equal(["sync", "async"], mode.GetProperty("choices").EnumerateArray().Select(choice => choice.GetString()!));
 
         // Relations kept only for existing designs are not offered to agents.
         var offered = McpJson.Payload(relations.RootElement).GetProperty("relationTypes").EnumerateArray().Select(relation => relation.GetProperty("code").GetString()).ToArray();
@@ -1253,6 +1259,213 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
     }
 
+    /// <summary>A project whose plan holds a decision and the requirement under it, with one relation from the first to the second.</summary>
+    private async Task<(Guid Decision, Guid Requirement)> SeedRelatedItemsAsync(Seed seed, HttpClient agent, string relation)
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        using var plan = await CallToolAsync(agent, McpUrl(seed), 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = DesignGraph(
+                suffix,
+                new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+                """{"context":"Checkout","decision":"Use the ledger"}""",
+                """{"description":"Checkout","acceptanceCriteria":[{"id":"AC-1","statement":"The buyer can pay"}]}""",
+                relation),
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        var byKey = await db.KnowledgeItems.Where(i => i.ProjectId == seed.Project.Id).ToDictionaryAsync(i => i.Key, i => i.Id.Value);
+        return (byKey[$"ADR-{suffix}"], byKey[$"FR-{suffix}"]);
+    }
+
+    [Fact]
+    public async Task An_agent_proposes_relations_and_corrections_and_the_design_changes_when_a_person_accepts()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+        var (decision, requirement) = await SeedRelatedItemsAsync(seed, agent, "satisfies");
+        var basePath = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan/relation-proposals";
+
+        using var before = await CallToolAsync(agent, url, 2, new { name = "list_relations", arguments = new { itemId = requirement } });
+        var recorded = Assert.Single(McpJson.Payload(before.RootElement).GetProperty("relations").EnumerateArray());
+        Assert.Equal("Checkout decision satisfies Checkout", recorded.GetProperty("reads").GetString());
+
+        using var proposed = await CallToolAsync(agent, url, 3, new
+        {
+            name = "propose_relations",
+            arguments = new
+            {
+                relations = new object[]
+                {
+                    new
+                    {
+                        sourceItemId = requirement, targetItemId = decision, relationTypeCode = "depends_on",
+                        rationale = "Checkout cannot take money before the ledger is chosen.", details = new { strength = "blocks" },
+                    },
+                },
+            },
+        });
+        var filed = Assert.Single(McpJson.Payload(proposed.RootElement).GetProperty("proposals").EnumerateArray());
+        Assert.Equal("Checkout depends on Checkout decision", filed.GetProperty("reads").GetString());
+        Assert.Equal("Proposed", filed.GetProperty("status").GetString());
+
+        // Nothing is recorded yet, and the same relation is not filed twice.
+        using (var held = await CallToolAsync(agent, url, 4, new { name = "list_relations", arguments = new { relationTypeCode = "depends_on" } }))
+        {
+            Assert.Empty(McpJson.Payload(held.RootElement).GetProperty("relations").EnumerateArray());
+            Assert.Single(McpJson.Payload(held.RootElement).GetProperty("yourProposals").EnumerateArray());
+        }
+        object One(Guid source, Guid target, string code, object? details = null, Guid? replaces = null) => new
+        {
+            relations = new[] { new { sourceItemId = source, targetItemId = target, relationTypeCode = code, rationale = "Because.", details, replacesRelationshipId = replaces } },
+        };
+        await AssertRefusedAsync(agent, url, 5, One(requirement, decision, "depends_on"), -32009, "conflict", "already proposed", "propose_relations");
+
+        // The owner reads it with its details, and accepting records it with the agent's reason.
+        using (var listed = await owner.GetAsync(basePath))
+        {
+            using var list = await ReadOkAsync<JsonDocument>(listed, HttpStatusCode.OK);
+            var waiting = Assert.Single(list.RootElement.EnumerateArray());
+            Assert.Equal("blocks", waiting.GetProperty("details").GetProperty("strength").GetString());
+            Assert.Equal(JsonValueKind.Null, waiting.GetProperty("replaces").ValueKind);
+        }
+        Guid relationshipId;
+        using (var accepted = await owner.PostAsJsonAsync($"{basePath}/{filed.GetProperty("id").GetGuid()}/decide", new { accept = true, note = "Agreed" }, JsonOptions))
+        {
+            using var body = await ReadOkAsync<JsonDocument>(accepted, HttpStatusCode.OK);
+            relationshipId = body.RootElement.GetProperty("relationshipId").GetGuid();
+        }
+        using (var again = await owner.PostAsJsonAsync($"{basePath}/{filed.GetProperty("id").GetGuid()}/decide", new { accept = true }, JsonOptions))
+            Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+
+        // The agent reads the outcome, and can only propose the same two items again as a correction.
+        using (var after = await CallToolAsync(agent, url, 6, new { name = "list_relations", arguments = new { relationTypeCode = "depends_on" } }))
+        {
+            var relation = Assert.Single(McpJson.Payload(after.RootElement).GetProperty("relations").EnumerateArray());
+            Assert.Equal(relationshipId, relation.GetProperty("id").GetGuid());
+            Assert.Equal("blocks", relation.GetProperty("details").GetProperty("strength").GetString());
+            Assert.Equal("Checkout cannot take money before the ledger is chosen.", relation.GetProperty("rationale").GetString());
+            var own = Assert.Single(McpJson.Payload(after.RootElement).GetProperty("yourProposals").EnumerateArray());
+            Assert.Equal("Accepted", own.GetProperty("status").GetString());
+            Assert.Equal("Agreed", own.GetProperty("decisionNote").GetString());
+        }
+        await AssertRefusedAsync(agent, url, 7, One(requirement, decision, "depends_on"), -32009, "conflict", relationshipId.ToString(), "propose_relations");
+
+        using var correction = await CallToolAsync(agent, url, 8, new
+        {
+            name = "propose_relations",
+            arguments = One(requirement, decision, "depends_on", new { strength = "needs" }, relationshipId),
+        });
+        var change = Assert.Single(McpJson.Payload(correction.RootElement).GetProperty("proposals").EnumerateArray());
+        Assert.Equal("blocks", change.GetProperty("replaces").GetProperty("details").GetProperty("strength").GetString());
+        using (var accepted = await owner.PostAsJsonAsync($"{basePath}/{change.GetProperty("id").GetGuid()}/decide", new { accept = true }, JsonOptions))
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+
+        using var scope = _factory.Services.CreateScope();
+        var edges = await scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>().Relationships
+            .Where(r => r.ProjectId == seed.Project.Id && r.RelationTypeCode == "depends_on").ToListAsync();
+        Assert.Equal(2, edges.Count);
+        Assert.Equal(relationshipId, Assert.Single(edges, r => r.Status == RelationshipStatus.Revoked).Id.Value);
+        Assert.Contains("needs", Assert.Single(edges, r => r.Status == RelationshipStatus.Active).Details);
+    }
+
+    [Fact]
+    public async Task Proposed_relations_are_filed_together_or_not_at_all_and_a_rejection_reaches_the_agent()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+        var (decision, requirement) = await SeedRelatedItemsAsync(seed, agent, "satisfies");
+        var basePath = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan/relation-proposals";
+        object Relation(Guid source, Guid target, string code, object? details = null, string rationale = "Because.") =>
+            new { sourceItemId = source, targetItemId = target, relationTypeCode = code, rationale, details };
+        var good = Relation(requirement, decision, "depends_on");
+
+        Task RefusedAsync(int id, int code, string kind, string message, params object[] relations) =>
+            AssertRefusedAsync(agent, url, id, new { relations }, code, kind, message, "propose_relations");
+
+        await RefusedAsync(2, -32602, "invalid", "between 1 and 50");
+        await RefusedAsync(3, -32602, "invalid", "relations[1]: Relation type 'implements' does not allow", good, Relation(decision, requirement, "implements"));
+        await RefusedAsync(4, -32602, "invalid", "satisfies", good, Relation(decision, requirement, "implements"));
+        await RefusedAsync(5, -32602, "invalid", "relations[1].details.strength: Must be one of: blocks, needs, prefers.", Relation(decision, requirement, "references"),
+            Relation(requirement, decision, "depends_on", new { strength = "very" }));
+        await RefusedAsync(6, -32602, "invalid", "rationale", Relation(requirement, decision, "depends_on", rationale: " "));
+        await RefusedAsync(7, -32004, "not-found", "Target item", Relation(requirement, Guid.NewGuid(), "depends_on"));
+        await RefusedAsync(8, -32602, "invalid", "to itself", Relation(requirement, requirement, "depends_on"));
+        await RefusedAsync(9, -32009, "conflict", "relations[1]", good, good);
+        await RefusedAsync(10, -32009, "conflict", "already recorded", Relation(decision, requirement, "satisfies"));
+
+        // An item above the agent's ceiling cannot be found, and neither can its relations.
+        using var created = await owner.PostAsJsonAsync($"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/knowledge",
+            new CreateKnowledgeItemRequest($"SEC-{Guid.NewGuid():N}"[..12], "Salary rules", Classification.Restricted, RepresentationKind.StructuredData,
+                "architecture.decision", "1.0", seed.Owner.Id.Value), JsonOptions);
+        var secret = (await ReadOkAsync<KnowledgeItemResponse>(created, HttpStatusCode.Created)).Id;
+        using (var connected = await owner.PostAsJsonAsync($"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/relationships",
+                   new { sourceItemId = requirement, targetItemId = secret, relationTypeCode = "references", createdBy = seed.Owner.Id.Value }, JsonOptions))
+            Assert.Equal(HttpStatusCode.Created, connected.StatusCode);
+        await RefusedAsync(11, -32004, "not-found", "Target item", Relation(requirement, secret, "depends_on"));
+        using (var visible = await CallToolAsync(agent, url, 12, new { name = "list_relations", arguments = new { } }))
+        {
+            Assert.Equal("satisfies", Assert.Single(McpJson.Payload(visible.RootElement).GetProperty("relations").EnumerateArray())
+                .GetProperty("relationTypeCode").GetString());
+            Assert.Empty(McpJson.Payload(visible.RootElement).GetProperty("yourProposals").EnumerateArray());
+        }
+
+        using var proposed = await CallToolAsync(agent, url, 13, new { name = "propose_relations", arguments = new { relations = new[] { good } } });
+        var proposalId = Assert.Single(McpJson.Payload(proposed.RootElement).GetProperty("proposals").EnumerateArray()).GetProperty("id").GetGuid();
+        using (var rejected = await owner.PostAsJsonAsync($"{basePath}/{proposalId}/decide", new { accept = false, note = "The ledger is optional" }, JsonOptions))
+            Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
+        using (var outcome = await CallToolAsync(agent, url, 14, new { name = "list_relations" }))
+        {
+            var own = Assert.Single(McpJson.Payload(outcome.RootElement).GetProperty("yourProposals").EnumerateArray());
+            Assert.Equal("Rejected", own.GetProperty("status").GetString());
+            Assert.Equal("The ledger is optional", own.GetProperty("decisionNote").GetString());
+        }
+
+        // A person can propose as well, but somebody else decides.
+        using var ownProposal = await owner.PostAsJsonAsync(basePath, new { relations = new[] { good } }, JsonOptions);
+        using var ownBody = await ReadOkAsync<JsonDocument>(ownProposal, HttpStatusCode.Created);
+        var ownId = Assert.Single(ownBody.RootElement.GetProperty("proposals").EnumerateArray()).GetProperty("id").GetGuid();
+        using var selfDecision = await owner.PostAsJsonAsync($"{basePath}/{ownId}/decide", new { accept = true }, JsonOptions);
+        Assert.Equal(HttpStatusCode.Conflict, selfDecision.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_first_plan_can_give_relations_a_reason_and_details_and_lists_a_relation_twice_without_harm()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using var agent = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var url = McpUrl(seed);
+        var outline = new object[] { new { itemRef = "a", parentRef = (string?)null, position = 0 }, new { itemRef = "b", parentRef = "a", position = 0 } };
+        object Bundle(params object[] relations) => Core($"rel-{Guid.NewGuid():N}", [Note("a"), Note("b")], outline, relations);
+
+        await AssertRefusedAsync(agent, url, 1, Bundle(new { sourceRef = "a", targetRef = "b", relationTypeCode = "depends_on", details = new { reason = "x" } }),
+            -32602, "invalid", "relation 'a depends_on b' details.reason");
+
+        using var plan = await CallToolAsync(agent, url, 2, new
+        {
+            name = "propose_initial_plan",
+            arguments = Bundle(
+                new { sourceRef = "a", targetRef = "b", relationTypeCode = "depends_on", rationale = "b defines the terms", details = new { strength = "needs" } },
+                new { sourceRef = "a", targetRef = "b", relationTypeCode = "depends_on" },
+                new { sourceRef = "a", targetRef = "b", relationTypeCode = "conflicts_with" },
+                new { sourceRef = "b", targetRef = "a", relationTypeCode = "conflicts_with" }),
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+
+        using var scope = _factory.Services.CreateScope();
+        var edges = await scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>().Relationships.Where(r => r.ProjectId == seed.Project.Id).ToListAsync();
+        Assert.Equal(2, edges.Count);
+        var dependsOn = Assert.Single(edges, r => r.RelationTypeCode == "depends_on");
+        Assert.Equal("b defines the terms", dependsOn.Rationale);
+        Assert.Equal("""{"strength": "needs"}""", dependsOn.Details);
+    }
+
     [Fact]
     public async Task A_reviewer_asks_the_designing_agent_a_question_and_reads_its_answer_before_deciding()
     {
@@ -1313,7 +1526,7 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         Assert.Equal("Answered", shown.GetProperty("status").GetString());
         Assert.Contains("smallest slice", shown.GetProperty("answer").GetString(), StringComparison.Ordinal);
 
-        using var openNow = await CallToolAsync(agent, url, 5, new { name = "list_knowledge_questions", arguments = new { } });
+        using var openNow = await CallToolAsync(agent, url, 5, new { name = "list_knowledge_questions" });
         Assert.Empty(McpJson.Payload(openNow.RootElement).GetProperty("questions").EnumerateArray());
         using (var answeredList = await CallToolAsync(agent, url, 51, new { name = "list_knowledge_questions", arguments = new { status = "Answered" } }))
             Assert.False(Assert.Single(McpJson.Payload(answeredList.RootElement).GetProperty("questions").EnumerateArray())

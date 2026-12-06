@@ -81,8 +81,8 @@ function usePendingExpansionCount(): number {
   return pending;
 }
 
-/** Work agents proposed against reviewed requirements; none of it is claimable until a person creates it. */
-function usePendingWorkProposalCount(): number {
+/** Work or relations agents proposed; none of it is part of the plan until a person accepts it. */
+function usePendingProposalCount(kind: 'work-proposals' | 'relation-proposals'): number {
   const { tenantId, project, live } = useWorkspace();
   const [pending, setPending] = useState(0);
 
@@ -94,7 +94,7 @@ function usePendingWorkProposalCount(): number {
 
     let cancelled = false;
     const load = () => {
-      apiFetch<Array<{ status: string }>>(`/tenants/${tenantId}/projects/${project.id}/plan/work-proposals`)
+      apiFetch<Array<{ status: string }>>(`/tenants/${tenantId}/projects/${project.id}/plan/${kind}`)
         .then((list) => {
           if (!cancelled) setPending((Array.isArray(list) ? list : []).filter((p) => p.status === 'Proposed').length);
         })
@@ -109,7 +109,7 @@ function usePendingWorkProposalCount(): number {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [tenantId, project, live]);
+  }, [tenantId, project, live, kind]);
 
   return pending;
 }
@@ -131,7 +131,8 @@ export function AwaitingReviewPanel() {
   const { knowledge, workItems, evidence, live, project } = useWorkspace();
   const planProposals = usePendingPlanImports();
   const expansions = usePendingExpansionCount();
-  const proposedWork = usePendingWorkProposalCount();
+  const proposedWork = usePendingProposalCount('work-proposals');
+  const proposedRelations = usePendingProposalCount('relation-proposals');
   const grants = usePendingGrantCount();
 
   const { specDecisions, proposedKnowledge } = useMemo(() => {
@@ -186,6 +187,14 @@ export function AwaitingReviewPanel() {
       hint: 'Proposed work is not claimable until you create it from the proposal.',
       to: '/work',
       action: 'Review proposed work',
+    },
+    {
+      key: 'relation-proposals',
+      count: proposedRelations,
+      label: (n) => `${plural(n, 'relation', 'relations')} proposed by agents`,
+      hint: 'A proposed relation is not part of the design until you accept it.',
+      to: '/relations',
+      action: 'Review relations',
     },
     {
       key: 'spec-decisions',

@@ -1,5 +1,7 @@
+using System.Text.Json;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Relations;
+using DevWeave.Application.Schema;
 using DevWeave.Api.Security;
 using DevWeave.Contracts.Relations.V1;
 using DevWeave.Domain.Identity;
@@ -68,7 +70,9 @@ public static class RelationshipEndpoints
                 request.Rationale,
                 request.SourceReference,
                 request.ValidFrom,
-                request.ValidTo);
+                request.ValidTo,
+                JsonText(request.Details),
+                request.ReplacesRelationshipId is { } replaces ? new RelationshipId(replaces) : null);
 
             return Results.Created(
                 $"/tenants/{tenantId}/relationships/{relationship.Id}",
@@ -85,6 +89,19 @@ public static class RelationshipEndpoints
         catch (RelationTypeMismatchException ex)
         {
             return MapRelationTypeMismatch(ex);
+        }
+        catch (PayloadValidationException ex)
+        {
+            return Results.UnprocessableEntity(new RelationshipError(
+                "invalid-details", string.Join(" ", ex.Issues.Select(issue => $"{issue.Path}: {issue.Message}"))));
+        }
+        catch (ProhibitedContentException ex)
+        {
+            return Results.UnprocessableEntity(new RelationshipError("prohibited-content", ex.Message));
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.BadRequest(new RelationshipError("invalid-relationship", ex.Message));
         }
     }
 
@@ -272,14 +289,14 @@ public static class RelationshipEndpoints
     }
 
     private static IResult MapRelationTypeMismatch(RelationTypeMismatchException ex) =>
-        ex.Code switch
-        {
-            // Request-level rule violations (BR-007 unknown type, REL-002/SCH-007 endpoint types) are
-            // unprocessable; data-state conflicts (inactive type, cardinality) are 409.
-            "unknown-relation-type" => Results.UnprocessableEntity(new RelationshipError(ex.Code, ex.Message)),
-            "endpoint-type-not-allowed" => Results.UnprocessableEntity(new RelationshipError(ex.Code, ex.Message)),
-            _ => Results.Conflict(new RelationshipError(ex.Code, ex.Message)),
-        };
+        // Request-level rule violations (BR-007 unknown type, REL-002/SCH-007 endpoint types) are
+        // unprocessable; data-state conflicts (inactive type, cardinality, already recorded) are 409.
+        ex.IsConflict
+            ? Results.Conflict(new RelationshipError(ex.Code, ex.Message))
+            : Results.UnprocessableEntity(new RelationshipError(ex.Code, ex.Message));
+
+    private static string? JsonText(JsonElement? value) =>
+        value is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } given ? given.GetRawText() : null;
 
     private static RelationshipResponse Map(Relationship relationship) =>
         new(
@@ -296,7 +313,8 @@ public static class RelationshipEndpoints
             relationship.SourceReference,
             relationship.ValidFrom,
             relationship.ValidTo,
-            relationship.RevokedAt);
+            relationship.RevokedAt,
+            relationship.Details is { } details ? JsonSerializer.Deserialize<JsonElement>(details) : null);
 
     private static RelationTypeResponse Map(RelationType type) =>
         new(
@@ -313,7 +331,8 @@ public static class RelationshipEndpoints
             RelationCatalogue.Find(type.Code)?.Meaning,
             RelationCatalogue.Find(type.Code)?.Group,
             type.WithinFamily,
-            RelationCatalogue.Find(type.Code)?.Offered ?? true);
+            RelationCatalogue.Find(type.Code)?.Offered ?? true,
+            RelationDetails.FieldsOf(type.Code).Select(KnowledgeTemplateView.Field).ToArray());
 
     private static TraversalResponse Map(TraversalResult result) =>
         new(

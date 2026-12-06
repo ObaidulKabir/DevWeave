@@ -21,6 +21,9 @@ public sealed class Relationship
     public string? SourceReference { get; }
     public DateTimeOffset? ValidFrom { get; }
     public DateTimeOffset? ValidTo { get; }
+
+    /// <summary>What the relation adds to its two ends, as a JSON object of <see cref="RelationDetails"/>; null when it adds nothing.</summary>
+    public string? Details { get; }
     public RelationshipStatus Status { get; private set; }
     public DateTimeOffset CreatedAt { get; }
     public DateTimeOffset? RevokedAt { get; private set; }
@@ -40,7 +43,8 @@ public sealed class Relationship
         RelationshipStatus status,
         DateTimeOffset createdAt,
         DateTimeOffset? revokedAt,
-        PrincipalId createdBy)
+        PrincipalId createdBy,
+        string? details)
     {
         Id = id;
         TenantId = tenantId;
@@ -56,6 +60,7 @@ public sealed class Relationship
         CreatedAt = createdAt;
         RevokedAt = revokedAt;
         CreatedBy = createdBy;
+        Details = details;
     }
 
     public static Relationship Create(
@@ -68,7 +73,8 @@ public sealed class Relationship
         string? rationale = null,
         string? sourceReference = null,
         DateTimeOffset? validFrom = null,
-        DateTimeOffset? validTo = null)
+        DateTimeOffset? validTo = null,
+        string? details = null)
     {
         if (string.IsNullOrWhiteSpace(relationTypeCode))
             throw new ArgumentException("Relation type code is required.", nameof(relationTypeCode));
@@ -78,6 +84,9 @@ public sealed class Relationship
             throw new ArgumentException("Rationale cannot be empty when provided.", nameof(rationale));
         if (sourceReference is not null && string.IsNullOrWhiteSpace(sourceReference))
             throw new ArgumentException("Source reference cannot be empty when provided.", nameof(sourceReference));
+
+        if (details is { Length: > RelationDetails.MaxLength })
+            throw new ArgumentException($"Relationship details cannot exceed {RelationDetails.MaxLength} characters.", nameof(details));
 
         return new Relationship(
             RelationshipId.New(),
@@ -93,7 +102,8 @@ public sealed class Relationship
             RelationshipStatus.Active,
             DateTimeOffset.UtcNow,
             revokedAt: null,
-            createdBy);
+            createdBy,
+            details);
     }
 
     public void Revoke()

@@ -93,8 +93,10 @@ public static class McpCatalogue
                     from = TemplatedTypes(relation.Sources),
                     to = TemplatedTypes(relation.Targets),
                     withinFamily = relation.WithinFamily,
+                    details = relation.Details.Select(KnowledgeTemplateView.Field).ToArray(),
                 }).ToArray(),
                 note = "An empty from or to means any type. withinFamily means both types share the part before the dot. " +
+                       "details are the fields a relation of that kind can carry; all are optional. " +
                        "Use the most specific relation that is true. Relations this installation added itself are listed by list_relation_types.",
             };
         }
@@ -209,6 +211,11 @@ public static class McpCatalogue
         foreach (var group in OfferedRelations.GroupBy(relation => relation.Group))
             text.AppendLine($"{group.Key}: {string.Join(" ", group.Select(relation => $"{relation.Code} - {relation.Meaning}"))}");
         text.AppendLine();
+        text.AppendLine("Some relations carry details. Give the ones you know, and a rationale where the two items do not make the relation obvious: " +
+                        string.Join("; ", OfferedRelations.Where(relation => relation.Details.Count > 0)
+                            .Select(relation => $"{relation.Code} ({string.Join(", ", relation.Details.Select(detail => detail.Name))})")) +
+                        ". list_relation_types explains each one.");
+        text.AppendLine();
         text.AppendLine("Do not invent facts. What the idea does not say and only the owner can answer becomes an open question; what you take to be true becomes an assumption, with the items that rely on it based_on it.");
         text.AppendLine();
         text.AppendLine("Before you submit, check that:");
@@ -219,7 +226,7 @@ public static class McpCatalogue
         text.AppendLine("- every significant choice is a decision that says what it governs, and every risk that matters has something that mitigates it.");
         text.AppendLine("Say which of these are not met yet, and why.");
         text.AppendLine();
-        text.AppendLine("Submit everything in one propose_initial_plan, within the limits that tool states, with the product vision as the single outline root. The outline says where an item sits in the plan; relations say how items are connected. Add work items that each deliver and check one piece. Then tell the owner to review it in Studio under Plan import. If the project already has an outline, propose_plan_expansion adds one child at a time instead.");
+        text.AppendLine("Submit everything in one propose_initial_plan, within the limits that tool states, with the product vision as the single outline root. The outline says where an item sits in the plan; relations say how items are connected. Add work items that each deliver and check one piece. Then tell the owner to review it in Studio under Plan import. If the project already has an outline, propose_plan_expansion adds one child at a time instead, and propose_relations connects items that already exist.");
         return text.ToString();
     }
 
@@ -243,7 +250,7 @@ public static class McpCatalogue
                         "Do not invent facts: where the idea does not say, leave an optional field out and list the question that would settle it.");
         text.AppendLine("Then check it against \"A good one\" and \"Ready to decide when\", and say which points it does not meet yet.");
         text.AppendLine($"Submit it with propose_initial_plan when the outline is empty, or propose_plan_expansion under a reviewed parent, using typeId {template.TypeId} and schemaVersion {template.Version}. " +
-                        "content is the JSON-encoded string of the object. Add the relations listed under \"Usually connected\" where the other item exists.");
+                        "content is the JSON-encoded string of the object. Add the relations listed under \"Usually connected\" where the other item exists: in the same bundle, or with propose_relations for items already in the project.");
         return text.ToString();
     }
 

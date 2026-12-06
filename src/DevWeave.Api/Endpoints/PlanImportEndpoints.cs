@@ -71,6 +71,7 @@ public static class PlanImportEndpoints
         catch (NotFoundException) { return Results.NotFound(); }
         catch (UnauthorizedTenantException) { return Results.NotFound(); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
+        catch (RelationTypeMismatchException ex) { return Results.Conflict(new { error = ex.Message }); }
         catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "Plan import proposal changed during review." }); }
         catch (DbUpdateException) { return Results.Conflict(new { error = "Plan import conflicts with existing project data." }); }
         catch (ProhibitedContentException) { return Results.UnprocessableEntity(new { error = "Plan import rejected by content policy." }); }

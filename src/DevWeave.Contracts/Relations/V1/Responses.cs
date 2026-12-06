@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DevWeave.Domain.Relations;
 
 namespace DevWeave.Contracts.Relations.V1;
@@ -16,8 +17,13 @@ public sealed record RelationshipResponse(
     string? SourceReference = null,
     DateTimeOffset? ValidFrom = null,
     DateTimeOffset? ValidTo = null,
-    DateTimeOffset? RevokedAt = null);
+    DateTimeOffset? RevokedAt = null,
+    JsonElement? Details = null);
 
+/// <summary>
+/// A relation as people and agents read it. Details lists the fields a relationship of this type can carry, each with its
+/// name, label, help, input, example and choices, in the shape a Knowledge template lists its fields.
+/// </summary>
 public sealed record RelationTypeResponse(
     Guid Id,
     string Code,
@@ -32,7 +38,8 @@ public sealed record RelationTypeResponse(
     string? Meaning = null,
     string? Group = null,
     bool WithinFamily = false,
-    bool Offered = true);
+    bool Offered = true,
+    IReadOnlyList<object>? Details = null);
 
 /// <summary>
 /// A single explained traversal hop, normalized to the walk direction (SRS REL-005).

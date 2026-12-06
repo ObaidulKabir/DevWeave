@@ -182,6 +182,10 @@ export interface Relationship {
   status: string;
   createdAt?: string;
   createdBy?: string;
+  /** Why it is true, in the words of whoever recorded it. */
+  rationale?: string | null;
+  /** What the relation adds to its two ends, by the names the relation type lists in `details`. */
+  details?: Record<string, unknown> | null;
 }
 
 /**

@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { describeEdge, useRelationPhrases } from '../lib/catalogue';
 import type { KnowledgeItem } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
+import { KnowledgeConnections } from './KnowledgeConnections';
 import { StateBadge } from './StateBadge';
 
 /**
@@ -10,8 +10,7 @@ import { StateBadge } from './StateBadge';
  * the plan, what it is connected to and what work already builds on it.
  */
 export function KnowledgeContext({ item }: { item: KnowledgeItem }) {
-  const { knowledge, outline, relationships, workItems } = useWorkspace();
-  const phrases = useRelationPhrases();
+  const { knowledge, outline, workItems } = useWorkspace();
   const byId = new Map(knowledge.map((entry) => [entry.id, entry]));
   const label = (id: string) => {
     const found = byId.get(id);
@@ -29,12 +28,9 @@ export function KnowledgeContext({ item }: { item: KnowledgeItem }) {
   // The rationale an agent gave when it proposed this item, whether or not the proposal was decided yet.
   const proposal = outline.proposals.find((entry) => entry.resolvedItemId === item.id)
     ?? outline.proposals.find((entry) => entry.key === item.key && entry.status === 'Proposed');
-  const edges = relationships.filter(
-    (edge) => edge.status === 'Active' && (edge.sourceItemId === item.id || edge.targetItemId === item.id),
-  );
   const links = outline.links.filter((link) => link.knowledgeItemId === item.id);
 
-  const rows: { title: string; body: ReactNode }[] = [];
+  const rows: { title: string; body: ReactNode; wide?: boolean }[] = [];
 
   if (proposal?.rationale) {
     rows.push({
@@ -63,26 +59,6 @@ export function KnowledgeContext({ item }: { item: KnowledgeItem }) {
     ),
   });
 
-  if (edges.length > 0) {
-    rows.push({
-      title: 'Connected to',
-      body: (
-        <ul className="space-y-1 text-sm">
-          {edges.map((edge) => {
-            const outgoing = edge.sourceItemId === item.id;
-            const other = outgoing ? edge.targetItemId : edge.sourceItemId;
-            const { lead, trail } = describeEdge(edge.relationTypeCode, outgoing, phrases);
-            return (
-              <li key={edge.id}>
-                {lead ? <>{lead} {itemLink(other)}</> : <>{itemLink(other)} {trail}</>}
-              </li>
-            );
-          })}
-        </ul>
-      ),
-    });
-  }
-
   rows.push({
     title: 'Work built from it',
     body: links.length === 0 ? (
@@ -105,12 +81,15 @@ export function KnowledgeContext({ item }: { item: KnowledgeItem }) {
     ),
   });
 
+  // The key closes a form left open on the item looked at before.
+  rows.push({ title: 'Connected to', body: <KnowledgeConnections key={item.id} item={item} />, wide: true });
+
   return (
     <section className="panel rounded-2xl p-5" aria-labelledby="context-title">
       <h3 id="context-title" className="font-display text-base font-bold">Understand it in context</h3>
       <dl className="mt-3 grid gap-4 md:grid-cols-2">
         {rows.map((row) => (
-          <div key={row.title} className="rounded-xl border border-[var(--line)] bg-white px-4 py-3">
+          <div key={row.title} className={`rounded-xl border border-[var(--line)] bg-white px-4 py-3 ${row.wide ? 'md:col-span-2' : ''}`}>
             <dt className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">{row.title}</dt>
             <dd className="mt-1.5">{row.body}</dd>
           </div>

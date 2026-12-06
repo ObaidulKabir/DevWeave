@@ -1,11 +1,14 @@
+using System.Text.Json;
 using DevWeave.Api.Security;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Planning;
+using DevWeave.Application.Relations;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.Relations;
 using Microsoft.EntityFrameworkCore;
 
 namespace DevWeave.Api.Endpoints;
@@ -27,6 +30,9 @@ public static class PlanDesignEndpoints
         group.MapGet("/work-proposals", ListWorkProposalsAsync);
         group.MapPost("/work-proposals", ProposeWorkAsync);
         group.MapPost("/work-proposals/{proposalId:guid}/decide", DecideWorkAsync);
+        group.MapGet("/relation-proposals", ListRelationProposalsAsync);
+        group.MapPost("/relation-proposals", ProposeRelationsAsync);
+        group.MapPost("/relation-proposals/{proposalId:guid}/decide", DecideRelationAsync);
         return endpoints;
     }
 
@@ -51,6 +57,29 @@ public static class PlanDesignEndpoints
             {
                 proposal = PlanDesignProjection.WorkProposal(result.Proposal),
                 workItemId = result.Work?.Id.Value,
+            }));
+
+    private static async Task<IResult> ListRelationProposalsAsync(Guid tenantId, Guid projectId, HttpContext http,
+        PlanDesignService service, CancellationToken ct) =>
+        await ExecuteAsync(() => service.ListRelationProposalsAsync(new(tenantId), new(projectId),
+            AuthenticatedPrincipal.GetId(http), ct), list => Results.Ok(list.Select(PlanDesignProjection.RelationProposal).ToArray()));
+
+    private static async Task<IResult> ProposeRelationsAsync(Guid tenantId, Guid projectId, ProposeRelationsRequest request,
+        HttpContext http, PlanDesignService service, CancellationToken ct) =>
+        await ExecuteAsync(() => service.ProposeRelationsAsync(new(tenantId), new(projectId),
+            AuthenticatedPrincipal.GetId(http), (request.Relations ?? []).Select(relation => relation.ToDraft()).ToArray(), ct),
+            filed => Results.Created($"/tenants/{tenantId}/projects/{projectId}/plan/relation-proposals",
+                PlanDesignProjection.RelationsProposed(filed)));
+
+    private static async Task<IResult> DecideRelationAsync(Guid tenantId, Guid projectId, Guid proposalId,
+        DecideRelationRequest request, HttpContext http, PlanDesignService service, CancellationToken ct) =>
+        await ExecuteAsync(() => service.DecideRelationAsync(new(tenantId), new(projectId),
+            AuthenticatedPrincipal.GetId(http), new(proposalId), request.Accept, request.Note, ct),
+            result => Results.Ok(new
+            {
+                proposalId = result.Proposal.Id.Value,
+                status = result.Proposal.Status.ToString(),
+                relationshipId = result.Relationship?.Id.Value,
             }));
 
     private static async Task<IResult> ReadAsync(Guid tenantId, Guid projectId, HttpContext http,
@@ -112,6 +141,10 @@ public static class PlanDesignEndpoints
         catch (NotFoundException) { return Results.NotFound(); }
         catch (UnauthorizedTenantException) { return Results.NotFound(); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
+        catch (CrossProjectReferenceException ex) { return Results.Conflict(new { error = ex.Message }); }
+        catch (RelationTypeMismatchException ex) when (ex.IsConflict) { return Results.Conflict(new { error = ex.Message }); }
+        catch (RelationTypeMismatchException ex) { return Results.UnprocessableEntity(new { error = ex.Message }); }
+        catch (PayloadValidationException ex) { return Results.UnprocessableEntity(new { error = string.Join(" ", ex.Issues.Select(i => $"{i.Path}: {i.Message}")) }); }
         catch (DbUpdateConcurrencyException) { return Results.Conflict(new { error = "Planning record changed during review." }); }
         catch (DbUpdateException) { return Results.Conflict(new { error = "Planning record conflicts with existing project data." }); }
         catch (ProhibitedContentException) { return Results.UnprocessableEntity(new { error = "Proposal rejected by content policy." }); }
@@ -132,3 +165,15 @@ public sealed record DecideExpansionRequest(Guid? AcceptedItemId, string? Note =
 public sealed record ProposeWorkRequest(Guid KnowledgeItemId, string Key, string Title, string Description, Guid[]? DependsOn = null);
 /// <summary>Owner decision on a work proposal: Accept creates the work item (linked and wired), otherwise it is rejected.</summary>
 public sealed record DecideWorkRequest(bool Accept, string? Note = null);
+
+public sealed record ProposeRelationsRequest(ProposedRelationRequest[]? Relations);
+/// <summary>One relation to propose. ReplacesRelationshipId corrects a relationship between the same two items.</summary>
+public sealed record ProposedRelationRequest(Guid SourceItemId, Guid TargetItemId, string RelationTypeCode, string Rationale,
+    JsonElement? Details = null, Guid? ReplacesRelationshipId = null)
+{
+    public RelationshipDraft ToDraft() => new(new(SourceItemId), new(TargetItemId), RelationTypeCode, Rationale,
+        Details is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } details ? details.GetRawText() : null,
+        ReplacesRelationshipId is { } replaces ? new RelationshipId(replaces) : null);
+}
+/// <summary>Owner decision on a proposed relation: Accept creates the relationship, otherwise it is rejected.</summary>
+public sealed record DecideRelationRequest(bool Accept, string? Note = null);

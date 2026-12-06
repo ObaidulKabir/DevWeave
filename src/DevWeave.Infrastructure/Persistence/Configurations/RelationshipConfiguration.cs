@@ -55,6 +55,9 @@ internal sealed class RelationshipConfiguration : IEntityTypeConfiguration<Relat
         builder.Property(r => r.SourceReference)
             .HasMaxLength(500);
 
+        builder.Property(r => r.Details)
+            .HasColumnType("jsonb");
+
         builder.Property(r => r.ValidFrom);
         builder.Property(r => r.ValidTo);
 

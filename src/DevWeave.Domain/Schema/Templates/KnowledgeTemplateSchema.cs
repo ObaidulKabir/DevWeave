@@ -75,7 +75,14 @@ public static class KnowledgeTemplateSchema
         TemplateInput.Choice => new JsonObject
         {
             ["type"] = "string",
-            ["enum"] = new JsonArray((field.Choices ?? []).Select(choice => (JsonNode)JsonValue.Create(choice)!).ToArray()),
+            ["enum"] = Values(field.Choices ?? []),
+        },
+        // A list with choices is a set: each choice at most once.
+        TemplateInput.List when field.Choices is { } choices => new JsonObject
+        {
+            ["type"] = "array",
+            ["uniqueItems"] = true,
+            ["items"] = new JsonObject { ["type"] = "string", ["enum"] = Values(choices) },
         },
         TemplateInput.List => new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } },
         TemplateInput.Table => new JsonObject
@@ -113,7 +120,11 @@ public static class KnowledgeTemplateSchema
         return copy;
     }
 
-    private static JsonObject ObjectOf(IReadOnlyList<TemplateField> columns)
+    private static JsonArray Values(IReadOnlyList<string> values) =>
+        new(values.Select(value => (JsonNode)JsonValue.Create(value)!).ToArray());
+
+    /// <summary>The rules for an object that holds exactly these fields.</summary>
+    public static JsonObject ObjectOf(IReadOnlyList<TemplateField> columns)
     {
         var properties = new JsonObject();
         foreach (var column in columns)

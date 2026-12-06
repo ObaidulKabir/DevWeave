@@ -93,7 +93,7 @@ The Overview page presents three linked cards in planning order: **Knowledge** (
 - **Scope and status.** The map displays the current project's fetched records, not a signed-off PlanBaseline. It is read-only, scrolls sideways on small screens, and can show partial data if an API query fails. Select a node to see its available details and open its dedicated page.
 
 1. Select the intended project. In **Knowledge**, inspect existing items and the current revision. **Create a knowledge item** asks for a stable project key, readable title, published type ID, and schema version. It creates the identity, not the content. **Add a content revision** asks for schema-valid content and a change reason. A new revision does not inherit prior review or verification; inspect these badges separately and use approval only after review. Confirm the schema ID/version before entering content.
-2. In **Relations**, read each row from **Source** through its registered type code to **Target**. Check whether the proposed plan captures important dependencies. The current Relations screen is an **explorer only**: it does not create or revoke edges. An authorized client can use the project relationship REST routes. Relation types are listed under `/relation-types`; type registration is platform-admin governed.
+2. In **Relations**, read each row from **Source** through its registered type code to **Target**. Check whether the proposed plan captures important dependencies. To add, change or remove a relation, open a Knowledge item and look under **Connected to**: choose the other item, then the sentence that is true of the two, then any details (such as whether a call waits for the answer) and the reason. Changing a relation ends it and records another, so the earlier one stays readable under "no longer in use". Relations that agents propose after the first plan wait at the top of the Relations page until an Owner or Admin accepts or rejects them. Relation types are listed under `/relation-types`; type registration is platform-admin governed.
 3. In **Plan outline**, attach the first revised idea as root, then revised items under their parents. Submit or review expansion proposals here; acceptance requires a different owner/admin and a matching Knowledge item with a human-reviewed revision. In **Work**, create milestones and deliverables, then return to Plan outline to pin reviewed Knowledge revisions to Work. The Work board still shows independent planned/reported/verified/approved badges; "Report complete" does not verify or approve.
 4. On the Knowledge page, the **Review this revision** panel approves or rejects the current revision with a comment, and lists every revision and earlier decision. On the Coordination page, the lock form lists the approved plan items it will lock and any blockers. Before starting execution, verify the proposed Knowledge-to-Work mapping with a human reviewer. The **Coordination** page shows coordination state, but does not turn a list of WorkItems into an approved PlanBaseline automatically.
 
@@ -105,6 +105,9 @@ GET  /relation-types
 POST /tenants/{tenantId}/projects/{projectId}/knowledge
 POST /tenants/{tenantId}/knowledge/{itemId}/revisions
 POST /tenants/{tenantId}/projects/{projectId}/relationships
+POST /tenants/{tenantId}/relationships/{relationshipId}/revoke
+GET  /tenants/{tenantId}/projects/{projectId}/plan/relation-proposals
+POST /tenants/{tenantId}/projects/{projectId}/plan/relation-proposals/{proposalId}/decide
 POST /tenants/{tenantId}/projects/{projectId}/milestones
 POST /tenants/{tenantId}/projects/{projectId}/work-items
 GET  /tenants/{tenantId}/projects/{projectId}/plan/
@@ -124,7 +127,7 @@ These routes have different authorization policies. Use the authenticated princi
 
 The project MCP endpoint is `/tenants/{tenantId}/projects/{projectId}/mcp/rpc` and requires an authenticated **agent** identity.
 
-**Planning agents** (`ReadKnowledge` + `WriteKnowledge`): use `read_plan_outline` to inspect the hierarchy; when it is empty, call `list_schemas` (and `list_relation_types` if needed) then `propose_initial_plan` — never `send_project_message` — to submit a full Knowledge/outline/Relations/Work bundle; use `propose_plan_expansion` for incremental child ideas under a reviewed parent. None of these tools bind the plan until an Owner/Admin reviews them in Studio (**Plan import** for bundles, **Plan outline** for expansions). Channel messages are coordination logs, not published plan records.
+**Planning agents** (`ReadKnowledge` + `WriteKnowledge`): use `read_plan_outline` to inspect the hierarchy; when it is empty, call `list_schemas` (and `list_relation_types` if needed) then `propose_initial_plan` — never `send_project_message` — to submit a full Knowledge/outline/Relations/Work bundle; use `propose_plan_expansion` for incremental child ideas under a reviewed parent, and `propose_relations` to connect items that already exist or correct a relation. None of these tools bind the plan until an Owner/Admin reviews them in Studio (**Plan import** for bundles, **Plan outline** for expansions, **Relations** for relations). Channel messages are coordination logs, not published plan records.
 
 **Execution agents** (`ExecuteWorkflow`): after a baseline and campaign exist, register a runtime, lease work, and submit change-set references. They cannot call `propose_initial_plan`.
 
@@ -182,7 +185,7 @@ version, agent notification, and re-verification of finished work whose plan ite
 ## Implementation references
 
 - Knowledge identity and revisions: `src/DevWeave.Domain/Knowledge/KnowledgeItem.cs`, `KnowledgeRevision.cs`
-- Relation validation: `src/DevWeave.Application/Relations/CreateRelationship.cs`
+- Relation validation: `src/DevWeave.Application/Relations/RelationshipRules.cs`
 - Planning work and independent states: `src/DevWeave.Domain/Lifecycle/WorkItem.cs`
 - Baseline and execution work: `src/DevWeave.Domain/Coordination/PlanBaseline.cs`, `WorkPackage.cs`
 - MCP tool surface: `src/DevWeave.Mcp/Protocol/McpServer.cs`

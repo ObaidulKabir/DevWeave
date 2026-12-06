@@ -48,7 +48,10 @@ public sealed record ArchiveRelationshipRow(
     DateTimeOffset? ValidFrom,
     DateTimeOffset? ValidTo,
     string Status,
-    Guid CreatedBy);
+    Guid CreatedBy,
+    // Left out when there is nothing to say. The checksum is computed over the payload as it is written again, so a null
+    // here would make every archive exported before relations had details look tampered with.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Details = null);
 
 public sealed record ArchivePinRow(Guid ItemId, Guid RevisionId, int Position);
 
@@ -212,7 +215,8 @@ public static class ArchiveGraphs
                 edge.ValidFrom,
                 edge.ValidTo,
                 edge.Status.ToString(),
-                edge.CreatedBy.Value)).ToArray(),
+                edge.CreatedBy.Value,
+                edge.Details)).ToArray(),
             activities.Select(activity => new ArchiveActivityRow(
                 activity.Id.Value,
                 activity.Type.ToString(),
@@ -320,7 +324,8 @@ public static class ArchiveGraphs
                 row.Rationale,
                 row.SourceReference,
                 row.ValidFrom,
-                row.ValidTo);
+                row.ValidTo,
+                row.Details);
             if (string.Equals(row.Status, nameof(RelationshipStatus.Revoked), StringComparison.OrdinalIgnoreCase))
                 edge.Revoke();
             map[row.Id] = edge.Id.Value;

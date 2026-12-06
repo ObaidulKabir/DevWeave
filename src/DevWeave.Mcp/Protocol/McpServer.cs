@@ -5,6 +5,7 @@ using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Application.Knowledge;
 using DevWeave.Application.Lifecycle;
 using DevWeave.Application.Planning;
+using DevWeave.Application.Relations;
 using DevWeave.Application.Schema;
 using DevWeave.Application.Specifications;
 using DevWeave.Application.Versioning;
@@ -233,7 +234,7 @@ public sealed class McpServer
             "work.completion_estimate is reported-complete items divided by all work items, and work.reported_completed_count is the count. " +
             "closedloop.evidence_backed_completion stays 0 until a human verifies. Reported completion is not acceptance. " +
             "C2 specifications — propose_spec_* and wait until a human binds them; " +
-            "C4 later design — propose_plan_expansion; " +
+            "C4 later design — propose_plan_expansion, and propose_relations to connect or correct items that already exist; " +
             "C5 plan moved — if get_work_status says canProgress false, stop coding, report_workthrough Blocked, release_lease; " +
             "C6 code — one execution agent, one live lease, one disjoint resourceScope, commit in git, never paste source here; " +
             "C7 test and C8 quality — run locally, claim in report_workthrough or report_work_item; you cannot verify or approve; " +
@@ -259,7 +260,10 @@ public sealed class McpServer
             "relation that is true: satisfies when a part of the design meets a requirement, implements only when a component " +
             "carries out an interface, specification or state machine, verifies for a test case, validates for what people said, " +
             "governs for what must be followed when building, references when nothing else fits. A refused relation names " +
-            "the ones that would work. People review items in Studio " +
+            "the ones that would work. Some relations carry details, such as whether uses waits for the answer (mode sync or async) " +
+            "or which acceptance criteria verifies covers: list_relation_types gives each relation's details, and a relation in a " +
+            "plan or a proposal can send them with its rationale. After the first plan, list_relations reads the recorded relations " +
+            "and propose_relations suggests new or corrected ones, which a person accepts or rejects. People review items in Studio " +
             "through a form labelled by the template, and may have the DevWeave assistant answer their questions about an " +
             "item; list_knowledge_questions marks those answeredByAssistant."
         };
@@ -443,6 +447,27 @@ public sealed class McpServer
         NamedTool("propose_work_item", "Propose one unit of claimable work against a published, human-reviewed outline item, for a person to create from the Work page. Nothing becomes work or claimable until they accept it; accepting creates the work item, pins it to the revision you wrote against and wires its dependencies in one step. Use read_plan_outline for the outline items and list_work_items for existing work. dependsOn lists work item ids this one must wait for; the control plane also adds the work already linked to items your item depends on (depends_on relations), and the response shows which dependencies you named and which were inferred. Size the work so one agent can finish and check it in a sitting (1-4 hours), with acceptance checks in the description. Refused if the item is not reviewed, the work key already exists or is already proposed, or a dependency is unknown. If the requirement is revised before a person decides, the proposal can only be rejected and you propose again. Requires WriteKnowledge grant within your classification ceiling",
             new { knowledgeItemId = UuidProp(), key = StringProp(), title = StringProp(), description = StringProp(), dependsOn = new { type = "array", items = UuidProp() } },
             new[] { "knowledgeItemId", "key", "title", "description" }),
+        NamedTool("list_relations", "Read the relations recorded between this project's Knowledge items, each with its id, the sentence it stands for (reads: Order service uses Payments API), its rationale and its details. Pass itemId to get one item's relations, read from both ends, or relationTypeCode to get one kind. yourProposals lists the relations you proposed with their status and, once decided, the reviewer's decisionNote. Use it before propose_relations, so you do not propose what is already there and can correct what is wrong. At most 300 relations are returned; truncated says there are more, so narrow the request. Relations to items above your classification ceiling are omitted. Requires ReadKnowledge",
+            new { itemId = UuidProp(), relationTypeCode = StringProp("Only this relation, by its code from list_relation_types.") },
+            Array.Empty<string>()),
+        NamedTool("propose_relations", "Propose relations between Knowledge items that already exist, for a person to accept or reject one by one on the Relations page. Nothing in the design changes until they do. Use it after the first plan: to connect an item added later, to record a relation you found while working, or to correct one. All relations in a call are filed, or none: a refusal names the one that is wrong (relations[2]) and, when its ends do not fit, the relations that would work. rationale says why it is true, in words the reviewer can check; it stays on the relation. details are the relation's own fields from list_relation_types, such as {\"mode\": \"async\", \"protocol\": \"HTTPS\"} for uses; leave out what you do not know. To change an existing relation, its kind, direction, rationale or details, send its id from list_relations as replacesRelationshipId; it must connect the same two items, and it ends when a person accepts yours. Refused when the relation is already recorded or already waiting for a decision. Requires WriteKnowledge within your classification ceiling",
+            new
+            {
+                relations = ArrayOf(
+                    ObjectSchema(
+                        new
+                        {
+                            sourceItemId = UuidProp(),
+                            targetItemId = UuidProp(),
+                            relationTypeCode = StringProp("Active code from list_relation_types. It reads from source to target."),
+                            rationale = StringProp("Why this is true, at most 2000 characters."),
+                            details = new { type = "object", description = "Optional. The relation's own fields, as list_relation_types lists them in details." },
+                            replacesRelationshipId = new { type = "string", format = "uuid", description = "Optional. The relation this one corrects, from list_relations." },
+                        },
+                        ["sourceItemId", "targetItemId", "relationTypeCode", "rationale"]),
+                    "Between 1 and 50 relations."),
+            },
+            new[] { "relations" }),
         NamedTool("list_knowledge_questions", "List the questions reviewers have asked about Knowledge items in this project, so you can answer them before they approve. Each question names the item (key, title, type), the revision the reviewer was reading (with its content, so you need not look it up), the field they asked about if any, and whether the item has moved on since (currentRevisionNumber is newer than askedRevisionNumber). Defaults to open questions; pass status Answered or Withdrawn, or knowledgeItemId to narrow. A reviewer can ask the DevWeave assistant to answer instead of waiting for you: that closes the question and it is listed as Answered with answeredByAssistant true, so read Answered questions to see what was said about your design and correct it through the reviewer if it is wrong. Items above your classification ceiling are omitted. Requires ReadKnowledge or WriteKnowledge",
             new { knowledgeItemId = UuidProp(), status = StringProp("Open (default), Answered or Withdrawn.") },
             Array.Empty<string>()),
@@ -496,6 +521,8 @@ public sealed class McpServer
                             sourceRef = StringProp("Knowledge ref from this bundle, not a file path."),
                             targetRef = StringProp("Knowledge ref from this bundle, not a file path."),
                             relationTypeCode = StringProp("Active code from list_relation_types."),
+                            rationale = StringProp("Optional. Why this is true, when the two items do not make it obvious."),
+                            details = new { type = "object", description = "Optional. The relation's own fields, as list_relation_types lists them in details." },
                         },
                         ["sourceRef", "targetRef", "relationTypeCode"]),
                     "Optional. At most 200. Both endpoints must be knowledge refs."),
@@ -563,7 +590,7 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("get_template", "Read the template for a Knowledge type: what it is for and not for, each field with a label, help, example and whether it is required, the shared facets (priority, value, effort, confidence, owner, dueBy, tags), a quality checklist, the relations it usually has, what makes it ready to decide and ready to build, a complete worked example, and the JSON Schema for new items. Use it to choose the right type and to write an item a person can approve without asking what you meant.",
             new { typeId = StringProp() }, new[] { "typeId" }),
-        NamedTool("list_relation_types", "List active relation types for plan-import relations. Call before propose_initial_plan if you include relations. Use code as relationTypeCode. Each type gives phrase (how it reads from the source: a component satisfies a requirement) and inversePhrase (from the target: the requirement is satisfied by the component), a meaning, and allowedSourceTypeIds / allowedTargetTypeIds (empty means any type; withinFamily means both types share the part before the dot); a relation whose endpoints break those rules is refused, and the refusal names the relations that would work. Use the most specific one: verifies for a test, satisfies for a design that meets a requirement, references only when nothing else fits. A template's typicalRelations (get_template) say which relations a type usually has. sourceRef and targetRef must be knowledge refs from the same bundle, not file paths.",
+        NamedTool("list_relation_types", "List active relation types. Call before propose_initial_plan if you include relations, and before propose_relations. Use code as relationTypeCode. Each type gives phrase (how it reads from the source: a component satisfies a requirement) and inversePhrase (from the target: the requirement is satisfied by the component), a meaning, and allowedSourceTypeIds / allowedTargetTypeIds (empty means any type; withinFamily means both types share the part before the dot); a relation whose endpoints break those rules is refused, and the refusal names the relations that would work. Use the most specific one: verifies for a test, satisfies for a design that meets a requirement, references only when nothing else fits. details lists the fields a relation of that type can carry, each with its name, help, input, example and choices; all are optional, and any other field is refused. A template's typicalRelations (get_template) say which relations a type usually has. In a plan bundle, sourceRef and targetRef must be knowledge refs from the same bundle, not file paths.",
             new { }, Array.Empty<string>()),
         NamedTool("get_project_metrics", "Read authorized project metrics, including closed-loop verification, traceability, and evidence-backed completion. Each dimension is separate. For an existing build, work.completion_estimate is reported-complete work items divided by all work items, and work.reported_completed_count is that numerator. closedloop.evidence_backed_completion counts only items a human has verified. Reported completion is an estimate and is not verification. Read-only. Requires ReadKnowledge.",
             new { }, Array.Empty<string>()),
@@ -712,6 +739,9 @@ public sealed class McpServer
                     args.TryGetProperty("dependsOn", out var dependsOn) && dependsOn.ValueKind == JsonValueKind.Array
                         ? dependsOn.EnumerateArray().Select(id => new WorkItemId(id.GetGuid())).ToArray()
                         : [], ct)),
+            "list_relations" => await ListRelationsFromArgsAsync(scope, args, ct),
+            "propose_relations" => PlanDesignProjection.RelationsProposed(
+                await _planning.ProposeRelationsAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, RelationDrafts(args), ct)),
             "list_knowledge_questions" => await ListKnowledgeQuestionsFromArgsAsync(scope, args, ct),
             "answer_knowledge_question" => await AnswerKnowledgeQuestionFromArgsAsync(scope, args, ct),
             "propose_initial_plan" => await ProposeInitialPlanFromArgsAsync(scope, args, ct),
@@ -846,6 +876,32 @@ public sealed class McpServer
         };
     }
 
+    private async Task<object> ListRelationsFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    {
+        var code = OptionalString(args, "relationTypeCode");
+        return PlanDesignProjection.Relations(await _planning.ListRelationsAsync(scope.TenantId, scope.ProjectId!, scope.ActorId,
+            OptionalGuid(args, "itemId") is { } id ? new KnowledgeItemId(id) : null, string.IsNullOrWhiteSpace(code) ? null : code.Trim(), ct));
+    }
+
+    private static RelationshipDraft[] RelationDrafts(JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("relations", out var relations) || relations.ValueKind != JsonValueKind.Array)
+            throw new ArgumentException("relations is required: a list of { sourceItemId, targetItemId, relationTypeCode, rationale }.");
+        return relations.EnumerateArray().Select((relation, index) =>
+        {
+            if (relation.ValueKind != JsonValueKind.Object)
+                throw new ArgumentException($"relations[{index}] must be an object.");
+            Guid Id(string name) => OptionalGuid(relation, name) ?? throw new ArgumentException($"relations[{index}]: {name} is required.");
+            return new RelationshipDraft(
+                new KnowledgeItemId(Id("sourceItemId")),
+                new KnowledgeItemId(Id("targetItemId")),
+                OptionalString(relation, "relationTypeCode") ?? throw new ArgumentException($"relations[{index}]: relationTypeCode is required."),
+                OptionalString(relation, "rationale"),
+                relation.TryGetProperty("details", out var details) && details.ValueKind != JsonValueKind.Null ? details.GetRawText() : null,
+                OptionalGuid(relation, "replacesRelationshipId") is { } replaces ? new RelationshipId(replaces) : null);
+        }).ToArray();
+    }
+
     private async Task<object> ListRelationTypesAsync(CancellationToken ct)
     {
         var types = await _relationTypes.ListActiveAsync(ct);
@@ -870,6 +926,7 @@ public sealed class McpServer
                     withinFamily = entry.Type.WithinFamily,
                     direction = entry.Type.Direction.ToString(),
                     cardinality = entry.Type.Cardinality.ToString(),
+                    details = RelationDetails.FieldsOf(entry.Type.Code).Select(KnowledgeTemplateView.Field).ToArray(),
                 })
                 .ToArray(),
         };
@@ -1158,6 +1215,8 @@ public sealed class McpServer
     {
         NotFoundException => new JsonRpcError(-32004, ex.Message, new { kind = "not-found" }),
         ConflictException => new JsonRpcError(-32009, ex.Message, new { kind = "conflict" }),
+        RelationTypeMismatchException { IsConflict: true } => new JsonRpcError(-32009, ex.Message, new { kind = "conflict" }),
+        RelationTypeMismatchException => new JsonRpcError(-32602, ex.Message, new { kind = "invalid" }),
         WorkItemConcurrencyException => new JsonRpcError(-32009, ex.Message, new { kind = "conflict" }),
         McpMissingGrantException missing => new JsonRpcError(-32003, ex.Message, new
         {
@@ -1578,16 +1637,17 @@ public sealed class McpServer
         return value.GetString()!;
     }
 
+    // A tool whose arguments are all optional may be called without any.
     private static string? OptionalString(JsonElement args, string name)
     {
-        if (!args.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
             return null;
         return value.ValueKind == JsonValueKind.String ? value.GetString() : throw new ArgumentException($"{name} must be a string.");
     }
 
     private static Guid? OptionalGuid(JsonElement args, string name)
     {
-        if (!args.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
             return null;
         if (value.ValueKind == JsonValueKind.String)
             return Guid.TryParse(value.GetString(), out var parsed)
@@ -1598,7 +1658,7 @@ public sealed class McpServer
 
     private static int? OptionalInt(JsonElement args, string name)
     {
-        if (!args.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
             return null;
         return value.GetInt32();
     }

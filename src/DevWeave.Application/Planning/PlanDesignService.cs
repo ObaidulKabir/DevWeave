@@ -3,6 +3,7 @@ using System.Text.Json;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Knowledge;
 using DevWeave.Application.Lifecycle;
+using DevWeave.Application.Relations;
 using DevWeave.Domain.Agents;
 using DevWeave.Domain.Audit;
 using DevWeave.Domain.Identity;
@@ -43,6 +44,8 @@ public sealed partial class PlanDesignService(
     IAuditRepository audit,
     CreateKnowledgeItem createItem,
     CreateWorkItem createWork,
+    RelationshipRules relationshipRules,
+    CreateRelationship createRelationship,
     AddRevision addRevision,
     ISchemaDefinitionRepository schemas,
     ITransactionRunner transactions,

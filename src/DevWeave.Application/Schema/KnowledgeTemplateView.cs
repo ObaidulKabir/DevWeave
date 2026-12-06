@@ -67,7 +67,8 @@ public static class KnowledgeTemplateView
     public static bool IsLatest(string version, IEnumerable<string> versions) =>
         versions.All(other => CanonicalKnowledgeCatalogue.CompareVersions(version, other) >= 0);
 
-    private static object Field(TemplateField field) => new
+    /// <summary>One field as a form or an agent reads it. A relation lists its details in the same shape.</summary>
+    public static object Field(TemplateField field) => new
     {
         name = field.Name,
         label = field.Label,

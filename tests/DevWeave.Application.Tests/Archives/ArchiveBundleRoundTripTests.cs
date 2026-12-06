@@ -47,6 +47,24 @@ public sealed class ArchiveBundleRoundTripTests
     }
 
     [Fact]
+    public void A_relations_details_travel_with_it_and_an_archive_from_before_they_existed_still_opens()
+    {
+        var source = Seed();
+        byte[] Export(string? details) => ArchiveBundleCodec.Encode(ArchiveGraphs.Capture(
+            source.Tenant.Id.Value, source.Project.Id.Value, [source.Requirement, source.Decision], [source.Revision],
+            [Relationship.Create(source.Tenant.Id, source.Project.Id, source.Requirement.Id, source.Decision.Id, "depends_on", source.Actor.Id, details: details)],
+            [], []));
+
+        var replay = ArchiveGraphs.Replay(new ArchiveReaderRegistry().Read(Export("""{"strength":"blocks"}""")).Payload, source.Tenant.Id, source.Project.Id);
+        Assert.Equal("""{"strength":"blocks"}""", Assert.Single(replay.Relationships).Details);
+
+        // What an earlier version wrote is, byte for byte, what is written for a relation without details.
+        var earlier = Export(null);
+        Assert.DoesNotContain("details", Encoding.UTF8.GetString(earlier), StringComparison.OrdinalIgnoreCase);
+        Assert.Null(Assert.Single(ArchiveGraphs.Replay(new ArchiveReaderRegistry().Read(earlier).Payload, source.Tenant.Id, source.Project.Id).Relationships).Details);
+    }
+
+    [Fact]
     public void Unknown_format_and_checksum_mismatch_fail_closed()
     {
         var payload = ArchiveGraphs.Capture(Guid.NewGuid(), Guid.NewGuid(), [], [], [], [], []);

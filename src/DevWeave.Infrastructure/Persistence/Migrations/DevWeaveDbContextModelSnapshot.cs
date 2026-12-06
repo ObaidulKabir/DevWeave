@@ -2806,6 +2806,73 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.ToTable("plan_work_links", (string)null);
                 });
 
+            modelBuilder.Entity("DevWeave.Domain.Planning.RelationProposal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DecisionNote")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("Details")
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ProposedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ProposedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Rationale")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("RelationTypeCode")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid?>("ReplacesRelationshipId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ResolvedRelationshipId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReviewedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SourceItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Status")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("TargetItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SourceItemId", "TenantId", "ProjectId");
+
+                    b.HasIndex("TargetItemId", "TenantId", "ProjectId");
+
+                    b.HasIndex("TenantId", "ProjectId", "Status");
+
+                    b.ToTable("relation_proposals", (string)null);
+                });
+
             modelBuilder.Entity("DevWeave.Domain.Planning.RequirementChangeSet", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3683,6 +3750,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("CreatedBy")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Details")
+                        .HasColumnType("jsonb");
 
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uuid");
@@ -5507,6 +5577,23 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.HasOne("DevWeave.Domain.Lifecycle.WorkItem", null)
                         .WithMany()
                         .HasForeignKey("WorkItemId", "TenantId", "ProjectId")
+                        .HasPrincipalKey("Id", "TenantId", "ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DevWeave.Domain.Planning.RelationProposal", b =>
+                {
+                    b.HasOne("DevWeave.Domain.Knowledge.KnowledgeItem", null)
+                        .WithMany()
+                        .HasForeignKey("SourceItemId", "TenantId", "ProjectId")
+                        .HasPrincipalKey("Id", "TenantId", "ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DevWeave.Domain.Knowledge.KnowledgeItem", null)
+                        .WithMany()
+                        .HasForeignKey("TargetItemId", "TenantId", "ProjectId")
                         .HasPrincipalKey("Id", "TenantId", "ProjectId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();

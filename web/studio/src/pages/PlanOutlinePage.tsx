@@ -2,13 +2,16 @@ import { FormEvent, ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { DesignChangeGate } from '../components/DesignChangeGate';
 import { ItemPicker, type PickerItem } from '../components/ItemPicker';
+import { KnowledgeKindMark } from '../components/KnowledgeKindMark';
 import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
+import { useTemplates } from '../lib/catalogue';
 import { useActiveSchemas } from '../lib/useActiveSchemas';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 export function PlanOutlinePage() {
   const { tenantId, project, live, knowledge, workItems, outline, outlineError, run, refresh, busy } = useWorkspace();
+  const templates = useTemplates();
   const schemas = useActiveSchemas(live);
   const [itemId, setItemId] = useState('');
   const [parentId, setParentId] = useState('');
@@ -113,6 +116,11 @@ export function PlanOutlinePage() {
                 <span className="min-w-0">
                   <span className="font-mono text-xs text-[var(--muted)]">{item?.key ?? id}</span>{' '}
                   <span className="font-semibold">{item?.title ?? 'Knowledge item'}</span>
+                  {item ? (
+                    <span className="mt-1 block">
+                      <KnowledgeKindMark typeId={item.typeId} templates={templates} />
+                    </span>
+                  ) : null}
                 </span>
                 <span className="flex items-center gap-2">
                   {item ? <StateBadge value={item.state} /> : null}
@@ -218,23 +226,29 @@ export function PlanOutlinePage() {
                 : busy
                   ? 'Another change is still being saved.'
                   : null;
-            // A proposal normally arrives with its draft Knowledge item already created; point the reviewer at it.
-            const draft = knowledge.find((item) => item.key === proposal.key && item.title === proposal.title &&
-              item.typeId === proposal.typeId && item.reviewState !== 'Reviewed');
+            // Keys are unique in a project, so the item with the proposal's key is the proposal's draft.
+            const draft = knowledge.find((item) => item.key === proposal.key);
+            const draftReason = (): ReactNode => {
+              if (!draft) {
+                return `No Knowledge item with key ${proposal.key} exists yet. Create it on the Knowledge page and get its revision reviewed first.`;
+              }
+              if (outline.nodes.some((node) => node.itemId === draft.id)) {
+                return `${draft.key} is already part of the outline, so this proposal can only be rejected.`;
+              }
+              if (draft.title !== proposal.title || draft.typeId !== proposal.typeId) {
+                return `${draft.key} no longer matches the proposal: it is "${draft.title}" of type ${draft.typeId}, but the proposal asks for "${proposal.title}" of type ${proposal.typeId}. Change the item back or reject this proposal and propose again.`;
+              }
+              if (!draft.currentRevisionId) return `${draft.key} has no revision to review yet.`;
+              return (
+                <>
+                  The matching draft <strong>{draft.key}</strong> is {draft.reviewState === 'Reviewed' ? 'reviewed' : 'waiting for review'}.{' '}
+                  <Link className="font-semibold underline" to={`/knowledge?item=${draft.id}`}>Open it on the Knowledge page</Link>
+                  {draft.reviewState === 'Reviewed' ? '.' : ', then come back to accept.'}
+                </>
+              );
+            };
             const acceptBlock: ReactNode = generalBlock
-              ?? (matching.length === 0
-                ? (draft
-                  ? (
-                    <>
-                      The matching draft <strong>{draft.key}</strong> is waiting for review.{' '}
-                      <Link className="font-semibold underline" to={`/knowledge?item=${draft.id}`}>Review it on the Knowledge page</Link>
-                      , then come back to accept.
-                    </>
-                  )
-                  : `No Knowledge item matches key ${proposal.key}, title "${proposal.title}" and type ${proposal.typeId}. Create it on the Knowledge page and get its revision reviewed first.`)
-                : !chosen
-                  ? 'Select the matching reviewed item to accept.'
-                  : null);
+              ?? (matching.length === 0 ? draftReason() : !chosen ? 'Select the matching reviewed item to accept.' : null);
             const note = decisionNotes[proposal.id] ?? '';
             const blockId = `proposal-block-${proposal.id}`;
             return (

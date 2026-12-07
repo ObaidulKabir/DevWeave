@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
-import { describeEdge, relationWords, useRelationPhrases, useRelationTypes } from '../lib/catalogue';
-import { humanizeKey, knowledgeTypeLabel } from '../lib/content';
+import { describeEdge, relationWords, useRelationPhrases, useRelationTypes, useTemplates } from '../lib/catalogue';
+import { humanizeKey } from '../lib/content';
 import { describeDetails } from '../lib/relations';
 import { describeWork } from '../lib/workStatus';
 import type { KnowledgeItem, KnowledgeRevision, Relationship, WorkItem } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { ContentView } from './ContentView';
+import { KnowledgeKindMark } from './KnowledgeKindMark';
 import { StateBadge } from './StateBadge';
 
 export type MapSelection = { kind: 'knowledge' | 'relation' | 'work'; id: string };
@@ -19,6 +20,7 @@ function KnowledgePeek({
   item: KnowledgeItem;
   onOpen: () => void;
 }) {
+  const templates = useTemplates();
   return (
     <button
       type="button"
@@ -27,6 +29,9 @@ function KnowledgePeek({
     >
       <span className="font-mono text-[11px] font-semibold text-[var(--muted)]">{item.key}</span>
       <span className="mt-0.5 block text-sm font-semibold leading-snug">{item.title}</span>
+      <span className="mt-1.5 block">
+        <KnowledgeKindMark typeId={item.typeId} templates={templates} />
+      </span>
       {item.description?.trim() ? (
         <span className="mt-1 line-clamp-3 block text-xs leading-relaxed text-[var(--muted)]">{item.description.trim()}</span>
       ) : (
@@ -46,6 +51,7 @@ function KnowledgeReading({
   const { tenantId, live, knowledge, outline, relationships, workItems } = useWorkspace();
   const phrases = useRelationPhrases();
   const [revision, setRevision] = useState<KnowledgeRevision | null>(null);
+  const templates = useTemplates();
   const [revisionStatus, setRevisionStatus] = useState<'idle' | 'loading' | 'ready' | 'empty' | 'error'>('idle');
 
   useEffect(() => {
@@ -93,9 +99,10 @@ function KnowledgeReading({
 
   return (
     <div className="mt-4 space-y-4 text-sm">
-      <p className="text-xs text-[var(--muted)]">
-        {knowledgeTypeLabel(item.typeId)} · revision {item.currentRevisionNumber}
-      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <KnowledgeKindMark typeId={item.typeId} templates={templates} />
+        <span className="text-xs text-[var(--muted)]">revision {item.currentRevisionNumber}</span>
+      </div>
       <div className="flex flex-wrap gap-2">
         <StateBadge label="status" value={item.state} />
         <StateBadge label="review" value={item.reviewState} />
@@ -256,6 +263,19 @@ function RelationReading({
   );
 }
 
+function WorkPeek({ work, onOpen }: { work: WorkItem; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="block w-full rounded-lg border border-[var(--line)] bg-white px-3 py-2 text-left hover:border-[var(--signal)]"
+    >
+      <span className="font-mono text-[11px] font-semibold text-[var(--muted)]">{work.key}</span>
+      <span className="mt-0.5 block text-sm font-semibold leading-snug">{work.title}</span>
+    </button>
+  );
+}
+
 function WorkReading({
   work,
   onSelect,
@@ -263,8 +283,13 @@ function WorkReading({
   work: WorkItem;
   onSelect: (selection: MapSelection) => void;
 }) {
-  const { knowledge, outline, workItems } = useWorkspace();
+  const { knowledge, outline, workItems, milestones } = useWorkspace();
   const status = describeWork(work, { items: workItems, nameOf: () => 'An agent' });
+  const milestone = milestones.find((item) => item.id === work.milestoneId);
+  const waits = (work.dependsOn ?? [])
+    .map((id) => workItems.find((item) => item.id === id))
+    .filter((item): item is WorkItem => Boolean(item));
+  const unblocks = workItems.filter((item) => item.dependsOn?.includes(work.id));
   const linked = outline.links
     .filter((link) => link.workItemId === work.id)
     .map((link) => knowledge.find((item) => item.id === link.knowledgeItemId))
@@ -274,12 +299,36 @@ function WorkReading({
       <p>
         <strong>{status.short}.</strong> {status.explain}
       </p>
+      <p className="text-xs text-[var(--muted)]">
+        {milestone ? `${milestone.key} · ${milestone.title}` : 'No milestone'}
+        {waits.length > 0 ? ` · waits for ${waits.map((item) => item.key).join(', ')}` : ' · nothing blocks it'}
+      </p>
       <section className="rounded-xl border border-[var(--line)] border-l-4 border-l-amber-600 bg-white px-4 py-3">
         <h4 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Description</h4>
         <p className="mt-2 whitespace-pre-wrap leading-relaxed">
           {work.description?.trim() || 'No description is stored on this work item.'}
         </p>
       </section>
+      {waits.length > 0 ? (
+        <section>
+          <h4 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Waits for</h4>
+          <div className="mt-2 space-y-2">
+            {waits.map((item) => (
+              <WorkPeek key={item.id} work={item} onOpen={() => onSelect({ kind: 'work', id: item.id })} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+      {unblocks.length > 0 ? (
+        <section>
+          <h4 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Unblocks</h4>
+          <div className="mt-2 space-y-2">
+            {unblocks.map((item) => (
+              <WorkPeek key={item.id} work={item} onOpen={() => onSelect({ kind: 'work', id: item.id })} />
+            ))}
+          </div>
+        </section>
+      ) : null}
       {linked.length > 0 ? (
         <section>
           <h4 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Knowledge it builds on</h4>
@@ -312,7 +361,7 @@ export function MapInspector({
   const work = selection?.kind === 'work' ? workItems.find((item) => item.id === selection.id) : undefined;
   const record = knowledgeItem ?? relation ?? work;
 
-  const kindLabel = knowledgeItem ? 'Knowledge' : relation ? 'Relation' : work ? 'Work' : 'Reading';
+  const kindLabel = knowledgeItem ? 'Knowledge' : relation ? 'Relation' : work ? 'Work item' : 'Reading';
   const title = knowledgeItem?.title ?? work?.title ?? (relation ? humanizeKey(relation.relationTypeCode) : 'Click a card to read it');
   const key = knowledgeItem?.key ?? work?.key ?? relation?.relationTypeCode;
 

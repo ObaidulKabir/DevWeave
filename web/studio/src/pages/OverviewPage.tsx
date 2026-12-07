@@ -8,6 +8,8 @@ import { PlanVersionStatusCard } from '../components/PlanVersionStatusCard';
 import { SpecStatusCard } from '../components/SpecStatusCard';
 import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
+import { useTemplates } from '../lib/catalogue';
+import { knowledgeKind } from '../lib/knowledgeKind';
 import { channelMessageCount } from '../lib/coordination';
 import { formatWhen } from '../lib/format';
 import { humanizeMetric } from '../lib/metricLabels';
@@ -17,6 +19,7 @@ import { useWorkspace } from '../workspace/WorkspaceContext';
 export function OverviewPage() {
   const { tenantId, project, metrics, knowledge, workItems, evidence, activities, campaigns, channels, live } =
     useWorkspace();
+  const templates = useTemplates();
   const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
   const [codebaseTargets, setCodebaseTargets] = useState<CodebaseTarget[]>([]);
   const planningSteps = [
@@ -216,7 +219,7 @@ export function OverviewPage() {
                 <Row
                   key={item.id}
                   title={item.title}
-                  subtitle={`${item.key} · ${item.typeId}`}
+                  subtitle={`${item.key} · ${knowledgeKind(item.typeId, templates).category} · ${knowledgeKind(item.typeId, templates).name}`}
                   meta={
                     <div className="flex flex-col items-end gap-1">
                       <StateBadge value={item.state} />

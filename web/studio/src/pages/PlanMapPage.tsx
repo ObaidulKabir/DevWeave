@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { MapInspector } from '../components/MapInspector';
-import { humanizeKey, knowledgeTypeLabel } from '../lib/content';
+import { useTemplates } from '../lib/catalogue';
+import { humanizeKey } from '../lib/content';
+import { knowledgeKind } from '../lib/knowledgeKind';
+import { layoutWorkLane, workDependencyPath } from '../lib/planMapWork';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 type Selection = { kind: 'knowledge' | 'relation' | 'work'; id: string } | null;
@@ -59,15 +62,6 @@ function truncate(value: string, max: number) {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-function typeAccent(typeId: string) {
-  if (typeId.includes('goal')) return '#0f766e';
-  if (typeId.includes('module')) return '#0369a1';
-  if (typeId.includes('requirement')) return '#7c3aed';
-  if (typeId.includes('decision')) return '#b45309';
-  if (typeId.includes('constraint')) return '#be123c';
-  return '#0f766e';
-}
-
 function elbow(x1: number, y1: number, x2: number, y2: number, bend = 0.45) {
   const mx = x1 + (x2 - x1) * bend;
   return `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
@@ -101,9 +95,10 @@ function MapCard({
   onSelect: () => void;
   onDragStart: (clientX: number, clientY: number) => void;
 }) {
+  const kindName = node.kind === 'work' ? 'work item' : node.kind;
   const label = node.detail
-    ? `${node.kind}: ${node.key}, ${node.title}. ${node.detail}`
-    : `${node.kind}: ${node.key}, ${node.title}. ${node.subtitle}. Drag to reposition.`;
+    ? `${kindName}: ${node.key}, ${node.title}. ${node.detail}`
+    : `${kindName}: ${node.key}, ${node.title}. ${node.subtitle}. Drag to reposition.`;
   return (
     <g
       role="button"
@@ -146,7 +141,7 @@ function MapCard({
       />
       <rect x={node.x} y={node.y} width={5} height={NODE_H} rx={2.5} fill={node.accent} />
       <text x={node.x + 16} y={node.y + 22} fill={node.accent} fontSize={11} fontWeight={700} fontFamily="IBM Plex Mono, ui-monospace, monospace">
-        {truncate(node.key, 28)}
+        {truncate(node.kind === 'work' ? `${node.key} · work item` : node.key, 32)}
       </text>
       <text x={node.x + 16} y={node.y + 42} fill="#0b1320" fontSize={12.5} fontWeight={600}>
         {truncate(node.title, 28)}
@@ -160,6 +155,7 @@ function MapCard({
 
 export function PlanMapPage() {
   const { project, live, knowledge, relationships, workItems, milestones, outline, outlineError } = useWorkspace();
+  const templates = useTemplates();
   const outlineNodes = outline?.nodes ?? [];
   const outlineLinks = outline?.links ?? [];
   const [showRevoked, setShowRevoked] = useState(false);
@@ -249,16 +245,17 @@ export function PlanMapPage() {
     const knowledgeNodes: MapNode[] = knowledge.map((item) => {
       const depth = Math.min(depthById.get(item.id) ?? 0, 4);
       const description = item.description?.trim().replace(/\s+/g, ' ') ?? '';
+      const kind = knowledgeKind(item.typeId, templates);
       return {
         id: item.id,
         key: item.key,
         title: item.title,
-        subtitle: description || `${knowledgeTypeLabel(item.typeId)} · ${item.state}`,
+        subtitle: `${kind.category} · ${kind.name}`,
         detail: description || undefined,
         x: KNOWLEDGE_ORIGIN_X + depth * (NODE_W + DEPTH_GAP),
         y: yById.get(item.id) ?? PAD_TOP,
         kind: 'knowledge' as const,
-        accent: typeAccent(item.typeId),
+        accent: kind.accent,
         depth,
       };
     });
@@ -288,58 +285,26 @@ export function PlanMapPage() {
     });
     const relationNodeById = new Map(relationNodes.map((node) => [node.id, node]));
 
-    const linkedKnowledgeY = (workId: string) => {
-      const pinned = outlineLinks
-        .filter((link) => link.workItemId === workId)
-        .map((link) => knowledgeNodeById.get(link.knowledgeItemId)?.y)
-        .filter((y): y is number => typeof y === 'number');
-      if (pinned.length) return pinned.reduce((sum, y) => sum + y, 0) / pinned.length;
-      const mentioned = knowledge
-        .filter((item) => mentionsKey(workItems.find((work) => work.id === workId)?.description, item.key))
-        .map((item) => knowledgeNodeById.get(item.id)?.y)
-        .filter((y): y is number => typeof y === 'number');
-      if (mentioned.length) return mentioned.reduce((sum, y) => sum + y, 0) / mentioned.length;
-      return null;
-    };
-
-    const workNodes: MapNode[] = [];
-    const milestoneBands: { id: string; label: string; y: number; height: number }[] = [];
-    let workCursor = PAD_TOP;
-    for (const group of [
-      ...milestones.map((item) => ({ id: item.id, label: `${item.key} · ${item.title}` })),
-      { id: '', label: 'No milestone' },
-    ]) {
-      const items = workItems
-        .filter((item) =>
-          group.id ? item.milestoneId === group.id : !milestones.some((milestone) => milestone.id === item.milestoneId),
-        )
-        .sort((a, b) => (linkedKnowledgeY(a.id) ?? 1e9) - (linkedKnowledgeY(b.id) ?? 1e9));
-      if (!items.length && !group.id) continue;
-      const start = workCursor;
-      workCursor += 40;
-      for (const item of items) {
-        const preferred = linkedKnowledgeY(item.id);
-        const y = preferred == null ? workCursor : Math.max(workCursor, preferred);
-        const description = item.description?.trim().replace(/\s+/g, ' ') ?? '';
-        workNodes.push({
-          id: item.id,
-          key: item.key,
-          title: item.title,
-          subtitle: description || `report ${item.reportedState} · verify ${item.verificationState}`,
-          detail: description || undefined,
-          x: workX,
-          y,
-          kind: 'work',
-          accent: '#b45309',
-        });
-        workCursor = y + ROW;
-      }
-      milestoneBands.push({ id: group.id, label: group.label, y: start, height: Math.max(ROW, workCursor - start + 8) });
-      workCursor += 16;
-    }
+    const workLane = layoutWorkLane(workItems, milestones, workX, PAD_TOP, NODE_W, ROW);
+    const workById = new Map(workItems.map((item) => [item.id, item]));
+    const workNodes: MapNode[] = workLane.nodes.map((placed) => {
+      const item = workById.get(placed.id)!;
+      return {
+        id: item.id,
+        key: item.key,
+        title: item.title,
+        subtitle: placed.subtitle,
+        detail: placed.detail,
+        x: workX,
+        y: placed.y,
+        kind: 'work' as const,
+        accent: '#b45309',
+      };
+    });
+    const milestoneBands = workLane.bands;
     const workNodeById = new Map(workNodes.map((node) => [node.id, node]));
 
-    const mapWidth = Math.max(980, workX + NODE_W + 40);
+    const mapWidth = Math.max(980, workLane.width);
     const mapHeight = Math.max(
       420,
       ...knowledgeNodes.map((node) => node.y + NODE_H + 48),
@@ -361,10 +326,11 @@ export function PlanMapPage() {
       mapHeight,
       relationX,
       workX,
+      workLaneWidth: workLane.laneWidth,
       knowledgeLaneWidth,
       maxDepth,
     };
-  }, [knowledge, relationships, workItems, milestones, outlineNodes, outlineLinks, showRevoked]);
+  }, [knowledge, relationships, workItems, milestones, outlineNodes, outlineLinks, showRevoked, templates]);
 
   useEffect(() => {
     if (fitted || layout.mapWidth < 100) return;
@@ -543,7 +509,7 @@ export function PlanMapPage() {
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">Project planning diagram</p>
         <h2 className="font-display mt-2 text-2xl font-bold">Plan map: {project?.name ?? 'current project'}</h2>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
-          Knowledge is laid out as an outline tree, left to right. Each card shows the start of its description. Click a card to read the full description, the current revision, and the items around it.
+          Knowledge is laid out as an outline tree, left to right. Each card on the right is one work item, grouped in a band for its milestone. An amber line runs from the work item that must finish first into the work item that waits. Click a card to read it.
           Drag a card when a line crosses it. Layout changes stay in this browser session only.
         </p>
         {!live && <p className="mt-3 text-xs text-amber-800">Preview mode has no persisted plan. Connect a live tenant to display its records.</p>}
@@ -568,7 +534,7 @@ export function PlanMapPage() {
           <span><span className="font-semibold text-violet-700">Violet</span> pinned Work link</span>
           <span><span className="font-semibold text-sky-700">Blue</span> outline parent → child</span>
           <span><span className="font-semibold text-teal-700">Teal</span> knowledge relation</span>
-          <span><span className="font-semibold text-amber-700">Amber</span> work dependency</span>
+          <span><span className="font-semibold text-amber-700">Amber</span> this work item waits for that work item</span>
           <span><span className="font-semibold text-slate-600">Dashed gray</span> key mention only</span>
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -618,7 +584,7 @@ export function PlanMapPage() {
       >
         <div className="flex flex-wrap items-center gap-3 border-b border-[var(--line)] px-5 py-3 text-xs text-[var(--muted)]">
           <span>
-            {knowledge.length} knowledge · {layout.visibleRelations.length} relations · {milestones.length} milestones · {workItems.length} work
+            {knowledge.length} knowledge · {layout.visibleRelations.length} relations · {milestones.length} milestones · {workItems.length} work items
             <span className="ml-2">
               {fullscreen
                 ? 'Fullscreen · Esc to exit · click a card to read its description.'
@@ -673,21 +639,21 @@ export function PlanMapPage() {
             <rect width={placed.mapWidth} height={placed.mapHeight} fill="#f5f8fc" />
             <rect x={12} y={72} width={layout.knowledgeLaneWidth + 12} height={placed.mapHeight - 84} rx={18} fill="#ecfdf8" opacity={0.55} />
             <rect x={layout.relationX - 16} y={72} width={NODE_W + 32} height={placed.mapHeight - 84} rx={18} fill="#eef2ff" opacity={0.45} />
-            <rect x={layout.workX - 16} y={72} width={NODE_W + 32} height={placed.mapHeight - 84} rx={18} fill="#fff7ed" opacity={0.45} />
+            <rect x={layout.workX - 16} y={72} width={layout.workLaneWidth + 8} height={placed.mapHeight - 84} rx={18} fill="#fff7ed" opacity={0.45} />
 
             <text x={KNOWLEDGE_ORIGIN_X} y={36} fill="#0f766e" fontSize={14} fontWeight={700}>01  KNOWLEDGE</text>
             <text x={layout.relationX} y={36} fill="#525ba3" fontSize={14} fontWeight={700}>02  RELATIONS</text>
-            <text x={layout.workX} y={36} fill="#b45309" fontSize={14} fontWeight={700}>03  MILESTONES + WORK</text>
+            <text x={layout.workX} y={36} fill="#b45309" fontSize={14} fontWeight={700}>03  WORK ITEMS</text>
             <text x={KNOWLEDGE_ORIGIN_X} y={58} fill="#5b6b7c" fontSize={11}>Drag cards to clarify links</text>
             <text x={layout.relationX} y={58} fill="#5b6b7c" fontSize={11}>Aligned to linked items</text>
-            <text x={layout.workX} y={58} fill="#5b6b7c" fontSize={11}>Grouped by milestone</text>
+            <text x={layout.workX} y={58} fill="#5b6b7c" fontSize={11}>One card is one work item, inside its milestone.</text>
 
             {layout.milestoneBands.map((band) => (
               <g key={band.id || 'unassigned'}>
-                <rect x={layout.workX - 12} y={band.y - 6} width={NODE_W + 24} height={band.height} rx={14} fill="#fff7ed" stroke="#f5d6b1" />
+                <rect x={layout.workX - 12} y={band.y} width={layout.workLaneWidth - 8} height={band.height} rx={14} fill="#fff7ed" stroke="#e8b07a" />
                 <title>{band.label}</title>
-                <text x={layout.workX} y={band.y + 14} fill="#92400e" fontSize={11} fontWeight={700}>
-                  {truncate(band.label, 34)}
+                <text x={layout.workX} y={band.y + 16} fill="#92400e" fontSize={11} fontWeight={700}>
+                  {truncate(band.count === 0 ? `${band.label} · no work items yet` : `${band.label} · ${band.count} work ${band.count === 1 ? 'item' : 'items'}`, 42)}
                 </text>
               </g>
             ))}
@@ -773,17 +739,21 @@ export function PlanMapPage() {
                 const prerequisite = placed.workNodeById.get(dependencyId);
                 const dependent = placed.workNodeById.get(item.id);
                 if (!prerequisite || !dependent) return null;
-                const right = Math.max(prerequisite.x, dependent.x) + NODE_W + 24;
+                const visible = edgeVisible(prerequisite.id, dependent.id);
                 return (
                   <path
                     key={`${dependencyId}:${item.id}`}
-                    d={`M ${prerequisite.x + NODE_W} ${prerequisite.y + NODE_H / 2} C ${right} ${prerequisite.y + NODE_H / 2}, ${right} ${dependent.y + NODE_H / 2}, ${dependent.x + NODE_W + 6} ${dependent.y + NODE_H / 2}`}
+                    d={workDependencyPath(prerequisite, dependent, NODE_W, NODE_H)}
                     fill="none"
                     stroke="#b45309"
-                    strokeWidth={2}
+                    strokeWidth={2.4}
                     markerEnd="url(#work-arrow)"
-                    opacity={edgeVisible(prerequisite.id, dependent.id) ? 0.9 : 0.08}
-                  />
+                    opacity={visible ? 0.95 : 0.08}
+                    role="img"
+                    aria-label={`${dependent.key} waits for ${prerequisite.key}`}
+                  >
+                    <title>{dependent.key} waits for {prerequisite.key}</title>
+                  </path>
                 );
               }),
             )}

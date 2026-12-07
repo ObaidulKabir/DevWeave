@@ -339,6 +339,130 @@ public sealed class WorkItemTests
         Assert.Null(item.EstimatedFinishFrom);
     }
 
+    [Fact]
+    public void A_heartbeat_cannot_leave_the_earliest_finish_after_the_new_deadline()
+    {
+        var holder = PrincipalId.New();
+        var item = Create();
+        var early = DateTimeOffset.UtcNow.AddMinutes(50);
+        var late = DateTimeOffset.UtcNow.AddMinutes(80);
+        item.StartWork(holder, "claimed", 1, early, late);
+
+        var sooner = DateTimeOffset.UtcNow.AddMinutes(20);
+        item.Touch(holder, "bringing it forward", item.Version, finishBy: sooner);
+
+        Assert.Equal(sooner, item.EstimatedFinishFrom);
+        Assert.Equal(sooner, item.EstimatedFinishBy);
+    }
+
+    [Fact]
+    public void A_takeover_without_a_new_estimate_clears_the_previous_promise()
+    {
+        var first = PrincipalId.New();
+        var second = PrincipalId.New();
+        var item = Create();
+        item.StartWork(first, "claimed", 1, DateTimeOffset.UtcNow.AddMinutes(5), DateTimeOffset.UtcNow.AddMinutes(20));
+
+        item.Reclaim(second, "stale", item.Version);
+
+        Assert.Equal(second, item.ReportedBy);
+        Assert.Null(item.EstimatedFinishFrom);
+        Assert.Null(item.EstimatedFinishBy);
+    }
+
+    [Fact]
+    public void Creation_refuses_a_blank_or_oversized_field_and_an_unknown_priority()
+    {
+        var tenant = new TenantId(Guid.NewGuid());
+        var project = new ProjectId(Guid.NewGuid());
+        var actor = PrincipalId.New();
+
+        Assert.Throws<ArgumentException>(() => WorkItem.Create(tenant, project, " ", "Title", "Body", null, null, null, WorkPriority.Normal, actor));
+        Assert.Throws<ArgumentException>(() => WorkItem.Create(tenant, project, new string('k', 101), "Title", "Body", null, null, null, WorkPriority.Normal, actor));
+        Assert.Throws<ArgumentException>(() => WorkItem.Create(tenant, project, "K", " ", "Body", null, null, null, WorkPriority.Normal, actor));
+        Assert.Throws<ArgumentException>(() => WorkItem.Create(tenant, project, "K", new string('t', 201), "Body", null, null, null, WorkPriority.Normal, actor));
+        Assert.Throws<ArgumentNullException>(() => WorkItem.Create(tenant, project, "K", "Title", null!, null, null, null, WorkPriority.Normal, actor));
+        Assert.Throws<ArgumentException>(() => WorkItem.Create(tenant, project, "K", "Title", new string('d', 4001), null, null, null, WorkPriority.Normal, actor));
+        Assert.Throws<ArgumentOutOfRangeException>(() => WorkItem.Create(tenant, project, "K", "Title", "Body", null, null, null, (WorkPriority)99, actor));
+
+        var created = WorkItem.Create(tenant, project, "K", "Title", new string('d', 4000), null, null, null, WorkPriority.Low, actor);
+        Assert.Equal(4000, created.Description.Length);
+    }
+
+    [Fact]
+    public void Replanning_changes_the_plan_without_touching_reported_work_and_a_repeat_changes_nothing()
+    {
+        var actor = PrincipalId.New();
+        var owner = PrincipalId.New();
+        var item = Create();
+        item.Report(ReportedExecutionState.Completed, actor, "done", 1);
+        var reportedVersion = item.Version;
+        var due = DateTimeOffset.UtcNow.AddDays(3);
+
+        Assert.Throws<WorkItemConcurrencyException>(() =>
+            item.Replan("New title", "New body", null, owner, due, WorkPriority.High, actor, "scope grew", 1));
+        Assert.Throws<ArgumentException>(() =>
+            item.Replan(" ", "New body", null, owner, due, WorkPriority.High, actor, "scope grew", item.Version));
+        Assert.Throws<ArgumentException>(() =>
+            item.Replan("New title", new string('d', 4001), null, null, null, WorkPriority.High, actor, "scope grew", item.Version));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            item.Replan("New title", "New body", null, null, null, (WorkPriority)99, actor, "scope grew", item.Version));
+        Assert.Throws<ArgumentException>(() =>
+            item.Replan("New title", "New body", null, null, null, WorkPriority.High, actor, " ", item.Version));
+
+        var change = item.Replan("New title", "New body", null, owner, due, WorkPriority.High, actor, "scope grew", item.Version);
+
+        Assert.NotNull(change);
+        Assert.Equal(WorkItemTransitionDimension.Details, change.Dimension);
+        Assert.Equal("New title", item.Title);
+        Assert.Equal("New body", item.Description);
+        Assert.Equal(owner, item.OwnerId);
+        Assert.Equal(due, item.DueAt);
+        Assert.Equal(WorkPriority.High, item.Priority);
+        Assert.Equal(ReportedExecutionState.Completed, item.ReportedState);
+        Assert.Equal(reportedVersion + 1, item.Version);
+
+        Assert.Null(item.Replan("New title", "New body", null, owner, due, WorkPriority.High, actor, "again", item.Version));
+        Assert.Equal(reportedVersion + 1, item.Version);
+    }
+
+    [Fact]
+    public void A_check_and_a_rejection_cannot_be_repeated_and_failed_work_can_be_sent_back()
+    {
+        var builder = PrincipalId.New();
+        var reviewer = PrincipalId.New();
+        var item = Create();
+        item.Report(ReportedExecutionState.Completed, builder, "done", 1);
+        item.Verify(reviewer, "checked", item.Version);
+        Assert.Throws<InvalidOperationException>(() => item.Verify(PrincipalId.New(), "again", item.Version));
+
+        item.Approve(PrincipalId.New(), "fine", item.Version);
+        Assert.Throws<InvalidOperationException>(() => item.Approve(PrincipalId.New(), "again", item.Version));
+
+        var rejected = Create();
+        Assert.Throws<InvalidOperationException>(() => rejected.RejectApproval(reviewer, "no", 1));
+        rejected.Report(ReportedExecutionState.Completed, builder, "done", 1);
+        rejected.Verify(reviewer, "checked", rejected.Version);
+        rejected.RejectApproval(PrincipalId.New(), "not acceptable", rejected.Version);
+        Assert.Throws<InvalidOperationException>(() => rejected.RejectApproval(reviewer, "again", rejected.Version));
+        var sentBack = rejected.SendBack(reviewer, "try another way", rejected.Version);
+        Assert.Equal(ReportedExecutionState.NotStarted, rejected.ReportedState);
+        Assert.Equal(WorkApprovalState.Pending, rejected.ApprovalState);
+        Assert.Contains(sentBack, change => change.ToState == "NotStarted");
+
+        var failed = Create();
+        failed.Report(ReportedExecutionState.Failed, builder, "could not", 1);
+        Assert.Throws<InvalidOperationException>(() => failed.Verify(reviewer, "a failure is not finished work", failed.Version));
+        var sent = failed.SendBack(reviewer, "try another way", failed.Version);
+        Assert.Equal(ReportedExecutionState.NotStarted, failed.ReportedState);
+        Assert.Contains(sent, change => change.ToState == "NotStarted");
+
+        var planned = Create();
+        planned.ChangePlannedState(PlannedWorkState.Cancelled, builder, "drop", 1);
+        planned.ChangePlannedState(PlannedWorkState.Planned, builder, "bring it back", planned.Version);
+        Assert.Equal(PlannedWorkState.Planned, planned.PlannedState);
+    }
+
     private static WorkItem Create() =>
         WorkItem.Create(new TenantId(Guid.NewGuid()), new ProjectId(Guid.NewGuid()),
             "DW-1", "Implement endpoint", "Work item description", null, null, null,

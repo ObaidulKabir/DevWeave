@@ -5,7 +5,7 @@ failure:
 
 1. **Tests and builds**, on GitHub's machines: the backend with its tests, and Studio.
 2. **Images**, on GitHub's machines: `api`, `workers` and `studio` are built, tagged with the DevWeave version
-   (`docs/version-policy.md`) and stored in GitHub's container registry as `ghcr.io/obaidulkabir/devweave/<service>`.
+   (`docs/version-policy.md`) and stored in GitHub's container registry as `ghcr.io/obaidulkabir/devweave:<service>-<version>`.
 3. **Deploy**, on the production server: `scripts/ops/deploy-version.sh <version>` downloads all three images, starts
    them, and waits until the API reports ready. The API applies its database migrations as it starts.
 

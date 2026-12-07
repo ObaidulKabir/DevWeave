@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
-import { describeEdge, relationWords, useRelationPhrases } from '../lib/catalogue';
+import { describeEdge, relationWords, useRelationPhrases, useRelationTypes } from '../lib/catalogue';
 import { humanizeKey, knowledgeTypeLabel } from '../lib/content';
+import { describeDetails } from '../lib/relations';
 import type { KnowledgeItem, KnowledgeRevision, Relationship, WorkItem } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { ContentView } from './ContentView';
@@ -231,6 +232,7 @@ function RelationReading({
 }) {
   const { knowledge } = useWorkspace();
   const phrases = useRelationPhrases();
+  const details = describeDetails(relation.relationTypeCode, relation.details, useRelationTypes());
   const source = knowledge.find((item) => item.id === relation.sourceItemId);
   const target = knowledge.find((item) => item.id === relation.targetItemId);
   return (
@@ -242,6 +244,8 @@ function RelationReading({
         {' '}
         <span className="font-semibold">{target?.title ?? 'Unknown item'}</span>
       </p>
+      {details ? <p className="text-xs text-[var(--ink-soft)]">{details}</p> : null}
+      {relation.rationale ? <p className="text-xs text-[var(--muted)]">Because: {relation.rationale}</p> : null}
       <StateBadge value={relation.status} />
       <div className="space-y-2">
         {source ? <KnowledgePeek item={source} onOpen={() => onSelect({ kind: 'knowledge', id: source.id })} /> : null}

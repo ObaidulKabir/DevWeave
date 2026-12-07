@@ -267,6 +267,11 @@ As delivered (phase 3), four rules differ from the tables below. `contains` conn
 type name. `contributes_to` also accepts a goal or a flow, `serves` a flow, and `emits` an external system. `approved_by`
 and `generated_by` stay registered, as SRS REL-003 requires, but are no longer offered.
 
+The attributes are called details in Studio and over MCP, and each relation type lists its own (`details`). All are
+optional. `associates_with` names the two ends `sourceRole` and `targetRole` instead of one `roles` field. The same two
+items have a relation once, except two entities, which can be linked in more than one way. A relationship is never edited:
+correcting one ends it and records another.
+
 Every relation reads naturally from both ends ("REQ-ORDER **is verified by** TC-ORDER-1"), has endpoint rules, and may
 carry attributes. "Any" means any Knowledge type, including pack types.
 
@@ -476,7 +481,7 @@ the test case type. Tenant extensions come later, as the specification catalogue
 | --- | --- | --- |
 | 1. Template format and facets (delivered 2026-12-06) | Template structure, shared facets, labels and help on the 15 existing schemas (1.1), `get_template`, richer `list_schemas` | An agent picks a type and fills it correctly from the template alone |
 | 2. Studio forms (delivered 2026-12-06) | A guided form for any template; inverse labels; readiness shown | No type needs the JSON editor for ordinary editing |
-| 3. Core universal types and relations | 16 new types: the 13 core ones, domain event, deployment node and environment; the 24 new relations with endpoint rules; relation attributes; adding relations after the first plan, by a person in Studio and as an agent's proposal a person approves | A planning chat can describe a whole application in the catalogue |
+| 3. Core universal types and relations (delivered 2026-12-07) | 16 new types: the 13 core ones, domain event, deployment node and environment; the 24 new relations with endpoint rules; relation attributes; adding relations after the first plan, by a person in Studio and as an agent's proposal a person approves | A planning chat can describe a whole application in the catalogue |
 | 4. Readiness and views | Readiness checks; the decision view with impact; the implementation bundle on claimed work | An agent builds a work item from its bundle with no follow-up questions in a test set |
 | 5. Extended universal types | The 6 remaining extended types: use case, code list, journey, message, configuration item, runbook | — |
 | 6. Packs | Packs built in the order decided (section 14), each switchable per project | A project in that domain records its design without notes or workarounds |

@@ -121,8 +121,16 @@ jobs:
         run: |
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           for service in api workers studio; do
-            docker tag "devweave-$service" "$REGISTRY:$service-$DEVWEAVE_VERSION"
-            docker push "$REGISTRY:$service-$DEVWEAVE_VERSION"
+            image="$REGISTRY/$service:$DEVWEAVE_VERSION"
+            docker tag "devweave-$service" "$image"
+            # GitHub can refuse the first upload of a new package ("denied") while it is still creating it.
+            # The same upload works moments later, so try again before giving up.
+            for attempt in 1 2 3 4 5; do
+              if docker push "$image"; then break; fi
+              if [ "$attempt" = 5 ]; then exit 1; fi
+              echo "::warning::Storing $image failed (attempt $attempt of 5). Trying again."
+              sleep $((attempt * 15))
+            done
           done
 
   # ─── Deploy to Production ────────────────────────────────────────

@@ -63,7 +63,7 @@ export interface FormField {
   example?: unknown;
   required: boolean;
   kind: FieldKind;
-  /** The only values the schema accepts. */
+  /** The only values the schema accepts; on a list, the only entries. */
   choices?: string[];
   /** Values the template suggests for a free-text field. */
   suggestions?: string[];
@@ -148,7 +148,8 @@ export function fieldFrom(name: string, schema: unknown, required: boolean, hint
       if (!isObject(items)) return { ...base, kind: 'json' };
       const itemTypes = typesOf(items);
       if (itemTypes.length === 1 && itemTypes[0] === 'string' && !UNSUPPORTED_KEYWORDS.some((k) => k in items)) {
-        return { ...base, kind: 'list', minItems };
+        const choices = Array.isArray(items.enum) ? (items.enum as string[]) : undefined;
+        return { ...base, kind: 'list', choices, minItems };
       }
       if (itemTypes.length === 1 && itemTypes[0] === 'object' && isObject(items.properties)) {
         const columns = groupFields(items, hint?.columns ?? undefined);
@@ -209,6 +210,33 @@ export function buildForm(schemaDocument: unknown, template?: TemplateView | nul
     return { ...root, fields: [...members.filter((field) => field.name !== 'facets'), ...facets] };
   }
   return root.kind === 'map' ? root : null;
+}
+
+const KIND_OF_INPUT: Record<TemplateFieldView['input'], FieldKind> = {
+  text: 'text',
+  longText: 'longText',
+  number: 'number',
+  date: 'date',
+  choice: 'choice',
+  list: 'list',
+  table: 'table',
+  group: 'group',
+  yesNo: 'boolean',
+};
+
+/** A form from fields alone, for content whose rules are exactly its fields, such as a relation's details. */
+export function formFromFields(fields: TemplateFieldView[]): FormField {
+  const field = (view: TemplateFieldView): FormField => ({
+    name: view.name,
+    label: view.label,
+    help: view.help,
+    example: view.example ?? undefined,
+    required: view.required,
+    kind: KIND_OF_INPUT[view.input] ?? 'text',
+    choices: view.choices ?? undefined,
+    fields: view.columns?.map(field),
+  });
+  return { name: '', label: '', required: true, kind: 'group', fields: fields.map(field) };
 }
 
 /** Whether a value counts as filled in. */

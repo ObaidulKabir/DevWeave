@@ -1,4 +1,7 @@
+using System.Text.Json.Nodes;
+using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Planning;
+using DevWeave.Domain.Relations;
 
 namespace DevWeave.Application.Planning;
 
@@ -116,4 +119,69 @@ public static class PlanDesignProjection
         },
         next = "A person reviews this on the Work page and creates the work item; until then nothing is claimable.",
     };
+
+    /// <summary>A relationship with the sentence it stands for, so nobody has to look its two items up.</summary>
+    public static object Relation(RelationshipView view) => new
+    {
+        id = view.Relationship.Id.Value,
+        view.Relationship.RelationTypeCode,
+        reads = Sentence(view.Source, view.Relationship.RelationTypeCode, view.Target),
+        sourceItemId = view.Source.Id.Value,
+        sourceKey = view.Source.Key,
+        targetItemId = view.Target.Id.Value,
+        targetKey = view.Target.Key,
+        view.Relationship.Rationale,
+        details = Json(view.Relationship.Details),
+    };
+
+    public static object RelationProposal(RelationProposalView view) => new
+    {
+        id = view.Proposal.Id.Value,
+        view.Proposal.RelationTypeCode,
+        reads = Sentence(view.Source, view.Proposal.RelationTypeCode, view.Target),
+        sourceItemId = view.Source.Id.Value,
+        sourceKey = view.Source.Key,
+        targetItemId = view.Target.Id.Value,
+        targetKey = view.Target.Key,
+        view.Proposal.Rationale,
+        details = Json(view.Proposal.Details),
+        replaces = view.Replaces is not { } replaced ? null : new
+        {
+            id = replaced.Id.Value,
+            replaced.RelationTypeCode,
+            reads = replaced.SourceItemId == view.Source.Id
+                ? Sentence(view.Source, replaced.RelationTypeCode, view.Target)
+                : Sentence(view.Target, replaced.RelationTypeCode, view.Source),
+            replaced.Rationale,
+            details = Json(replaced.Details),
+            status = replaced.Status.ToString(),
+        },
+        proposedBy = view.Proposal.ProposedBy.Value,
+        view.Proposal.ProposedAt,
+        status = view.Proposal.Status.ToString(),
+        resolvedRelationshipId = view.Proposal.ResolvedRelationshipId?.Value,
+        reviewedBy = view.Proposal.ReviewedBy?.Value,
+        view.Proposal.ReviewedAt,
+        decisionNote = view.Proposal.DecisionNote,
+    };
+
+    /// <summary>What an agent reads: the relations, and what became of the ones it proposed.</summary>
+    public static object Relations(ProjectRelations result) => new
+    {
+        relations = result.Relations.Select(Relation).ToArray(),
+        truncated = result.Truncated,
+        yourProposals = result.OwnProposals.Select(RelationProposal).ToArray(),
+    };
+
+    public static object RelationsProposed(IReadOnlyList<RelationProposalView> filed) => new
+    {
+        proposals = filed.Select(RelationProposal).ToArray(),
+        next = "A person accepts or rejects each one on the Relations page; until then the design has not changed. " +
+               "list_relations shows the decision and the note that came with it.",
+    };
+
+    private static string Sentence(KnowledgeItem source, string relationTypeCode, KnowledgeItem target) =>
+        $"{source.Title} {RelationPhrases.Phrase(relationTypeCode)} {target.Title}";
+
+    private static JsonNode? Json(string? text) => text is null ? null : JsonNode.Parse(text);
 }

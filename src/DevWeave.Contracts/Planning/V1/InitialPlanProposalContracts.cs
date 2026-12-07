@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace DevWeave.Contracts.Planning.V1;
 
 /// <summary>Agent-submitted plan bundle for human review (empty or seeded projects).</summary>
@@ -32,7 +34,9 @@ public sealed record PlanImportOutlineDraftV1(
 public sealed record PlanImportRelationDraftV1(
     string SourceRef,
     string TargetRef,
-    string RelationTypeCode);
+    string RelationTypeCode,
+    string? Rationale = null,
+    JsonElement? Details = null);
 
 public sealed record PlanImportMilestoneDraftV1(
     string Ref,

@@ -315,10 +315,134 @@ public sealed class RelationshipUseCaseTests
         Assert.Empty(await new ListRelationTypes(fakes.RelationTypes).ExecuteAsync());
     }
 
+    [Fact]
+    public async Task The_same_relationship_is_recorded_once_until_it_is_removed()
+    {
+        var fakes = CreateFakes();
+        await SeedRelationTypeAsync(fakes.RelationTypes, "references", RelationCardinality.ManyToMany);
+        var tenant = TenantId.New();
+        var project = ProjectId.New();
+        var (a, b) = await SeedTwoItemsAsync(fakes, tenant, project);
+        var useCase = CreateUseCase(fakes);
+        var first = await useCase.ExecuteAsync(tenant, project, a, b, "references", PrincipalId.New());
+
+        var again = await Assert.ThrowsAsync<RelationTypeMismatchException>(() =>
+            useCase.ExecuteAsync(tenant, project, a, b, "references", PrincipalId.New()));
+        Assert.Equal("duplicate-relationship", again.Code);
+        Assert.True(again.IsConflict);
+        Assert.Contains(first.Id.Value.ToString(), again.Message);
+
+        // The other way round says something else.
+        await useCase.ExecuteAsync(tenant, project, b, a, "references", PrincipalId.New());
+        first.Revoke();
+        await useCase.ExecuteAsync(tenant, project, a, b, "references", PrincipalId.New());
+    }
+
+    [Fact]
+    public async Task A_relation_that_reads_the_same_from_both_ends_is_not_recorded_twice_the_other_way_round()
+    {
+        var fakes = CreateFakes();
+        await fakes.RelationTypes.AddAsync(RelationType.Create("conflicts_with", "Conflicts With", direction: RelationDirection.Bidirectional));
+        var tenant = TenantId.New();
+        var project = ProjectId.New();
+        var (a, b) = await SeedTwoItemsAsync(fakes, tenant, project);
+        var useCase = CreateUseCase(fakes);
+        await useCase.ExecuteAsync(tenant, project, a, b, "conflicts_with", PrincipalId.New());
+
+        var ex = await Assert.ThrowsAsync<RelationTypeMismatchException>(() =>
+            useCase.ExecuteAsync(tenant, project, b, a, "conflicts_with", PrincipalId.New()));
+
+        Assert.Equal("duplicate-relationship", ex.Code);
+    }
+
+    [Fact]
+    public async Task Two_entities_can_be_linked_in_more_than_one_way_and_to_themselves()
+    {
+        var fakes = CreateFakes();
+        await fakes.RelationTypes.AddAsync(RelationType.Create("associates_with", "Associates With", direction: RelationDirection.Bidirectional));
+        await SeedRelationTypeAsync(fakes.RelationTypes, "depends_on", RelationCardinality.ManyToMany);
+        var tenant = TenantId.New();
+        var project = ProjectId.New();
+        var (order, address) = await SeedTwoItemsAsync(fakes, tenant, project);
+        var useCase = CreateUseCase(fakes);
+
+        Task<Relationship> LinkAsync(string role) => useCase.ExecuteAsync(tenant, project, order, address, "associates_with", PrincipalId.New(),
+            details: $$"""{"targetRole":"{{role}}"}""");
+        await LinkAsync("delivery address");
+        await LinkAsync("billing address");
+        Assert.Equal("duplicate-relationship", (await Assert.ThrowsAsync<RelationTypeMismatchException>(() => LinkAsync("billing address"))).Code);
+
+        await useCase.ExecuteAsync(tenant, project, order, order, "associates_with", PrincipalId.New());
+        var itself = await Assert.ThrowsAsync<RelationTypeMismatchException>(() =>
+            useCase.ExecuteAsync(tenant, project, order, order, "depends_on", PrincipalId.New()));
+        Assert.Equal("self-relationship", itself.Code);
+        Assert.False(itself.IsConflict);
+    }
+
+    [Fact]
+    public async Task Correcting_a_relationship_ends_the_old_one_and_keeps_it_readable()
+    {
+        var fakes = CreateFakes();
+        await SeedRelationTypeAsync(fakes.RelationTypes, "references", RelationCardinality.ManyToMany);
+        await SeedRelationTypeAsync(fakes.RelationTypes, "depends_on", RelationCardinality.ManyToMany);
+        var tenant = TenantId.New();
+        var project = ProjectId.New();
+        var (a, b) = await SeedTwoItemsAsync(fakes, tenant, project);
+        var other = await SeedItemAsync(fakes, tenant, project, "doc");
+        var useCase = CreateUseCase(fakes);
+        var vague = await useCase.ExecuteAsync(tenant, project, a, b, "references", PrincipalId.New());
+
+        // The correction can change what the relation is and which way it reads, but not which two items it is about.
+        var elsewhere = await Assert.ThrowsAsync<RelationTypeMismatchException>(() =>
+            useCase.ExecuteAsync(tenant, project, a, other, "depends_on", PrincipalId.New(), replaces: vague.Id));
+        Assert.Equal("replaces-other-items", elsewhere.Code);
+        var precise = await useCase.ExecuteAsync(tenant, project, b, a, "depends_on", PrincipalId.New(),
+            details: """{"strength":"blocks"}""", replaces: vague.Id);
+
+        Assert.Equal(RelationshipStatus.Revoked, vague.Status);
+        Assert.Equal(RelationshipStatus.Active, precise.Status);
+        Assert.Contains(precise.Id.Value.ToString(), Assert.Single(fakes.Audit.Records).MetadataJson);
+
+        var unchanged = await Assert.ThrowsAsync<RelationTypeMismatchException>(() =>
+            useCase.ExecuteAsync(tenant, project, b, a, "depends_on", PrincipalId.New(), details: """{ "strength": "blocks" }""", replaces: precise.Id));
+        Assert.Equal("nothing-to-change", unchanged.Code);
+        var ended = await Assert.ThrowsAsync<RelationTypeMismatchException>(() =>
+            useCase.ExecuteAsync(tenant, project, a, b, "references", PrincipalId.New(), replaces: vague.Id));
+        Assert.Equal("replaced-relationship-revoked", ended.Code);
+    }
+
+    [Theory]
+    [InlineData("uses", """{"speed":"fast"}""", "details.speed", "purpose, protocol, mode")]
+    [InlineData("references", """{"mode":"async"}""", "details.mode", "has no details")]
+    [InlineData("uses", """["async"]""", "details", "JSON object")]
+    [InlineData("uses", "async", "details", "JSON object")]
+    public void A_detail_the_relation_does_not_have_is_refused_with_what_it_could_be(string code, string details, string path, string message)
+    {
+        var issue = Assert.Single(Assert.Throws<PayloadValidationException>(() => CreateRules(CreateFakes()).CleanDetails(code, details)).Issues);
+
+        Assert.Equal(path, issue.Path);
+        Assert.Contains(message, issue.Message);
+    }
+
+    [Fact]
+    public void Details_that_were_left_empty_are_not_stored()
+    {
+        var rules = CreateRules(CreateFakes());
+
+        Assert.Equal("""{"mode":"async"}""", rules.CleanDetails("uses", """{"mode":"async","protocol":" ","purpose":null}"""));
+        Assert.Null(rules.CleanDetails("writes", """{"operations":[]}"""));
+        Assert.Null(rules.CleanDetails("references", "{}"));
+        Assert.Null(rules.CleanDetails("references", "null"));
+        Assert.Null(rules.CleanDetails("uses", null));
+    }
+
     private static Fakes CreateFakes() => new();
 
     private static CreateRelationship CreateUseCase(Fakes fakes) =>
-        new(fakes.Relationships, fakes.RelationTypes, fakes.Items, fakes.Memberships, fakes.UnitOfWork);
+        new(fakes.Relationships, CreateRules(fakes), fakes.Memberships, fakes.Audit, fakes.UnitOfWork);
+
+    private static RelationshipRules CreateRules(Fakes fakes) =>
+        new(fakes.Relationships, fakes.RelationTypes, fakes.Items, new AcceptingValidator(), new AllowingInspector());
 
     private static TraverseRelationships CreateTraversal(Fakes fakes) =>
         new(fakes.Relationships, CreateReadAuthorization(fakes));
@@ -386,6 +510,18 @@ public sealed class RelationshipUseCaseTests
         public RecordingAudit Audit { get; } = new();
         public MemberOfEveryItemProject Memberships => new(Items);
         public IMembershipRepository TenantMemberships { get; } = new NoTenantMemberships();
+    }
+
+    /// <summary>The integration tests check details against the real JSON Schema validator.</summary>
+    private sealed class AcceptingValidator : IPayloadValidator
+    {
+        public IReadOnlyList<DevWeave.Domain.Schema.SchemaValidationIssue> Validate(string contentJson, string schemaJson) => [];
+    }
+
+    private sealed class AllowingInspector : IContentInspector
+    {
+        public Task<ContentInspectionResult> InspectAsync(string fileName, string mediaType, byte[] content, CancellationToken ct = default) =>
+            Task.FromResult(new ContentInspectionResult(ContentVerdict.Allow, []));
     }
 
     private sealed class NoTenantMemberships : IMembershipRepository

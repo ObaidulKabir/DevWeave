@@ -19,6 +19,7 @@ A pull request runs steps 1 and 2 without storing the images, so a broken Docker
 | It failed while | The site | Do this |
 | --- | --- | --- |
 | Testing or building | Keeps running the previous version | Fix it and merge the fix |
+| Storing images | Keeps running the previous version | Run the job again from the Actions page. Each upload is already tried five times |
 | Downloading images | Keeps running the previous version | Run the job again from the Actions page |
 | Waiting for the API to be ready | May be down | Read the API's log at the end of the job. Go back to the previous version, below |
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from './api';
 import { humanizeKey } from './content';
-import type { TemplateView } from './schemaForm';
+import type { TemplateFieldView, TemplateView } from './schemaForm';
 
 /**
  * The platform's design catalogue as Studio reads it: each type's schema documents, its template, and how each
@@ -27,7 +27,10 @@ export interface RelationTypeView {
   allowedSourceTypeIds?: string[];
   allowedTargetTypeIds?: string[];
   withinFamily?: boolean;
+  direction?: string;
   offered?: boolean;
+  /** What a relationship of this kind can say beyond its two ends. All optional. */
+  details?: TemplateFieldView[] | null;
 }
 
 export interface RelationPhrase {

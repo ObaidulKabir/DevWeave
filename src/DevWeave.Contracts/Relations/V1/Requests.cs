@@ -1,9 +1,12 @@
+using System.Text.Json;
 using DevWeave.Domain.Relations;
 
 namespace DevWeave.Contracts.Relations.V1;
 
 /// <summary>
 /// Creates a typed, directed relationship between two knowledge items within one project (SRS REL-001).
+/// Details holds the relation's own fields (GET /relation-types lists them). ReplacesRelationshipId corrects a
+/// relationship between the same two items: it ends, and this one takes its place.
 /// </summary>
 public sealed record CreateRelationshipRequest(
     Guid SourceItemId,
@@ -13,7 +16,9 @@ public sealed record CreateRelationshipRequest(
     string? Rationale = null,
     string? SourceReference = null,
     DateTimeOffset? ValidFrom = null,
-    DateTimeOffset? ValidTo = null);
+    DateTimeOffset? ValidTo = null,
+    JsonElement? Details = null,
+    Guid? ReplacesRelationshipId = null);
 
 /// <summary>
 /// Bounded relationship graph traversal query (SRS REL-004). The traversal direction is relative to

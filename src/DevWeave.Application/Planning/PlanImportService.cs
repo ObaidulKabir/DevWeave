@@ -13,6 +13,7 @@ using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.Relations;
 using DevWeave.Domain.Schema;
 
 namespace DevWeave.Application.Planning;
@@ -34,6 +35,7 @@ public sealed class PlanImportService(
     AddRevision addRevision,
     ReviewKnowledge review,
     CreateRelationship createRelationship,
+    RelationshipRules relationshipRules,
     CreateMilestone createMilestone,
     CreateWorkItem createWorkItem,
     PlanDesignService planDesign,
@@ -269,11 +271,16 @@ public sealed class PlanImportService(
             await planDesign.AttachAsync(tenant, project, actor, itemId, parentId, node.Position, ct);
         }
 
+        var connected = new List<PlanImportRelationDraftV1>();
         foreach (var edge in payload.Relations)
         {
+            // The same relation listed twice says nothing more the second time, so it is created once.
+            if (connected.Any(other => SaysTheSame(other, edge)))
+                continue;
+            connected.Add(edge);
             var relationship = await createRelationship.ExecuteAsync(
                 tenant, project, knowledgeIds[edge.SourceRef], knowledgeIds[edge.TargetRef],
-                edge.RelationTypeCode, actor, ct);
+                edge.RelationTypeCode, actor, ct, Trimmed(edge.Rationale), details: JsonText(edge.Details));
             mapping[$"relation:{edge.SourceRef}->{edge.TargetRef}:{edge.RelationTypeCode}"] = relationship.Id.Value;
         }
 
@@ -440,6 +447,20 @@ public sealed class PlanImportService(
             if (!type.Accepts(sourceTypeId, targetTypeId))
                 throw new ArgumentException(
                     RelationRefusal.Describe(await relationTypes.ListActiveAsync(ct), edge.RelationTypeCode, sourceTypeId, targetTypeId));
+            if (edge.SourceRef == edge.TargetRef && !RelationshipRules.CanConnectToItself(edge.RelationTypeCode))
+                throw new ArgumentException(RelationshipRules.SelfRefusal(edge.RelationTypeCode));
+            if (edge.Rationale is { Length: > 2000 })
+                throw new ArgumentException($"Relation '{Name(edge)}': the rationale cannot exceed 2000 characters.");
+            try
+            {
+                _ = relationshipRules.CleanDetails(edge.RelationTypeCode, JsonText(edge.Details));
+            }
+            catch (PayloadValidationException invalid)
+            {
+                throw new PayloadValidationException(invalid.Issues
+                    .Select(issue => new SchemaValidationIssue($"relation '{Name(edge)}' {issue.Path}", issue.Message))
+                    .ToList());
+            }
         }
 
         var milestoneRefs = new HashSet<string>(StringComparer.Ordinal);
@@ -594,6 +615,24 @@ public sealed class PlanImportService(
         if (emitted.Count != remaining.Count)
             throw new ArgumentException("Work item dependencies could not be ordered.");
     }
+
+    private static bool SaysTheSame(PlanImportRelationDraftV1 left, PlanImportRelationDraftV1 right)
+    {
+        if (left.RelationTypeCode != right.RelationTypeCode)
+            return false;
+        var sameItems = (left.SourceRef == right.SourceRef && left.TargetRef == right.TargetRef) ||
+                        (RelationCatalogue.Find(left.RelationTypeCode) is { Direction: RelationDirection.Bidirectional } &&
+                         left.SourceRef == right.TargetRef && left.TargetRef == right.SourceRef);
+        return sameItems && (!RelationshipRules.CanRepeat(left.RelationTypeCode) ||
+                             RelationshipRules.SameDetails(JsonText(left.Details), JsonText(right.Details)));
+    }
+
+    private static string Name(PlanImportRelationDraftV1 edge) => $"{edge.SourceRef} {edge.RelationTypeCode} {edge.TargetRef}";
+
+    private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string? JsonText(JsonElement? value) =>
+        value is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } given ? given.GetRawText() : null;
 
     private static void RequireRef(string value, string kind)
     {

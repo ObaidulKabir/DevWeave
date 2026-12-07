@@ -61,7 +61,8 @@ collections:
 | `list_channels` | `{ "channels": [ { "id", "type", "channelType", ... } ] }` |
 | `list_messages` / `read_messages_after_cursor` | `{ "messages": [ ... ], "nextCursor" }` |
 | `list_schemas` | `{ "schemas": [ { typeId, schemaVersion, isLatest, isCanonical, storageKind, exampleContent, template, contentSchema } ], "knowledgeTypes": [ { typeId, name, category, useFor, latestSchemaVersion, hasTemplate } ] }` — prefer canonical ids such as `requirements.functional` / `requirements.nonfunctional`; legacy `plan.*` remains valid. A type with a template has `template` (its resource URI) and no `contentSchema`: read the schema with `get_template`. A type without one carries its `contentSchema` here |
-| `list_relation_types` | `{ "relationTypes": [ { "code", "name", "phrase", "inversePhrase", "meaning", "group", "allowedSourceTypeIds", "allowedTargetTypeIds", "withinFamily", ... } ] }` |
+| `list_relation_types` | `{ "relationTypes": [ { "code", "name", "phrase", "inversePhrase", "meaning", "group", "allowedSourceTypeIds", "allowedTargetTypeIds", "withinFamily", "details", ... } ] }` |
+| `list_relations` | `{ "relations": [ { "id", "reads", "relationTypeCode", "sourceItemId", "sourceKey", "targetItemId", "targetKey", "rationale", "details" } ], "truncated", "yourProposals": [ { "status", "decisionNote", ... } ] }` |
 | `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl" } ] }` |
 | `list_work_items` | `{ "workItems": [ { "id", "key", "plannedState", "reportedState", "verificationState", "approvalState", "version", ... } ] }` |
 | `list_work_packages` | `{ "workPackages": [ ... ] }` |
@@ -127,6 +128,11 @@ from them, so write each item so both can, without asking what you meant.
   a specification or a state machine, `verifies` for a test, `validates` for what people said, `governs` for a rule that
   must be followed when building. `references` is for when nothing else fits. Where an item sits in the plan is the
   outline, not a relation.
+- **Details of a relation.** Twelve relations can say more than their two ends. `list_relation_types` lists each
+  relation's fields in `details`, with help, an example and the choices: `uses` has `purpose`, `protocol` and `mode`
+  (`sync`, `async`); `writes` has `operations` and `sourceOfTruth`; `verifies` has the `criteria` the test covers;
+  `depends_on` has `strength` (`blocks`, `needs`, `prefers`). All are optional: give what you know and leave out what
+  you do not. A field the relation does not have is refused. A `rationale` says why the relation is true.
 - **What people see.** Studio shows each item in a form labelled by its template, with the checklist and readiness
   beside it, and reads relations from the item's side. A reviewer can have the DevWeave assistant answer a
   question about your item instead of waiting for you (C4b).
@@ -189,7 +195,7 @@ a person approved it, tests passed, git merged, or production changed.
 1. Design from the local repo, or from the owner's idea with the prompt `describe_application`. Do not upload source. Record what only the owner can answer as an open question (`governance.open-question`) instead of guessing.
 2. `list_schemas`. Copy `typeId` and the `schemaVersion` marked `isLatest`. If `schemas` is empty, stop: the Owner must publish schemas. Agents cannot.
 3. Write each item from its type's template (`get_template`, or the prompt `draft_knowledge_item`): required fields filled, `facets.priority` set on requirements, the checklist met. Check doubtful ones with `review_knowledge_item`.
-4. For relations, `list_relation_types` and use an active `code` whose endpoint types fit. Add the relations each template lists where both items are in the bundle. `sourceRef` and `targetRef` are knowledge refs in this bundle, not file paths.
+4. For relations, `list_relation_types` and use an active `code` whose endpoint types fit. Add the relations each template lists where both items are in the bundle. `sourceRef` and `targetRef` are knowledge refs in this bundle, not file paths. Give a relation its `details` where you know them, and a `rationale` where the two items do not make it obvious.
 5. `propose_initial_plan` with a stable `idempotencyKey`, `requireEmptyProject: true`, `knowledge[]`, and `outline[]` with exactly one root (`parentRef` null). Include `codebaseTargets[]` so every later device shares one git identity (`provider`, `repositoryId` as `owner/name` or a clean remote URL, `targetBranch`, `baseCommitSha`). Optional relations, milestones, work items, and work links follow the tool schema. `representationKind` is never `SourceCode`.
 6. Success returns status `Proposed`. Ask the Owner to open Studio → Plan import → Approve and materialize.
 
@@ -223,16 +229,17 @@ A new revision clears review. `propose_plan_expansion` under that item is refuse
 
 ### C4 — Design after a plan exists
 
-**When:** the outline is published and you need a child idea or a Work status claim.
+**When:** the outline is published and you need a child idea, a relation between existing items, or a Work status claim.
 
 **Agent:** Planning.
 
 1. `read_plan_outline` and `list_work_items`.
 2. New child idea: `propose_plan_expansion`. Read the type's template first and write the rationale so a person can fill the required fields from it. It waits for human review. It does not create an approved item; the unreviewed draft it creates uses the type's newest schema version.
-3. Progress claim: `report_work_item` (`NotStarted`, `InProgress`, `Blocked`, `Completed`, `Failed`; `done` means `Completed`). Backlog shape: `update_work_item_plan_state`.
-4. Another git pointer, still references only: `register_codebase_target`.
+3. Connect what is already there: `list_relations` (pass `itemId` for one item), then `propose_relations` with up to 50 relations, each with its `rationale` and any `details`. Do this for every child you add, once you have its draft's item id. To correct a relation, its kind, direction, reason or details, send its id as `replacesRelationshipId`. All relations in a call are filed or none, and a refusal names the one that is wrong.
+4. Progress claim: `report_work_item` (`NotStarted`, `InProgress`, `Blocked`, `Completed`, `Failed`; `done` means `Completed`). Backlog shape: `update_work_item_plan_state`.
+5. Another git pointer, still references only: `register_codebase_target`.
 
-**Human gate:** expansion review on the plan outline. **Verify** and **approve** of Work stay in Studio. There is no MCP tool for either. `Completed` is your claim, not acceptance.
+**Human gate:** expansion review on the plan outline, and a decision about each proposed relation on the Relations page. `list_relations` returns your proposals with their status and the reviewer's note; read it before proposing a rejected relation again. **Verify** and **approve** of Work stay in Studio. There is no MCP tool for either. `Completed` is your claim, not acceptance.
 
 ### C4b — Answer a reviewer's question
 
@@ -418,12 +425,14 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 | `register_codebase_target` | Record a git identity (`owner/name` or clean remote URL + branch + SHA). Planning only. | `provider`, `repositoryId`, `targetBranch`, `baseCommitSha` |
 | `propose_plan_expansion` | Suggest a child item for human review | `parentItemId`, `key`, `title`, `typeId`, `rationale` |
 | `propose_work_item` | Suggest one claimable unit of work against an approved outline item; a person creates it. Dependencies you name plus ones inferred from `depends_on` relations | `knowledgeItemId`, `key`, `title`, `description`, optional `dependsOn` |
+| `list_relations` | Read the recorded relations, each as a sentence with its reason and details, and what became of the ones you proposed | optional `itemId`, `relationTypeCode` |
+| `propose_relations` | Suggest relations between items that already exist, or corrections to recorded ones; a person accepts or rejects each | `relations[]` of `sourceItemId`, `targetItemId`, `relationTypeCode`, `rationale`, optional `details`, `replacesRelationshipId` |
 | `list_knowledge_questions` | Read the questions reviewers asked about items, with the content they read (C4b). `answeredByAssistant` marks answers the DevWeave assistant gave | optional `knowledgeItemId`, `status` |
 | `answer_knowledge_question` | Answer one open question in text. Never changes the item | `questionId`, `answer` |
 | `list_schemas` | Discover active `typeId` / `schemaVersion` pairs accepted by plan import, with `isLatest`, each type's name, category and what it is for. Prefer `requirements.functional` and `requirements.nonfunctional`; `plan.*` stays valid | none |
 | `get_template` | Read a type's template: fields with help and examples, facets, checklist, typical relations, readiness, worked example and the schema for new items. Same as the resource `devweave://templates/{typeId}` | `typeId` |
 | `get_project_metrics` | Read authorized metrics. `work.completion_estimate` is how much work is reported complete. `closedloop.evidence_backed_completion` counts only human-verified items. The ratios are separate | none |
-| `list_relation_types` | Discover active relation codes, how each reads from either end (`phrase`, `inversePhrase`), endpoint constraints, direction and cardinality | none |
+| `list_relation_types` | Discover active relation codes, how each reads from either end (`phrase`, `inversePhrase`), endpoint constraints, the `details` each can carry, direction and cardinality | none |
 | `list_work_items` | Read Work items and the four independent states. Imported items start Planned / NotStarted / Unverified / Pending | none |
 | `report_work_item` | Planning claim of reported progress. For an existing build, `done` means the slice is already in git. Not verification. | `workItemId` or `key`, `state` (`done`, `InProgress`, `NotStarted`, …), `reason`, optional `expectedVersion` |
 | `update_work_item_plan_state` | Planning update of planned/backlog state | `workItemId` or `key`, `state`, `reason`, optional `expectedVersion` |

@@ -1,3 +1,4 @@
+using DevWeave.Domain.Schema.Templates;
 using static DevWeave.Domain.Relations.RelationDirection;
 using static DevWeave.Domain.Relations.RelationTypeCodes;
 
@@ -20,7 +21,11 @@ public sealed record RelationDefinition(
     IReadOnlyList<string> Targets,
     bool WithinFamily = false,
     RelationDirection Direction = Forward,
-    bool Offered = true);
+    bool Offered = true)
+{
+    /// <summary>What a relationship of this kind can say beyond its two ends; empty when there is nothing more to say.</summary>
+    public IReadOnlyList<TemplateField> Details => RelationDetails.FieldsOf(Code);
+}
 
 /// <summary>
 /// The platform's relations. The database seeds them, agents and Studio read their wording and meaning, and the templates

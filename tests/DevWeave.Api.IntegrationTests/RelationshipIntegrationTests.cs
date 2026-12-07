@@ -109,6 +109,56 @@ public sealed class RelationshipIntegrationTests : IClassFixture<IdentityTestFac
     }
 
     [Fact]
+    public async Task A_person_connects_two_items_with_details_and_can_correct_what_was_said()
+    {
+        var tenant = await CreateTenantAsync("Alpha Corp");
+        var principal = await CreatePrincipalAsync(tenant.Id, "a@alphacorp.com", PrincipalType.Human);
+        var profile = await CreateLifecycleProfileAsync(tenant.Id, "agile", "Agile", "1.0");
+        var project = await CreateProjectAsync(tenant.Id, "shop-api", profile.Id, principal.Id);
+        var source = await CreateKnowledgeItemAsync(tenant.Id, project.Id, "architecture", principal.Id);
+        var target = await CreateKnowledgeItemAsync(tenant.Id, project.Id, "implementation", principal.Id);
+        using var client = _factory.CreateAuthenticatedHumanClient(tenant.Id, principal.Id);
+        Task<HttpResponseMessage> ConnectAsync(object? details, string? rationale = null, Guid? replaces = null) => client.PostAsJsonAsync(
+            $"/tenants/{tenant.Id}/projects/{project.Id}/relationships",
+            new { sourceItemId = source.Id, targetItemId = target.Id, relationTypeCode = "depends_on", createdBy = principal.Id, rationale, details, replacesRelationshipId = replaces },
+            JsonOptions);
+
+        // Studio draws the form from the fields the relation lists, and any other field or value is refused.
+        var fields = Assert.Single(await ListRelationTypesAsync(), t => t.Code == "depends_on").Details!;
+        var strength = Assert.Single(fields.Cast<JsonElement>());
+        Assert.Equal("strength", strength.GetProperty("name").GetString());
+        Assert.Equal("choice", strength.GetProperty("input").GetString());
+        using (var wrong = await ConnectAsync(new { strength = "very" }))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, wrong.StatusCode);
+            var error = (await wrong.Content.ReadFromJsonAsync<RelationshipError>(JsonOptions))!;
+            Assert.Equal("invalid-details", error.Code);
+            Assert.Equal("details.strength: Must be one of: blocks, needs, prefers.", error.Message);
+        }
+
+        RelationshipResponse first;
+        using (var created = await ConnectAsync(new { strength = "needs" }, "It is built on it."))
+        {
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            first = (await created.Content.ReadFromJsonAsync<RelationshipResponse>(JsonOptions))!;
+            Assert.Equal("needs", first.Details!.Value.GetProperty("strength").GetString());
+        }
+        using (var twice = await ConnectAsync(null))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, twice.StatusCode);
+            Assert.Equal("duplicate-relationship", (await twice.Content.ReadFromJsonAsync<RelationshipError>(JsonOptions))!.Code);
+        }
+
+        using var corrected = await ConnectAsync(new { strength = "blocks" }, "It is built on it.", first.Id);
+        Assert.Equal(HttpStatusCode.Created, corrected.StatusCode);
+        var edges = await ListRelationshipsForProjectAsync(tenant.Id, project.Id, principal.Id);
+        Assert.Equal(RelationshipStatus.Revoked, Assert.Single(edges, r => r.Id == first.Id).Status);
+        var current = Assert.Single(edges, r => r.Status == RelationshipStatus.Active);
+        Assert.Equal("blocks", current.Details!.Value.GetProperty("strength").GetString());
+        Assert.Equal("It is built on it.", current.Rationale);
+    }
+
+    [Fact]
     public async Task REL_007_a_cross_project_relationship_is_rejected_with_409()
     {
         var tenant = await CreateTenantAsync("Alpha Corp");

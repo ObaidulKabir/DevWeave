@@ -102,6 +102,7 @@ public static class DependencyInjection
         services.AddScoped<RecordSemanticConflict>();
         services.AddScoped<ResolveSemanticConflict>();
 
+        services.AddScoped<RelationshipRules>();
         services.AddScoped<CreateRelationship>();
         services.AddScoped<RevokeRelationship>();
         services.AddScoped<RelationshipReadAuthorization>();

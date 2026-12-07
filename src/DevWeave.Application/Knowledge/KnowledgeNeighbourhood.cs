@@ -127,6 +127,8 @@ public sealed partial class KnowledgeNeighbourhood(
                     : RelationPhrases.Inverse(edge.RelationTypeCode) is { } inverse
                         ? $"This item {inverse} "
                         : $"This item is the target of \"{RelationPhrases.Phrase(edge.RelationTypeCode)}\" from ";
+                if (RelationDetails.Describe(edge.RelationTypeCode, edge.Details) is { } details)
+                    lead = $"({Clip(details, 300)}) {lead}";
                 if (!string.IsNullOrWhiteSpace(edge.Rationale))
                     lead = $"(because: {Clip(edge.Rationale, 300)}) {lead}";
                 if (!await AddItemAsync(lead, other))

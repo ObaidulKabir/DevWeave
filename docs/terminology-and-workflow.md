@@ -17,7 +17,7 @@ Rule of thumb: **an agent proposes, a person decides, nothing becomes binding un
 | **Type / schema** | The kind of an item (for example `requirements.functional`, `architecture.decision`) and the shape its content must follow. | Pick the type that matches the intent. It decides what content is valid. |
 | **Revision** | One version of an item's content. Every change is a new revision. | Never edit in place. A new revision resets review, so it must be approved again. |
 | **Review / approval** | A person approves one specific revision. | Only approved revisions can be locked, linked to work or expanded. Agents propose but never approve. |
-| **Relation** | A typed link between two items, such as `depends_on` or `satisfies`. | Records how pieces connect. `depends_on` also feeds automatic work dependencies. |
+| **Relation** | A typed link between two items, such as `depends_on` or `satisfies`. Some carry details, such as whether a call waits for the answer. | Records how pieces connect. Add one on an item, under Connected to. `depends_on` also feeds automatic work dependencies. |
 | **Specification topic / decision** | A technology or convention choice, such as the language or framework. | Settle these before building: they bind how agents work. |
 
 ### Plan: what the project is made of
@@ -27,6 +27,7 @@ Rule of thumb: **an agent proposes, a person decides, nothing becomes binding un
 | **Plan outline** | The tree of items that make up the plan. The root is the application idea. | Attach an item to include it in the plan. Unattached items are still drafts and are never locked. |
 | **Plan proposal (import)** | An agent's bundle of items, outline, relations and work, sent for approval. | The usual way a first plan arrives. You approve all of it or only selected items. |
 | **Expansion proposal** | An agent's suggestion for a child item under an approved parent. It arrives with a draft item. | Grows the design one step at a time: review the draft, then accept it into the outline. |
+| **Relation proposal** | An agent's suggestion that two existing items are related, or that a recorded relation should say something else. | Keeps the design connected as it grows. Accept or reject each one on the Relations page. |
 | **Baseline / lock / plan version** | A frozen snapshot of the approved revision of every outline item, numbered v1, v2, and so on. | Lock when the plan is ready to build from. A new lock suspends campaigns on the old version. |
 
 ### Work: what gets built
@@ -93,7 +94,7 @@ flowchart TD
 | 1 | Set up | Owner | Agents, Access / MCP, Specifications | Create project, issue keys, grant capabilities, approve specification decisions | Grants take effect only when an Owner approves them |
 | 2 | First plan | Planning agent, then Owner | Plan review | `propose_initial_plan`, then approve all or selected items | Nothing exists in the project until approved |
 | 3 | Review the design | Owner | Knowledge | Approve each revision | Only a person can approve |
-| 4 | Grow the design | Planning agent, then Owner | Plan outline | `propose_plan_expansion`, review the draft item, accept | The parent must be approved, and the proposer cannot accept its own proposal |
+| 4 | Grow the design | Planning agent, then Owner | Plan outline | `propose_plan_expansion`, review the draft item, accept. `propose_relations` connects it, decided under Relations | The parent must be approved, and the proposer cannot accept its own proposal |
 | 5 | Define the work | Planning agent, then Owner | Work | `propose_work_item`, then Create work item | Not claimable until a person creates it. It is pinned to the approved revision |
 | 6 | Decide to lock | Owner | Plan versions | Read the lock preview | The lock is refused while any outline item is unapproved |
 | 7 | Lock a slice | Owner | Plan versions | Lock baseline | Owner or Admin only. Suspends campaigns on the old version |

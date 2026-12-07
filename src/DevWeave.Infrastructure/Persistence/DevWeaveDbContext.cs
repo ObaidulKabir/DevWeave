@@ -45,6 +45,7 @@ public sealed class DevWeaveDbContext : DbContext
     public DbSet<PlanWorkLink> PlanWorkLinks => Set<PlanWorkLink>();
     public DbSet<PlanExpansionProposal> PlanExpansionProposals => Set<PlanExpansionProposal>();
     public DbSet<WorkItemProposal> WorkItemProposals => Set<WorkItemProposal>();
+    public DbSet<RelationProposal> RelationProposals => Set<RelationProposal>();
     public DbSet<KnowledgeQuestion> KnowledgeQuestions => Set<KnowledgeQuestion>();
     public DbSet<DevWeave.Domain.Assistant.AssistantSettings> AssistantSettings => Set<DevWeave.Domain.Assistant.AssistantSettings>();
     public DbSet<DevWeave.Domain.Assistant.AssistantUsageRecord> AssistantUsage => Set<DevWeave.Domain.Assistant.AssistantUsageRecord>();

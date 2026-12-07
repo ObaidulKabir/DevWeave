@@ -72,7 +72,18 @@ function serialize(working: unknown, form: FormField): string {
  * fields dropped) on every change. When the content changes from outside, for example after editing the JSON, the
  * working copy is read again.
  */
-export function GuidedForm({ form, value, onChange }: { form: FormField; value: string; onChange: (next: string) => void }) {
+export function GuidedForm({
+  form,
+  value,
+  onChange,
+  idPrefix = 'field',
+}: {
+  form: FormField;
+  value: string;
+  onChange: (next: string) => void;
+  /** Keeps the inputs' ids apart when a page shows two forms. */
+  idPrefix?: string;
+}) {
   const [working, setWorking] = useState<unknown>(() => parse(value));
   const latest = useRef<unknown>(working);
   const lastEmitted = useRef<string>(value);
@@ -97,7 +108,7 @@ export function GuidedForm({ form, value, onChange }: { form: FormField; value: 
   const root = isObject(working) ? working : {};
 
   if (form.kind === 'map') {
-    return <MapInput id="field-root" value={working} onValue={update} />;
+    return <MapInput id={`${idPrefix}-root`} value={working} onValue={update} />;
   }
 
   return (
@@ -114,7 +125,7 @@ export function GuidedForm({ form, value, onChange }: { form: FormField; value: 
                 <div key={facet.name} className={WIDE.includes(facet.kind) ? 'sm:col-span-2' : undefined}>
                   <FieldBlock
                     field={facet}
-                    id={`field-facets-${facet.name}`}
+                    id={`${idPrefix}-facets-${facet.name}`}
                     value={asObj(root.facets)[facet.name]}
                     onValue={atKey(atKey(update, 'facets'), facet.name)}
                   />
@@ -126,7 +137,7 @@ export function GuidedForm({ form, value, onChange }: { form: FormField; value: 
           <FieldBlock
             key={field.name}
             field={field}
-            id={`field-${field.name}`}
+            id={`${idPrefix}-${field.name}`}
             value={root[field.name]}
             onValue={atKey(update, field.name)}
           />
@@ -159,7 +170,7 @@ function FieldLabel({ field, htmlFor, as = 'label' }: { field: FormField; htmlFo
       {field.help || example ? (
         <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
           {field.help}
-          {example && field.kind !== 'choice' ? (
+          {example && field.kind !== 'choice' && field.kind !== 'boolean' ? (
             <span className="block italic">e.g. {example}</span>
           ) : null}
         </p>
@@ -192,6 +203,35 @@ function FieldBlock({ field, id, value, onValue }: { field: FormField; id: strin
   }
 
   if (field.kind === 'table') return <TableInput field={field} id={id} value={value} onValue={onValue} />;
+
+  if (field.kind === 'list' && field.choices) {
+    const chosen = asRows(value);
+    return (
+      <div role="group" aria-labelledby={`${id}-label`}>
+        <span id={`${id}-label`} className="block text-xs font-semibold">{field.label}</span>
+        {field.help ? <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">{field.help}</p> : null}
+        <div className="mt-1.5 flex flex-wrap gap-4 text-xs font-semibold">
+          {field.choices.map((choice) => (
+            <label key={choice} className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                className="h-4 w-4"
+                checked={chosen.includes(choice)}
+                onChange={(event) => {
+                  const on = event.target.checked;
+                  // Kept in the order the choices are listed, whatever order they were ticked in.
+                  onValue((previous: unknown) =>
+                    (field.choices ?? []).filter((entry) => (entry === choice ? on : asRows(previous).includes(entry))),
+                  );
+                }}
+              />
+              {choice}
+            </label>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   if (field.kind === 'choice' && (field.choices?.length ?? 0) <= SEGMENTED_LIMIT) {
     return (

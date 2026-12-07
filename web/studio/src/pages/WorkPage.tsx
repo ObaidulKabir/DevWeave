@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { WorkDetail } from '../components/work/WorkDetail';
 import { WorkPlanForms } from '../components/work/WorkPlanForms';
+import { WorkRelationBoard } from '../components/work/WorkRelationBoard';
 import { WorkProposalsPanel } from '../components/WorkProposalsPanel';
 import { channelMessageCount } from '../lib/coordination';
 import type { WorkItem } from '../lib/types';
@@ -108,6 +109,8 @@ export function WorkPage() {
           {entries.some(({ item }) => !item.milestoneId) ? <Filter on={milestoneId === 'none'} onClick={() => setMilestoneId('none')}>No milestone</Filter> : null}
         </div>
       ) : null}
+
+      <WorkRelationBoard onOpen={open} />
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
         <div className="space-y-4">

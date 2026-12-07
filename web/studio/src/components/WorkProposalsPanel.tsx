@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
+import { useTemplates } from '../lib/catalogue';
 import { useWorkspace } from '../workspace/WorkspaceContext';
+import { KnowledgeKindMark } from './KnowledgeKindMark';
 
 export interface WorkProposal {
   id: string;
@@ -21,6 +23,7 @@ export interface WorkProposal {
  */
 export function WorkProposalsPanel() {
   const { tenantId, project, live, busy, run, knowledge, workItems, refresh } = useWorkspace();
+  const templates = useTemplates();
   const [proposals, setProposals] = useState<WorkProposal[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [failed, setFailed] = useState(false);
@@ -93,6 +96,11 @@ export function WorkProposalsPanel() {
                   ? ` · waits for ${proposal.dependsOnWorkItemIds.map(workKey).join(', ')}`
                   : ' · no dependencies, claimable immediately'}
               </p>
+              {basis ? (
+                <p className="mt-1">
+                  <KnowledgeKindMark typeId={basis.typeId} templates={templates} />
+                </p>
+              ) : null}
               <p className="mt-2 whitespace-pre-wrap text-xs text-[var(--ink-soft)]">{proposal.description}</p>
               <label className="mt-3 block text-xs font-semibold">
                 Reason (optional, kept on the proposal)

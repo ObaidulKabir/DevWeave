@@ -32,6 +32,22 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Why a request failed, in the server's own words. Refusals carry a sentence in `error`, `message` or `title`; people should
+ * read that, not the JSON around it.
+ */
+export function describeFailure(error: ApiError): string {
+  try {
+    const body = JSON.parse(error.body ?? '') as Record<string, unknown>;
+    const said = [body.error, body.message, body.detail, body.title].find((value) => typeof value === 'string' && value.trim());
+    if (typeof said === 'string') return said.trim();
+  } catch {
+    // Not JSON: fall through.
+  }
+  if (error.status === 404) return 'This was not found, or you may not do this here.';
+  return error.body ? `${error.message}: ${error.body}` : error.message;
+}
+
 function authHeaders(): Record<string, string> {
   const token = getAccessToken();
   return token ? { Authorization: `Bearer ${token}` } : {};

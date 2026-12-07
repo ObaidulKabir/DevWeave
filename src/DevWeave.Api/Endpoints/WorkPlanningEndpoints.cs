@@ -25,6 +25,7 @@ public static class WorkPlanningEndpoints
         group.MapPatch("/work-items/{itemId:guid}/planned-state", ChangePlannedStateAsync);
         group.MapPost("/work-items/{itemId:guid}/report", ReportWorkAsync);
         group.MapPost("/work-items/{itemId:guid}/release", ReleaseWorkAsync);
+        group.MapPost("/work-items/{itemId:guid}/send-back", SendBackAsync);
         group.MapPost("/work-items/{itemId:guid}/verify", VerifyWorkAsync);
         group.MapPost("/work-items/{itemId:guid}/approve", ApproveWorkAsync);
         group.MapPost("/work-items/{itemId:guid}/reject-approval", RejectApprovalAsync);
@@ -75,9 +76,9 @@ public static class WorkPlanningEndpoints
             return Results.Ok(Map(transition));
         }
         catch (NotFoundException) { return Results.NotFound(); }
-        catch (ConflictException) { return Results.Conflict(); }
-        catch (WorkItemConcurrencyException) { return Results.Conflict(); }
-        catch (InvalidOperationException) { return Results.Conflict(); }
+        catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
+        catch (WorkItemConcurrencyException) { return Results.Conflict(new { error = "This changed in the meantime. Look at it again, then decide." }); }
+        catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
         catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
     }
 
@@ -153,6 +154,12 @@ public static class WorkPlanningEndpoints
             new TenantId(tenantId), new ProjectId(projectId), new WorkItemId(itemId),
             Actor(http.User), request.Reason, request.ExpectedVersion, ct));
 
+    private static Task<IResult> SendBackAsync(Guid tenantId, Guid projectId, Guid itemId,
+        ReviewWorkRequest request, HttpContext http, TransitionWorkItem useCase, CancellationToken ct) =>
+        ExecuteTransitionAsync(http, tenantId, () => useCase.SendBackAsync(
+            new TenantId(tenantId), new ProjectId(projectId), new WorkItemId(itemId),
+            Actor(http.User), request.Reason, request.ExpectedVersion, ct));
+
     private static Task<IResult> VerifyWorkAsync(Guid tenantId, Guid projectId, Guid itemId,
         ReviewWorkRequest request, HttpContext http, TransitionWorkItem useCase, CancellationToken ct) =>
         ExecuteTransitionAsync(http, tenantId, () => useCase.VerifyAsync(
@@ -187,9 +194,9 @@ public static class WorkPlanningEndpoints
             });
         }
         catch (NotFoundException) { return Results.NotFound(); }
-        catch (ConflictException) { return Results.Conflict(); }
-        catch (WorkItemConcurrencyException) { return Results.Conflict(); }
-        catch (InvalidOperationException) { return Results.Conflict(); }
+        catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
+        catch (WorkItemConcurrencyException) { return Results.Conflict(new { error = "This changed in the meantime. Look at it again, then decide." }); }
+        catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
         catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
     }
 
@@ -241,7 +248,8 @@ public static class WorkPlanningEndpoints
             new WorkClaimResponse(claim.State.ToString(), claim.HolderId,
                 claim.Idle is null ? null : (int)claim.Idle.Value.TotalMinutes,
                 claim.OverdueBy is null ? null : (int)claim.OverdueBy.Value.TotalMinutes,
-                claim.FinishFrom, claim.FinishBy, claim.ReclaimCount));
+                claim.FinishFrom, claim.FinishBy, claim.ReclaimCount),
+            item.ReportedBy?.Value, item.VerifiedBy?.Value, item.ApprovedBy?.Value);
     }
 
     private static WorkItemTransitionResponse Map(WorkItemTransition transition) =>

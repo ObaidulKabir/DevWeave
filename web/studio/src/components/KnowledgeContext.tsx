@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { KnowledgeItem } from '../lib/types';
+import { describeWork } from '../lib/workStatus';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { KnowledgeConnections } from './KnowledgeConnections';
-import { StateBadge } from './StateBadge';
 
 /**
  * What a reviewer needs to judge an item without opening five other pages: why an agent proposed it, where it sits in
@@ -70,9 +70,8 @@ export function KnowledgeContext({ item }: { item: KnowledgeItem }) {
           const older = item.currentRevisionId && link.revisionId !== item.currentRevisionId;
           return (
             <li key={link.id} className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-xs">{work?.key ?? link.workItemId.slice(0, 8)}</span>
-              <span>{work?.title}</span>
-              {work ? <StateBadge value={work.reportedState} /> : null}
+              <Link className="font-semibold text-[var(--signal)] hover:underline" to={`/work?item=${link.workItemId}`}>{work?.title ?? link.workItemId.slice(0, 8)}</Link>
+              {work ? <span className="text-xs text-[var(--muted)]">{describeWork(work, { items: workItems, nameOf: () => 'An agent' }).short}</span> : null}
               {older ? <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">built on an older revision</span> : null}
             </li>
           );

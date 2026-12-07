@@ -64,7 +64,10 @@ public sealed record WorkItemResponse(
     IReadOnlyList<Guid> DependsOn,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    WorkClaimResponse? Claim = null);
+    WorkClaimResponse? Claim = null,
+    Guid? ReportedBy = null,
+    Guid? VerifiedBy = null,
+    Guid? ApprovedBy = null);
 
 /// <summary>
 /// Who is working on an item and whether the claim is healthy. State is None, Held, Overdue (past the holder's own

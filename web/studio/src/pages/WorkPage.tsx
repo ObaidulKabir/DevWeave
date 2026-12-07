@@ -1,335 +1,209 @@
-import { FormEvent, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { AgentBundle } from '../components/AgentBundle';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
 import { AgentPushCallout } from '../components/AgentPushCallout';
-import { ConfirmDialog } from '../components/ConfirmDialog';
-import { DesignChangeGate } from '../components/DesignChangeGate';
-import { ItemPicker } from '../components/ItemPicker';
-import { EmptyState, Panel, Row } from '../components/Panel';
+import { WorkDetail } from '../components/work/WorkDetail';
+import { WorkPlanForms } from '../components/work/WorkPlanForms';
 import { WorkProposalsPanel } from '../components/WorkProposalsPanel';
-import { StateBadge } from '../components/StateBadge';
-import { MetaLine } from '../components/MetaLine';
-import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
-import { shortId } from '../lib/format';
-import type { Milestone, WorkClaim, WorkItem } from '../lib/types';
+import type { WorkItem } from '../lib/types';
+import { usePrincipalLabels } from '../lib/usePrincipalLabels';
+import { describeWork, WORK_GROUPS, type WorkGroup, type WorkStatus } from '../lib/workStatus';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
-/** One plain sentence for a claim: who has it, what they promised, and what happens next. */
-function claimSummary(claim?: WorkClaim): string {
-  if (!claim || claim.state === 'None') return 'Not claimed';
-  const by = claim.expectedFinishBy ? new Date(claim.expectedFinishBy).toLocaleString() : null;
-  const holder = claim.holderId ? `Held by ${shortId(claim.holderId)}` : 'Held';
-  const promise = by ? `, promised to finish by ${by}` : '';
-  switch (claim.state) {
-    case 'Held':
-      return `${holder}${promise}.`;
-    case 'Overdue':
-      return `${holder}${promise}; ${claim.overdueMinutes ?? 0} min past that. Another agent takes it over if it runs further over.`;
-    case 'Stale':
-      return `${holder}${promise}; ${claim.overdueMinutes ?? claim.idleMinutes ?? 0} min past. The next agent that asks for work takes it over.`;
-    default:
-      return `${holder}${promise}. No progress for too long${claim.reclaimCount > 0 ? ` after ${claim.reclaimCount} takeover(s)` : ''}: release it to the pool or decide what to do.`;
-  }
+const DOT: Record<WorkStatus['tone'], string> = {
+  attention: 'bg-amber-500',
+  active: 'bg-sky-500',
+  calm: 'bg-slate-300',
+  good: 'bg-emerald-500',
+};
+
+/** Groups people seldom open; the rest of the list would disappear under them. */
+const FOLDED: WorkGroup[] = ['done', 'cancelled'];
+
+const PRIORITY = ['Critical', 'High', 'Normal', 'Low'];
+
+/** What the reader can act on first, then what matters most, then by key. */
+function inOrder(a: Entry, b: Entry): number {
+  const rank = ({ item }: Entry) => PRIORITY.indexOf(item.priority ?? 'Normal');
+  return Number(a.status.next === null) - Number(b.status.next === null) || rank(a) - rank(b) || a.item.key.localeCompare(b.item.key, undefined, { numeric: true });
 }
 
+interface Entry {
+  item: WorkItem;
+  status: WorkStatus;
+}
+
+/**
+ * What is being built, and what needs a person. The list says in words where each piece of work stands; the page beside it
+ * explains one of them and offers the decision it waits for.
+ */
 export function WorkPage() {
-  const {
-    tenantId, project, live, busy, run, milestones, workItems, setMilestones, setWorkItems, channels, knowledge, outline, refresh,
-  } = useWorkspace();
-  const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
-  const [milestoneForm, setMilestoneForm] = useState({ key: '', title: '' });
-  const [workForm, setWorkForm] = useState({ key: '', title: '', description: '' });
+  const { live, milestones, workItems, members, channels } = useWorkspace();
+  const { principalId } = useAuth();
+  const nameOf = usePrincipalLabels();
+  const [params, setParams] = useSearchParams();
   const [milestoneId, setMilestoneId] = useState('');
-  const [dependencyId, setDependencyId] = useState('');
-  const [basisId, setBasisId] = useState('');
-  // Only a reviewed item that is part of the outline can back work: the same rule the revision-pinned link enforces.
-  const basisItems = useMemo(
-    () => knowledge
-      .filter((item) => item.currentRevisionId && item.reviewState === 'Reviewed' && outline.nodes.some((node) => node.itemId === item.id))
-      .map((item) => ({ id: item.id, label: `${item.key} · ${item.title}` })),
-    [knowledge, outline.nodes],
+  const detail = useRef<HTMLDivElement>(null);
+  const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
+
+  const otherReviewers = members.length === 0
+    ? null
+    : members.filter((member) => member.status === 'Active' && ['Owner', 'Admin'].includes(member.role) && member.principalId !== principalId).length;
+  const entries: Entry[] = useMemo(
+    () => workItems.map((item) => ({ item, status: describeWork(item, { items: workItems, nameOf, me: principalId, otherReviewers }) })),
+    [workItems, nameOf, principalId, otherReviewers],
   );
-  const basis = knowledge.find((item) => item.id === basisId);
+  const shown = milestoneId ? entries.filter(({ item }) => (milestoneId === 'none' ? !item.milestoneId : item.milestoneId === milestoneId)) : entries;
+  const groups = WORK_GROUPS.map((group) => ({ ...group, entries: shown.filter(({ status }) => status.group === group.group).sort(inOrder) })).filter((group) => group.entries.length > 0);
 
-  // Picking an item fills what is still empty, so the reviewer starts from the approved wording instead of retyping it.
-  function chooseBasis(id: string) {
-    setBasisId(id);
-    const item = knowledge.find((entry) => entry.id === id);
-    if (!item) return;
-    setWorkForm((form) => ({
-      key: form.key || `${item.key}-WORK`,
-      title: form.title || `Implement ${item.title}`,
-      description: form.description
-        || [
-          `Delivers ${item.key} · ${item.title} (revision ${item.currentRevisionNumber}).`,
-          item.description?.trim() || null,
-          'Acceptance: the reviewed revision is met and its checks pass.',
-        ].filter(Boolean).join(String.fromCharCode(10, 10)),
-    }));
-  }
-  const [reportTarget, setReportTarget] = useState<WorkItem | null>(null);
-  const [releaseTarget, setReleaseTarget] = useState<WorkItem | null>(null);
+  const asked = params.get('item');
+  const selected = entries.find(({ item }) => item.id === asked) ?? groups[0]?.entries[0] ?? null;
 
-  async function createMilestone(event: FormEvent) {
-    event.preventDefault();
-    if (!tenantId || !project) return;
-    const created = await run(() =>
-      apiFetch<Milestone>(`/tenants/${tenantId}/projects/${project.id}/milestones`, {
-        method: 'POST',
-        body: JSON.stringify({ key: milestoneForm.key, title: milestoneForm.title, dueAt: null }),
-      }),
-    );
-    if (created) {
-      setMilestones((current) => [created, ...current]);
-      setMilestoneForm({ key: '', title: '' });
-    }
+  function open(id: string) {
+    setParams({ item: id }, { replace: true });
+    // On a narrow screen the explanation is below the list.
+    if (window.matchMedia?.('(max-width: 1023px)').matches) detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  async function createWork(event: FormEvent) {
-    event.preventDefault();
-    if (!tenantId || !project) return;
-    const created = await run(() =>
-      apiFetch<WorkItem>(`/tenants/${tenantId}/projects/${project.id}/work-items`, {
-        method: 'POST',
-        body: JSON.stringify({
-          key: workForm.key,
-          title: workForm.title,
-          description: workForm.description,
-          milestoneId: milestones.some((item) => item.id === milestoneId) ? milestoneId : null,
-          ownerId: null,
-          dueAt: null,
-          priority: 'Normal',
-          dependsOn: workItems.some((item) => item.id === dependencyId) ? [dependencyId] : [],
-        }),
-      }),
-    );
-    if (created) {
-      setWorkItems((current) => [created, ...current]);
-      setWorkForm({ key: '', title: '', description: '' });
-      setDependencyId('');
-      // Record the enforced, revision-pinned link, so a later change to the requirement flags this work for review.
-      if (basis?.currentRevisionId) {
-        const linked = await run(() =>
-          apiFetch(`/tenants/${tenantId}/projects/${project.id}/plan/work-links`, {
-            method: 'POST',
-            body: JSON.stringify({ workItemId: created.id, knowledgeItemId: basis.id, revisionId: basis.currentRevisionId }),
-          }),
-        );
-        if (linked) await refresh();
-      }
-      setBasisId('');
-    }
-  }
-
-  async function releaseClaim() {
-    if (!tenantId || !project || !releaseTarget) return;
-    const target = releaseTarget;
-    const result = await run(() =>
-      apiFetch<{ item: WorkItem }>(`/tenants/${tenantId}/projects/${project.id}/work-items/${target.id}/release`, {
-        method: 'POST',
-        body: JSON.stringify({
-          reason: `Released from Owner Studio (${claimSummary(target.claim)})`,
-          expectedVersion: target.version ?? 1,
-        }),
-      }),
-    );
-    setReleaseTarget(null);
-    if (result?.item) {
-      setWorkItems((current) => current.map((item) => (item.id === result.item.id ? result.item : item)));
-    }
-  }
-
-  async function reportComplete() {
-    if (!tenantId || !project || !reportTarget) return;
-    const updated = await run(() =>
-      apiFetch<WorkItem>(`/tenants/${tenantId}/projects/${project.id}/work-items/${reportTarget.id}/report`, {
-        method: 'POST',
-        body: JSON.stringify({
-          state: 'Completed',
-          reason: 'Reported complete from Owner Studio',
-          expectedVersion: reportTarget.version ?? 1,
-        }),
-      }),
-    );
-    setReportTarget(null);
-    if (updated) {
-      setWorkItems((current) => current.map((item) => (item.id === updated.id ? updated : item)));
-    }
-  }
+  // A filter that hides the work being read shows something the list no longer has.
+  useEffect(() => {
+    if (milestoneId && selected && !shown.includes(selected)) setParams({}, { replace: true });
+  }, [milestoneId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="space-y-6">
-      <section className="panel rounded-2xl p-5" aria-labelledby="work-explainer-title">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">03 / Deliver the plan</p>
-        <h2 id="work-explainer-title" className="font-display mt-2 text-xl font-bold">Work turns reviewed intent into deliverables</h2>
-        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
-          A milestone groups a delivery outcome; a work item describes one executable result. Record its supporting
-          knowledge keys and revisions in the description so reviewers can trace why it exists. A dependency here
-          connects work items, not knowledge items.
-        </p>
-        <p className="mt-3 text-xs leading-relaxed text-[var(--muted)]">
-          Example: W-01 "Implement create-task API" is derived from K-02 at a specific revision; W-02 depends on W-01
-          and cites K-03 plus K-04. Reporting complete is only a claim; verification and approval remain separate.
-          Coordination WorkPackages used by agent runtimes are a different record.
-        </p>
-        <Link to="/knowledge" className="mt-4 inline-flex text-sm font-semibold text-[var(--signal)] hover:underline">
-          Check supporting knowledge →
-        </Link>
-      </section>
-      <AgentPushCallout pendingPlanImports={0} channelMessageCount={postedMessages} />
+    <div className="space-y-5">
+      <header>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">Plan · Work</p>
+        <h2 className="font-display mt-1 text-2xl font-bold">What is being built, and what needs a person</h2>
+        <Progress entries={shown} />
+      </header>
+
+      <details className="panel rounded-2xl px-5 py-3">
+        <summary className="cursor-pointer text-sm font-semibold">How this works</summary>
+        <ol className="mt-2 max-w-3xl list-decimal space-y-1 pl-5 text-sm leading-relaxed text-[var(--muted)]">
+          <li>Agents take work that is ready by themselves, the most important first, and say how long they need.</li>
+          <li>When an agent says it is finished, a person checks it against what the design asks for.</li>
+          <li>Another person then approves it. Whoever built or checked it cannot approve it as well.</li>
+          <li>Work that waits for other work becomes ready as soon as that is finished.</li>
+        </ol>
+      </details>
+
+      <AgentPushCallout pendingPlanImports={0} channelMessageCount={workItems.length === 0 ? postedMessages : 0} />
       <WorkProposalsPanel />
-      <div className="grid gap-6 xl:grid-cols-2">
-      <Panel title="Milestones" subtitle="Group work around a meaningful delivery outcome, such as an MVP release.">
-        {milestones.length === 0 ? <EmptyState label="No milestones yet." /> : (
-          <div className="divide-y divide-[var(--line)]">
-            {milestones.map((milestone) => (
-              <Row
-                key={milestone.id}
-                title={milestone.title}
-                subtitle={milestone.key}
-                meta={<StateBadge value={milestone.state} />}
-              />
-            ))}
-          </div>
-        )}
-<DesignChangeGate title="Change the design yourself: add a milestone" summary="Agents plan the milestones and push them with the plan. Open this only to add one you decide on.">
-        <form onSubmit={createMilestone} className="space-y-3 border-t border-[var(--line)] p-5">
-          <h3 className="text-sm font-semibold">Create a milestone</h3>
-          <label className="block space-y-1 text-xs font-semibold" htmlFor="milestone-key">
-            <span>Milestone key</span>
-            <input id="milestone-key" required className="field" placeholder="M1-MVP" value={milestoneForm.key} onChange={(e) => setMilestoneForm({ ...milestoneForm, key: e.target.value })} />
-          </label>
-          <label className="block space-y-1 text-xs font-semibold" htmlFor="milestone-title">
-            <span>Delivery outcome</span>
-            <input id="milestone-title" required className="field" placeholder="First usable task board" value={milestoneForm.title} onChange={(e) => setMilestoneForm({ ...milestoneForm, title: e.target.value })} />
-          </label>
-          <button className="btn btn-primary" disabled={!live || busy}>Create milestone</button>
-        </form>
-</DesignChangeGate>
-      </Panel>
 
-      <Panel title="Work board" subtitle="Each badge describes a different question: planned, reported, verified and approved.">
-        {workItems.length === 0 ? <EmptyState label="No work items yet." /> : (
-          <div className="divide-y divide-[var(--line)]">
-            {workItems.map((item) => (
-              <div key={item.id} className="px-5 py-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-semibold">{item.title}</p>
-                    <p className="mt-1 text-xs text-[var(--muted)]">{item.key}</p>
-                    {item.description ? <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">{item.description}</p> : null}
-                  </div>
-                  <button className="btn btn-ghost" disabled={!live || busy} onClick={() => setReportTarget(item)}>
-                    Report complete
-                  </button>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <StateBadge label="plan" value={item.plannedState} />
-                  <StateBadge label="report" value={item.reportedState} />
-                  <StateBadge label="verify" value={item.verificationState} />
-                  <StateBadge label="approve" value={item.approvalState} />
-                </div>
-                {item.claim && item.claim.state !== 'None' ? (
-                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--mist)]/40 px-3 py-2 text-xs">
-                    <StateBadge label="claim" value={item.claim.state} />
-                    <span className="min-w-0 flex-1 text-[var(--ink-soft)]">{claimSummary(item.claim)}</span>
-                    <button
-                      type="button"
-                      className="btn btn-ghost px-2 py-1 text-xs"
-                      disabled={!live || busy}
-                      onClick={() => setReleaseTarget(item)}
-                    >
-                      Release to pool
-                    </button>
-                  </div>
-                ) : null}
-                <AgentBundle workItemId={item.id} />
-                <MetaLine revision={item.version} updatedAt={item.updatedAt} verification={item.verificationState} />
-              </div>
-            ))}
-          </div>
-        )}
-<DesignChangeGate title="Change the design yourself: add a work item" summary="Agents break the requirements into work and push it with the plan. Open this only to add an item you decide on.">
-        <form onSubmit={createWork} className="space-y-3 border-t border-[var(--line)] p-5">
-          <h3 className="text-sm font-semibold">Create a work item</h3>
-          <ItemPicker
-            label="Start from a reviewed Knowledge item (optional)"
-            items={basisItems}
-            value={basisId}
-            onChange={chooseBasis}
-            emptyLabel="Not based on Knowledge"
-            placeholder="Search by key or title"
-            disabled={!live}
-          />
-          {basis ? (
-            <p className="text-xs text-[var(--muted)]">
-              The work will be linked to {basis.key} revision {basis.currentRevisionNumber}. If that requirement changes later, this work is flagged for review.
+      {milestones.length > 0 ? (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Show work by milestone">
+          <Filter on={milestoneId === ''} onClick={() => setMilestoneId('')}>All work</Filter>
+          {milestones.map((milestone) => (
+            <Filter key={milestone.id} on={milestoneId === milestone.id} onClick={() => setMilestoneId(milestone.id)}>
+              {milestone.title} <span className="font-normal opacity-75">{doneOf(entries.filter(({ item }) => item.milestoneId === milestone.id))}</span>
+            </Filter>
+          ))}
+          {entries.some(({ item }) => !item.milestoneId) ? <Filter on={milestoneId === 'none'} onClick={() => setMilestoneId('none')}>No milestone</Filter> : null}
+        </div>
+      ) : null}
+
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+        <div className="space-y-4">
+          {groups.length === 0 ? (
+            <p className="panel rounded-2xl px-5 py-8 text-sm text-[var(--muted)]">
+              {live ? 'No work yet. It arrives with the plan an agent proposes, or when you accept work an agent suggests.' : 'Sign in to see the work.'}
             </p>
-          ) : null}
-          <label className="block space-y-1 text-xs font-semibold" htmlFor="work-key">
-            <span>Work key</span>
-            <input id="work-key" required className="field" placeholder="TB-01" value={workForm.key} onChange={(e) => setWorkForm({ ...workForm, key: e.target.value })} />
-          </label>
-          <label className="block space-y-1 text-xs font-semibold" htmlFor="work-title">
-            <span>Deliverable</span>
-            <input id="work-title" required className="field" placeholder="Implement create-task API" value={workForm.title} onChange={(e) => setWorkForm({ ...workForm, title: e.target.value })} />
-          </label>
-          <label className="block space-y-1 text-xs font-semibold" htmlFor="work-description">
-            <span>Description and acceptance checks</span>
-            <textarea id="work-description" required className="field min-h-24" placeholder="What is delivered? Which knowledge keys/revisions justify it? How will it be tested?" value={workForm.description} onChange={(e) => setWorkForm({ ...workForm, description: e.target.value })} />
-          </label>
-          <label className="block space-y-1 text-xs font-semibold" htmlFor="work-milestone">
-            <span>Milestone <span className="font-normal text-[var(--muted)]">(optional)</span></span>
-            <select id="work-milestone" className="field" value={milestones.some((item) => item.id === milestoneId) ? milestoneId : ''} onChange={(e) => setMilestoneId(e.target.value)}>
-              <option value="">No milestone</option>
-              {milestones.map((item) => <option key={item.id} value={item.id}>{item.key} - {item.title}</option>)}
-            </select>
-          </label>
-          <label className="block space-y-1 text-xs font-semibold" htmlFor="work-dependency">
-            <span>Depends on another work item <span className="font-normal text-[var(--muted)]">(optional)</span></span>
-            <select id="work-dependency" className="field" value={workItems.some((item) => item.id === dependencyId) ? dependencyId : ''} onChange={(e) => setDependencyId(e.target.value)}>
-              <option value="">No dependency</option>
-              {workItems.map((item) => <option key={item.id} value={item.id}>{item.key} - {item.title}</option>)}
-            </select>
-          </label>
-          <p className="text-xs leading-relaxed text-[var(--muted)]">
-            {basis
-              ? 'The link to the chosen Knowledge revision is recorded when you create the item.'
-              : 'Without a Knowledge item above, the description is the only record of why this work exists.'}
-            {' '}Additional dependency and state actions are available through the work-planning API.
-          </p>
-          <button className="btn btn-primary" disabled={!live || busy}>Create work item</button>
-        </form>
-</DesignChangeGate>
-      </Panel>
+          ) : (
+            <nav className="panel overflow-hidden rounded-2xl" aria-label="Work">
+              {groups.map((group) =>
+                FOLDED.includes(group.group) ? (
+                  <details key={group.group} className="border-b border-[var(--line)] last:border-b-0" open={group.entries.some((entry) => entry === selected) || undefined}>
+                    <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">{group.title} <Count value={group.entries.length} /></summary>
+                    <Rows entries={group.entries} selected={selected} onOpen={open} />
+                  </details>
+                ) : (
+                  <section key={group.group} className="border-b border-[var(--line)] last:border-b-0" aria-labelledby={`group-${group.group}`}>
+                    <div className="px-4 pb-1 pt-3">
+                      <h3 id={`group-${group.group}`} className="text-sm font-semibold">{group.title} <Count value={group.entries.length} /></h3>
+                      <p className="text-xs text-[var(--muted)]">{group.hint}</p>
+                    </div>
+                    <Rows entries={group.entries} selected={selected} onOpen={open} />
+                  </section>
+                ),
+              )}
+            </nav>
+          )}
+          <WorkPlanForms onCreated={open} />
+        </div>
+        <div ref={detail} className="scroll-mt-4">
+          {selected ? <WorkDetail key={selected.item.id} item={selected.item} status={selected.status} nameOf={nameOf} onOpen={open} /> : null}
+        </div>
       </div>
-
-      <ConfirmDialog
-        open={Boolean(releaseTarget)}
-        title="Release this work to the pool?"
-        body={
-          <>
-            The agent working on <strong>{releaseTarget?.key}</strong> loses the claim, the item goes back to
-            NotStarted, and any agent can take it. Use this when the agent has stopped making progress.
-          </>
-        }
-        confirmLabel="Release to pool"
-        danger
-        busy={busy}
-        onCancel={() => setReleaseTarget(null)}
-        onConfirm={releaseClaim}
-      />
-
-      <ConfirmDialog
-        open={Boolean(reportTarget)}
-        title="Report work complete?"
-        body="Reporting execution is distinct from verification and approval. This writes an audited state transition (UI-06)."
-        confirmLabel="Report complete"
-        busy={busy}
-        onCancel={() => setReportTarget(null)}
-        onConfirm={reportComplete}
-      />
     </div>
+  );
+}
+
+function doneOf(entries: Entry[]): string {
+  const counted = entries.filter(({ status }) => status.group !== 'cancelled');
+  return `${counted.filter(({ status }) => status.group === 'done').length} of ${counted.length}`;
+}
+
+function Progress({ entries }: { entries: Entry[] }) {
+  const counted = entries.filter(({ status }) => status.group !== 'cancelled');
+  if (counted.length === 0) return null;
+  const count = (group: WorkGroup) => counted.filter(({ status }) => status.group === group).length;
+  const done = count('done');
+  const waiting = count('person');
+  return (
+    <div className="mt-3 max-w-2xl">
+      <div className="h-2 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-label="Work that is done" aria-valuemin={0} aria-valuemax={counted.length} aria-valuenow={done}>
+        <div className="h-full rounded-full bg-emerald-600" style={{ width: `${(done / counted.length) * 100}%` }} />
+      </div>
+      <p className="mt-1.5 text-sm text-[var(--muted)]">
+        <strong className="text-[var(--ink)]">{done} of {counted.length} done.</strong>{' '}
+        {waiting > 0 ? <strong className="text-amber-800">{waiting} {waiting === 1 ? 'needs' : 'need'} a person.</strong> : 'Nothing needs a person right now.'}{' '}
+        {count('progress')} being built, {count('ready')} ready, {count('waiting')} waiting.
+      </p>
+    </div>
+  );
+}
+
+function Count({ value }: { value: number }) {
+  return <span className="font-normal text-[var(--muted)]">({value})</span>;
+}
+
+function Filter({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      className={`rounded-full border px-3 py-1.5 ${on ? 'border-[var(--signal)] bg-[var(--signal)] text-white' : 'border-[var(--line)] bg-white'}`}
+      onClick={onClick}
+    >
+      <span className="text-xs font-semibold">{children}</span>
+    </button>
+  );
+}
+
+function Rows({ entries, selected, onOpen }: { entries: Entry[]; selected: Entry | null; onOpen: (id: string) => void }) {
+  return (
+    <ul className="pb-2">
+      {entries.map((entry) => {
+        const on = entry.item.id === selected?.item.id;
+        return (
+          <li key={entry.item.id}>
+            <button
+              type="button"
+              aria-current={on ? 'true' : undefined}
+              className={`flex w-full items-start gap-3 border-l-4 px-3 py-2 text-left ${on ? 'border-[var(--signal)] bg-teal-50/70' : 'border-transparent hover:bg-slate-50'}`}
+              onClick={() => onOpen(entry.item.id)}
+            >
+              <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${DOT[entry.status.tone]}`} />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold">{entry.item.title}</span>
+                <span className="block text-xs text-[var(--muted)]">{entry.status.short}</span>
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

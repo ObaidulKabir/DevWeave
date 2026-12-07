@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { ApiError, apiFetch, hasLiveConfig } from '../lib/api';
+import { ApiError, apiFetch, describeFailure, hasLiveConfig } from '../lib/api';
 import { getActiveTenantId } from '../lib/session';
 import type {
   Activity,
@@ -293,7 +293,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         isAuthFailure(err)
           ? AUTH_HELP
           : err instanceof ApiError
-            ? `${err.message}${err.body ? ` — ${err.body}` : ''}`
+            ? describeFailure(err)
             : 'Request failed',
       );
       return undefined;

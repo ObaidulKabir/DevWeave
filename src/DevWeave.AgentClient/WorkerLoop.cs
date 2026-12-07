@@ -52,6 +52,9 @@ public sealed class WorkProgress
     public void RequestMoreTime(int remainingMaxMinutes) => Interlocked.Exchange(ref _moreMinutes, Math.Max(1, remainingMaxMinutes));
 
     internal int TakeRequestedMinutes() => Interlocked.Exchange(ref _moreMinutes, 0);
+
+    /// <summary>The heartbeat that carried the request did not arrive, so the next one has to, unless the agent asked again.</summary>
+    internal void KeepRequestedMinutes(int minutes) => Interlocked.CompareExchange(ref _moreMinutes, minutes, 0);
 }
 
 /// <summary>The part an agent host supplies: do the work. The token is cancelled if the claim is lost or the host stops.</summary>
@@ -199,6 +202,7 @@ public sealed class WorkerLoop(DevWeaveMcpClient client, IWorkExecutor executor,
                     catch (HttpRequestException)
                     {
                         // A missed heartbeat is survivable; the next tick tries again before the deadline passes.
+                        progress.KeepRequestedMinutes(more);
                     }
                 }
             }

@@ -63,6 +63,7 @@ public static class DependencyInjection
 
         services.AddScoped<CreateKnowledgeItem>();
         services.AddScoped<PlanDesignService>();
+        services.AddScoped<ImplementationBundles>();
         services.AddScoped<DevWeave.Application.Assistant.AssistantService>();
         services.AddScoped<DevWeave.Application.Knowledge.KnowledgeNeighbourhood>();
         services.AddScoped<DevWeave.Application.Knowledge.KnowledgeQuestionService>();

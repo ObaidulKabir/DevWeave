@@ -16,6 +16,7 @@ public static class McpToolAuthorization
         ["propose_plan_expansion"] = [AgentCapability.WriteKnowledge],
         ["propose_work_item"] = [AgentCapability.WriteKnowledge],
         ["list_relations"] = [AgentCapability.ReadKnowledge],
+        ["get_implementation_bundle"] = [AgentCapability.ReadKnowledge],
         ["propose_relations"] = [AgentCapability.WriteKnowledge],
         ["list_knowledge_questions"] = [AgentCapability.ReadKnowledge, AgentCapability.WriteKnowledge],
         ["answer_knowledge_question"] = [AgentCapability.WriteKnowledge],

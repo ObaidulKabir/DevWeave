@@ -63,6 +63,7 @@ collections:
 | `list_schemas` | `{ "schemas": [ { typeId, schemaVersion, isLatest, isCanonical, storageKind, exampleContent, template, contentSchema } ], "knowledgeTypes": [ { typeId, name, category, useFor, latestSchemaVersion, hasTemplate } ] }` — prefer canonical ids such as `requirements.functional` / `requirements.nonfunctional`; legacy `plan.*` remains valid. A type with a template has `template` (its resource URI) and no `contentSchema`: read the schema with `get_template`. A type without one carries its `contentSchema` here |
 | `list_relation_types` | `{ "relationTypes": [ { "code", "name", "phrase", "inversePhrase", "meaning", "group", "allowedSourceTypeIds", "allowedTargetTypeIds", "withinFamily", "details", ... } ] }` |
 | `list_relations` | `{ "relations": [ { "id", "reads", "relationTypeCode", "sourceItemId", "sourceKey", "targetItemId", "targetKey", "rationale", "details" } ], "truncated", "yourProposals": [ { "status", "decisionNote", ... } ] }` |
+| `get_implementation_bundle` | `{ "workItem", "warnings": [], "sections": [ { "section", "title", "items": [ { "id", "key", "title", "type", "revisionNumber", "approved", "connections", "content" } ] } ], "technology": [], "leftOut": [] }` |
 | `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl" } ] }` |
 | `list_work_items` | `{ "workItems": [ { "id", "key", "plannedState", "reportedState", "verificationState", "approvalState", "version", ... } ] }` |
 | `list_work_packages` | `{ "workPackages": [ ... ] }` |
@@ -279,7 +280,7 @@ The control plane suspends old campaigns first. Affected work stays stopped unti
 
 1. `get_plan_status`. Ignore campaigns that are not `onCurrentPlan`.
 2. `list_work_packages` or `create_work_package` with `implementsRevisionIds`, `workItemIds`, and `specTopics`. Unscoped packages cannot be traced when the plan changes.
-3. `get_work_status`. Continue only when `canProgress` is true.
+3. `get_work_status`. Continue only when `canProgress` is true. Then `get_implementation_bundle` for each work item in the package, and read its warnings before you write code.
 4. `request_assignment` with a `resourceScope` that names the files or area you will touch. Keep `id` and `fence`.
 5. Commit in git on that scope only. `heartbeat_lease` before `expiresAt`. If the renewal is refused, go to C5.
 6. `submit_change_set` with `codebaseTargetId`, `providerRef`, `commitSha`, and `changedPaths`.
@@ -297,9 +298,14 @@ The control plane suspends old campaigns first. Affected work stays stopped unti
 Work is only claimable when a person has accepted it: planning agents grow the backlog with `propose_work_item` (C4), and a person creates the work item from the Work page. Until then `claim_next_ready_work_item` answers `claimed=false`.
 
 1. `claim_next_ready_work_item` with `estimateMinMinutes` and `estimateMaxMinutes`. The upper bound is your deadline. You get the next item whose dependencies are all `Completed`, claimed to you alone; if another agent raced you, you are handed the next one. `claimed=false` means nothing is ready: wait and ask again.
-2. Do the work (C6 for code changes). While you work, send `heartbeat_work_item` with a note well within your upper bound. To work past the bound, send `remainingMaxMinutes` before you reach it; a note alone does not move the deadline.
-3. Finish with `report_work_item` `Completed` (or `Failed` with the reason). Give it back with `release_work_item` when you cannot or will not do it. A crash or a stop request is a release, not a failure.
-4. If a heartbeat is refused with `conflict`, the claim was taken over after you overran. Stop, and do not report or release it.
+2. Read `bundle` in the answer before you start. It is what the design says about this work:
+   - `warnings` first. They say when the design changed after the work was approved, when two items conflict or one was replaced, and which open question is not yours to answer. If a question is blocking, `release_work_item` and tell a person instead of guessing.
+   - `sections`, in the order you need them: `build` (the approved revision to build), `openPoints`, `checks` (its tests), `requirements`, `parts`, `rules`, `contracts`, `data`, `behaviour`, `access`, `operation`, `terms` and `purpose`. Build what is under `build`; the rest is what it touches and must respect. `connections` say how each item came to be there: a relation, its place in the plan, or the work naming it. `answers` on an item are what a reviewer asked about it and was told.
+   - `technology`: the choices that bind the project. `resolve_spec` explains one.
+   - Content stops at about 40,000 characters. `leftOut` names what did not fit. Read one of those, or anything else you want to know more about, with `get_implementation_bundle` and `knowledgeItemId`, as often as you need while you work. Read the work's own bundle again after a pause, and when you take work over.
+3. Do the work (C6 for code changes). While you work, send `heartbeat_work_item` with a note well within your upper bound. To work past the bound, send `remainingMaxMinutes` before you reach it; a note alone does not move the deadline.
+4. Finish with `report_work_item` `Completed` (or `Failed` with the reason). Give it back with `release_work_item` when you cannot or will not do it. A crash or a stop request is a release, not a failure.
+5. If a heartbeat is refused with `conflict`, the claim was taken over after you overran. Stop, and do not report or release it.
 
 A reference implementation of exactly this loop is in `src/DevWeave.AgentClient` (no other DevWeave references, so an agent host can reference it or copy the two files):
 
@@ -313,7 +319,7 @@ var worker = new WorkerLoop(client, new MyExecutor(), new WorkerOptions
 await worker.RunUntilIdleAsync(ct: stopToken);
 ```
 
-`MyExecutor` implements `IWorkExecutor.ExecuteAsync(work, progress, ct)` and returns `WorkOutcome.Completed(...)`, `Failed(...)` or `GiveBack(...)`. Set `progress.Note` for the heartbeat and call `progress.RequestMoreTime(minutes)` to move the deadline. The token is cancelled if the claim is lost or the host stops. The loop releases the work if the executor throws or the host stops, reports it otherwise, and never reports work it no longer holds. `tests/DevWeave.Api.IntegrationTests/McpCasePlaybookTests.cs` runs two loops against one backlog (no item taken twice, dependencies respected) and covers failure, give-back and a lost claim.
+`MyExecutor` implements `IWorkExecutor.ExecuteAsync(work, progress, ct)`, where `work.Bundle` is the bundle to give to whatever does the work, and returns `WorkOutcome.Completed(...)`, `Failed(...)` or `GiveBack(...)`. Set `progress.Note` for the heartbeat and call `progress.RequestMoreTime(minutes)` to move the deadline. The token is cancelled if the claim is lost or the host stops. The loop releases the work if the executor throws or the host stops, reports it otherwise, and never reports work it no longer holds. `tests/DevWeave.Api.IntegrationTests/McpCasePlaybookTests.cs` runs two loops against one backlog (no item taken twice, dependencies respected) and covers failure, give-back and a lost claim.
 
 **Do not:** keep several items claimed at once, hold work you are not doing, or report work you do not hold.
 
@@ -426,6 +432,7 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 | `propose_plan_expansion` | Suggest a child item for human review | `parentItemId`, `key`, `title`, `typeId`, `rationale` |
 | `propose_work_item` | Suggest one claimable unit of work against an approved outline item; a person creates it. Dependencies you name plus ones inferred from `depends_on` relations | `knowledgeItemId`, `key`, `title`, `description`, optional `dependsOn` |
 | `list_relations` | Read the recorded relations, each as a sentence with its reason and details, and what became of the ones you proposed | optional `itemId`, `relationTypeCode` |
+| `get_implementation_bundle` | Read everything the design says about building a work item or any design item, in one answer (C6b). Claimed work already comes with it | one of `workItemId`, `key`, `knowledgeItemId` |
 | `propose_relations` | Suggest relations between items that already exist, or corrections to recorded ones; a person accepts or rejects each | `relations[]` of `sourceItemId`, `targetItemId`, `relationTypeCode`, `rationale`, optional `details`, `replacesRelationshipId` |
 | `list_knowledge_questions` | Read the questions reviewers asked about items, with the content they read (C4b). `answeredByAssistant` marks answers the DevWeave assistant gave | optional `knowledgeItemId`, `status` |
 | `answer_knowledge_question` | Answer one open question in text. Never changes the item | `questionId`, `answer` |

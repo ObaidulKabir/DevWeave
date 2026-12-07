@@ -1,5 +1,6 @@
 import { FormEvent, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AgentBundle } from '../components/AgentBundle';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DesignChangeGate } from '../components/DesignChangeGate';
@@ -243,6 +244,7 @@ export function WorkPage() {
                     </button>
                   </div>
                 ) : null}
+                <AgentBundle workItemId={item.id} />
                 <MetaLine revision={item.version} updatedAt={item.updatedAt} verification={item.verificationState} />
               </div>
             ))}

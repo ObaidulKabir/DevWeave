@@ -28,7 +28,14 @@ public sealed record ClaimedWork(
     string Description,
     IReadOnlyList<Guid> DependsOn,
     bool Reclaimed,
-    JsonElement Raw);
+    JsonElement Raw)
+{
+    /// <summary>
+    /// What the design says about this work: warnings, then sections from what to build to why it exists. Give it to whatever
+    /// does the work. Null only from a DevWeave that does not send it yet.
+    /// </summary>
+    public JsonElement? Bundle => Raw.TryGetProperty("bundle", out var bundle) ? bundle : null;
+}
 
 /// <summary>
 /// Lets the executor talk to the heartbeat while it works: the note sent with the next heartbeat, and a request for

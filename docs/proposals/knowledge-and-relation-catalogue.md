@@ -409,6 +409,12 @@ and, following the relations:
 
 The bundle is capped in size, and anything above the agent's classification limit is left out, as today.
 
+As delivered (phase 4, first part): the bundle comes with claimed work, and `get_implementation_bundle` reads it again or
+for any item. The linked item is given at the revision the work was approved for. The rules for what is followed are in
+`BundleSelection`. Terms are found by the words the texts use, and an interface's entities by their names, because no
+relation says it. Designs with few relations say most by their outline, so the part an item is in, what it is broken down
+into and the rules beside it count too, and work nobody linked brings the items its text names. Configuration items follow with that type in phase 5. Studio shows a person what an agent receives.
+
 ## 12. The template format
 
 Every type, universal or pack, has one template, owned by the platform and versioned. It contains:
@@ -482,7 +488,7 @@ the test case type. Tenant extensions come later, as the specification catalogue
 | 1. Template format and facets (delivered 2026-12-06) | Template structure, shared facets, labels and help on the 15 existing schemas (1.1), `get_template`, richer `list_schemas` | An agent picks a type and fills it correctly from the template alone |
 | 2. Studio forms (delivered 2026-12-06) | A guided form for any template; inverse labels; readiness shown | No type needs the JSON editor for ordinary editing |
 | 3. Core universal types and relations (delivered 2026-12-07) | 16 new types: the 13 core ones, domain event, deployment node and environment; the 24 new relations with endpoint rules; relation attributes; adding relations after the first plan, by a person in Studio and as an agent's proposal a person approves | A planning chat can describe a whole application in the catalogue |
-| 4. Readiness and views | Readiness checks; the decision view with impact; the implementation bundle on claimed work | An agent builds a work item from its bundle with no follow-up questions in a test set |
+| 4. Readiness and views | The implementation bundle on claimed work (delivered 2026-12-07); readiness checks; the decision view with impact | An agent builds a work item from its bundle with no follow-up questions in a test set |
 | 5. Extended universal types | The 6 remaining extended types: use case, code list, journey, message, configuration item, runbook | — |
 | 6. Packs | Packs built in the order decided (section 14), each switchable per project | A project in that domain records its design without notes or workarounds |
 

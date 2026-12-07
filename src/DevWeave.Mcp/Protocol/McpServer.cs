@@ -41,6 +41,7 @@ public sealed class McpServer
     private readonly PlanDesignService _planning;
     private readonly KnowledgeQuestionService _knowledgeQuestions;
     private readonly PlanImportService _planImport;
+    private readonly ImplementationBundles _bundles;
     private readonly ListWorkItems _listWorkItems;
     private readonly TransitionWorkItem _transitionWorkItem;
     private readonly ClaimNextReadyWorkItem _claimNextReadyWorkItem;
@@ -69,6 +70,7 @@ public sealed class McpServer
         PlanDesignService planning,
         KnowledgeQuestionService knowledgeQuestions,
         PlanImportService planImport,
+        ImplementationBundles bundles,
         ListWorkItems listWorkItems,
         TransitionWorkItem transitionWorkItem,
         ClaimNextReadyWorkItem claimNextReadyWorkItem,
@@ -93,6 +95,7 @@ public sealed class McpServer
         _planning = planning;
         _knowledgeQuestions = knowledgeQuestions;
         _planImport = planImport;
+        _bundles = bundles;
         _listWorkItems = listWorkItems;
         _transitionWorkItem = transitionWorkItem;
         _claimNextReadyWorkItem = claimNextReadyWorkItem;
@@ -110,6 +113,8 @@ public sealed class McpServer
             PropertyNameCaseInsensitive = true,
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
             DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+            // An agent reads this text as it is. Escaped, an apostrophe is \u0027 and every letter of a Bengali title six characters.
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         };
     }
 
@@ -236,6 +241,8 @@ public sealed class McpServer
             "C2 specifications — propose_spec_* and wait until a human binds them; " +
             "C4 later design — propose_plan_expansion, and propose_relations to connect or correct items that already exist; " +
             "C5 plan moved — if get_work_status says canProgress false, stop coding, report_workthrough Blocked, release_lease; " +
+            "Claimed work comes with its bundle: what to build, its tests, the parts, rules, contracts and data involved, and what is not " +
+            "settled. Read its warnings first, build from it, and read it again with get_implementation_bundle instead of guessing. " +
             "C6 code — one execution agent, one live lease, one disjoint resourceScope, commit in git, never paste source here; " +
             "C7 test and C8 quality — run locally, claim in report_workthrough or report_work_item; you cannot verify or approve; " +
             "C9 handoff — release_lease, then send_project_message the SHA, paths, and remaining scope before another device continues; " +
@@ -450,6 +457,14 @@ public sealed class McpServer
         NamedTool("list_relations", "Read the relations recorded between this project's Knowledge items, each with its id, the sentence it stands for (reads: Order service uses Payments API), its rationale and its details. Pass itemId to get one item's relations, read from both ends, or relationTypeCode to get one kind. yourProposals lists the relations you proposed with their status and, once decided, the reviewer's decisionNote. Use it before propose_relations, so you do not propose what is already there and can correct what is wrong. At most 300 relations are returned; truncated says there are more, so narrow the request. Relations to items above your classification ceiling are omitted. Requires ReadKnowledge",
             new { itemId = UuidProp(), relationTypeCode = StringProp("Only this relation, by its code from list_relation_types.") },
             Array.Empty<string>()),
+        NamedTool("get_implementation_bundle", "Read everything the design says about building something, in one answer: the linked design item at the revision a person approved, then sections in the order you need them. openPoints is what is not settled; checks the tests; requirements what it has to do; parts the components and screens involved; rules the business rules, constraints, quality requirements and decisions to follow; contracts the interfaces and other systems; data the entities and where they are stored; behaviour the flows, states and events; access the roles; operation where it runs; terms words with a fixed meaning; purpose why it exists. technology lists the binding technology choices (resolve_spec explains one). Each item says how it is connected, with the relation's details, and whether that revision is approved. Read warnings first: they say when the design has moved on, when something conflicts or has been replaced, and which open question you must not answer yourself. Pass workItemId or key for a work item (claim_next_ready_work_item already returned it; read it again after a pause or when you take over work), or knowledgeItemId for any design item. Content is limited to about 40000 characters; leftOut names what did not fit, and each can be read by its id. Items above your classification ceiling are omitted. Requires ReadKnowledge",
+            new
+            {
+                workItemId = UuidProp(),
+                key = StringProp("Work item key, instead of workItemId."),
+                knowledgeItemId = UuidProp(),
+            },
+            Array.Empty<string>()),
         NamedTool("propose_relations", "Propose relations between Knowledge items that already exist, for a person to accept or reject one by one on the Relations page. Nothing in the design changes until they do. Use it after the first plan: to connect an item added later, to record a relation you found while working, or to correct one. All relations in a call are filed, or none: a refusal names the one that is wrong (relations[2]) and, when its ends do not fit, the relations that would work. rationale says why it is true, in words the reviewer can check; it stays on the relation. details are the relation's own fields from list_relation_types, such as {\"mode\": \"async\", \"protocol\": \"HTTPS\"} for uses; leave out what you do not know. To change an existing relation, its kind, direction, rationale or details, send its id from list_relations as replacesRelationshipId; it must connect the same two items, and it ends when a person accepts yours. Refused when the relation is already recorded or already waiting for a decision. Requires WriteKnowledge within your classification ceiling",
             new
             {
@@ -616,7 +631,7 @@ public sealed class McpServer
                 expectedVersion = new { type = "integer", description = "CAS version from list_work_items. Defaults to the current version. A mismatch is -32009 conflict." },
             },
             ["state", "reason"]),
-        NamedTool("claim_next_ready_work_item", "Ask the control plane for the next Work item you can start, and claim it exclusively in one call. Ready means Planned or Ready, NotStarted, and every dependency already reported Completed; the highest priority is taken first. You must report an estimate: estimateMinMinutes (the fewest minutes you expect) and estimateMaxMinutes (the most). The upper bound is your deadline: the control plane judges the claim against it, shows other agents and owners the window, and escalates if you overrun it. Optional filters: milestoneId or milestoneKey, and minPriority (Low, Normal, High, Critical = this priority or higher). Returns the claimed item (now reported InProgress by you) with what it depends on and what it unblocks. If another agent takes the same item first you are handed the next one, so you never need to retry or see a conflict. If nothing is ready you get claimed=false with a reason and counts. A claim does not last forever: keep it alive with heartbeat_work_item while you work, give it up with release_work_item if you cannot finish, and report it Completed when done. Escalation follows your deadline: a short way past it the claim is Overdue (a warning), then another agent that asks for work takes it over and the response says reclaimed=true, and work far past its deadline or taken over twice is listed in needsAttention for a person and is not handed out. To keep working past your upper bound, send a new estimate with heartbeat_work_item before it passes. Requires ExecuteWorkflow or WriteKnowledge. Verify and approve stay with humans in Studio.",
+        NamedTool("claim_next_ready_work_item", "Ask the control plane for the next Work item you can start, and claim it exclusively in one call. Ready means Planned or Ready, NotStarted, and every dependency already reported Completed; the highest priority is taken first. You must report an estimate: estimateMinMinutes (the fewest minutes you expect) and estimateMaxMinutes (the most). The upper bound is your deadline: the control plane judges the claim against it, shows other agents and owners the window, and escalates if you overrun it. Optional filters: milestoneId or milestoneKey, and minPriority (Low, Normal, High, Critical = this priority or higher). Returns the claimed item (now reported InProgress by you) with what it depends on and what it unblocks, and bundle: everything the design says about building it (see get_implementation_bundle). Read bundle.warnings before you start. If another agent takes the same item first you are handed the next one, so you never need to retry or see a conflict. If nothing is ready you get claimed=false with a reason and counts. A claim does not last forever: keep it alive with heartbeat_work_item while you work, give it up with release_work_item if you cannot finish, and report it Completed when done. Escalation follows your deadline: a short way past it the claim is Overdue (a warning), then another agent that asks for work takes it over and the response says reclaimed=true, and work far past its deadline or taken over twice is listed in needsAttention for a person and is not handed out. To keep working past your upper bound, send a new estimate with heartbeat_work_item before it passes. Requires ExecuteWorkflow or WriteKnowledge. Verify and approve stay with humans in Studio.",
             new
             {
                 estimateMinMinutes = new { type = "integer", minimum = 0, description = "Your lower bound: the fewest minutes you expect the work to take." },
@@ -740,6 +755,7 @@ public sealed class McpServer
                         ? dependsOn.EnumerateArray().Select(id => new WorkItemId(id.GetGuid())).ToArray()
                         : [], ct)),
             "list_relations" => await ListRelationsFromArgsAsync(scope, args, ct),
+            "get_implementation_bundle" => await GetBundleFromArgsAsync(scope, args, ct),
             "propose_relations" => PlanDesignProjection.RelationsProposed(
                 await _planning.ProposeRelationsAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, RelationDrafts(args), ct)),
             "list_knowledge_questions" => await ListKnowledgeQuestionsFromArgsAsync(scope, args, ct),
@@ -1438,6 +1454,7 @@ public sealed class McpServer
             alreadyHeld = claim.AlreadyHeld,
             needsAttention = claim.NeedsAttention,
             summary,
+            bundle = await BundleForClaimAsync(scope, claim.Change.Item.Id, ct),
             hint = (claim.Reclaimed
                     ? "You took this over from an agent that stopped making progress. "
                     : string.Empty)
@@ -1458,6 +1475,37 @@ public sealed class McpServer
             overdueMinutes = claim.OverdueBy is null ? (int?)null : (int)claim.OverdueBy.Value.TotalMinutes,
             reclaimCount = claim.ReclaimCount,
         };
+    }
+
+    /// <summary>
+    /// The bundle that comes with claimed work. The claim is already recorded, so an agent that may not read the design, or
+    /// a bundle that cannot be put together, must not turn it into an error.
+    /// </summary>
+    private async Task<object> BundleForClaimAsync(AuthorizedScope scope, WorkItemId workItemId, CancellationToken ct)
+    {
+        try
+        {
+            return BundleProjection.Project(await _bundles.ForWorkAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, workItemId, ct: ct));
+        }
+        catch (UnauthorizedTenantException)
+        {
+            return new { unavailable = "You have no ReadKnowledge grant for this project, so the design is not included. Ask a tenant Owner or Admin for it." };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "The bundle for claimed work item {WorkItemId} could not be put together", workItemId.Value);
+            return new { unavailable = "The bundle could not be put together just now. The work is yours; read it with get_implementation_bundle." };
+        }
+    }
+
+    private async Task<object> GetBundleFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    {
+        if (OptionalGuid(args, "knowledgeItemId") is { } itemId)
+            return BundleProjection.Project(await _bundles.ForItemAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, new KnowledgeItemId(itemId), ct: ct));
+        if (OptionalGuid(args, "workItemId") is null && string.IsNullOrWhiteSpace(OptionalString(args, "key")))
+            throw new ArgumentException("Provide workItemId or key for a work item, or knowledgeItemId for a design item.");
+        var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+        return BundleProjection.Project(await _bundles.ForWorkAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, details.Item.Id, ct: ct));
     }
 
     private async Task<object> HeartbeatWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
@@ -1713,6 +1761,9 @@ public sealed class McpServer
             foreach (var property in json.EnumerateObject())
             {
                 if (property.Name is "content" or "structuredContent" or "isError")
+                    continue;
+                // A bundle is long, and no client looks for it here: once in the text and once in structuredContent is enough.
+                if (property.Name is "bundle" or "sections")
                     continue;
                 result[property.Name] = property.Value.Clone();
             }

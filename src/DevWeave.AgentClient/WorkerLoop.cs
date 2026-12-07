@@ -30,6 +30,9 @@ public sealed record ClaimedWork(
     bool Reclaimed,
     JsonElement Raw)
 {
+    /// <summary>Which claim this is. It keeps two workers that share a key out of each other's jobs.</summary>
+    public Guid? ClaimId => Raw.TryGetProperty("claimId", out var claim) && claim.ValueKind == JsonValueKind.String ? claim.GetGuid() : null;
+
     /// <summary>
     /// What the design says about this work: warnings, then sections from what to build to why it exists. Give it to whatever
     /// does the work. Null only from a DevWeave that does not send it yet.
@@ -149,7 +152,7 @@ public sealed class WorkerLoop(DevWeaveMcpClient client, IWorkExecutor executor,
         catch (OperationCanceledException)
         {
             await StopHeartbeatAsync(working, heartbeat);
-            await ReleaseAsync(work, "The agent is stopping.");
+            await ReleaseAsync(work, "The agent is stopping.", stopping: true);
             return new RunResult(RunStatus.GivenBack, work, "The agent was stopped; the work was given back.");
         }
         catch (Exception ex)
@@ -189,8 +192,8 @@ public sealed class WorkerLoop(DevWeaveMcpClient client, IWorkExecutor executor,
                     try
                     {
                         await client.CallToolAsync("heartbeat_work_item", more > 0
-                            ? new { workItemId = work.Id, note = progress.Note, remainingMinMinutes = 0, remainingMaxMinutes = more }
-                            : (object)new { workItemId = work.Id, note = progress.Note }, working.Token);
+                            ? new { workItemId = work.Id, claimId = work.ClaimId, note = progress.Note, remainingMinMinutes = 0, remainingMaxMinutes = more }
+                            : (object)new { workItemId = work.Id, claimId = work.ClaimId, note = progress.Note }, working.Token);
                     }
                     catch (DevWeaveMcpException ex) when (ex.IsConflict)
                     {
@@ -218,10 +221,10 @@ public sealed class WorkerLoop(DevWeaveMcpClient client, IWorkExecutor executor,
     }
 
     private Task ReportAsync(ClaimedWork work, string state, string reason) =>
-        client.CallToolAsync("report_work_item", new { workItemId = work.Id, state, reason }, CancellationToken.None);
+        client.CallToolAsync("report_work_item", new { workItemId = work.Id, claimId = work.ClaimId, state, reason }, CancellationToken.None);
 
-    private Task ReleaseAsync(ClaimedWork work, string reason) =>
-        client.CallToolAsync("release_work_item", new { workItemId = work.Id, reason }, CancellationToken.None);
+    private Task ReleaseAsync(ClaimedWork work, string reason, bool stopping = false) =>
+        client.CallToolAsync("release_work_item", new { workItemId = work.Id, claimId = work.ClaimId, reason, stopping }, CancellationToken.None);
 
     private static ClaimedWork ReadWork(JsonElement claim)
     {

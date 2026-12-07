@@ -16,10 +16,15 @@ public enum WorkEventKind
     Stuck,
     Failed,
     GivenBack,
+    /// <summary>Somebody else ended the claim.</summary>
+    TakenAway,
+    /// <summary>Agents had given it back too often, and a person wants them to try again.</summary>
+    OfferedAgain,
     SentBack,
     Checked,
     Approved,
     NotAccepted,
+    Cancelled,
     Planned,
 }
 
@@ -78,8 +83,17 @@ public static partial class WorkHistory
                 case (WorkItemTransitionDimension.Reported, nameof(ReportedExecutionState.Failed)):
                     Add(WorkEventKind.Failed, "could not finish it");
                     break;
+                case (WorkItemTransitionDimension.Reported, _) when change.FromState == nameof(ReportedExecutionState.NotStarted):
+                    Add(WorkEventKind.OfferedAgain, "offered it to agents again");
+                    break;
                 case (WorkItemTransitionDimension.Reported, _):
-                    Add(WorkEventKind.GivenBack, "gave it back");
+                    // Cancelling work ends the claim on it. That is one thing somebody did, and it is told already.
+                    if (i == 0 || ordered[i - 1] is not { Dimension: WorkItemTransitionDimension.Planned, ToState: nameof(PlannedWorkState.Cancelled) } cancelled ||
+                        cancelled.ActorId != change.ActorId || cancelled.Reason != change.Reason)
+                    {
+                        var own = holder is null || holder == change.ActorId;
+                        Add(own ? WorkEventKind.GivenBack : WorkEventKind.TakenAway, own ? "gave it back" : "took it away");
+                    }
                     holder = null;
                     break;
                 case (WorkItemTransitionDimension.Verification, _):
@@ -90,6 +104,12 @@ public static partial class WorkHistory
                     break;
                 case (WorkItemTransitionDimension.Approval, _):
                     Add(WorkEventKind.NotAccepted, "did not accept it");
+                    break;
+                case (WorkItemTransitionDimension.Planned, nameof(PlannedWorkState.Cancelled)):
+                    Add(WorkEventKind.Cancelled, "cancelled it");
+                    break;
+                case (WorkItemTransitionDimension.Details, _):
+                    Add(WorkEventKind.Planned, change.ToState == "goes on" ? "decided that it goes on" : "changed its description");
                     break;
                 default:
                     Add(WorkEventKind.Planned, $"changed the plan from {change.FromState} to {change.ToState}");

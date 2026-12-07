@@ -19,7 +19,8 @@ namespace DevWeave.Application.Lifecycle;
 /// Work claimed without an estimate (for example reported in progress by a plain report) has no deadline, so it
 /// falls back to idle time: stale after <see cref="StaleAfter"/> without progress, needs attention after
 /// <see cref="EscalateAfter"/>. The holder keeps a claim alive with heartbeat_work_item, can extend its deadline
-/// by sending a new estimate, and can give the work up with release_work_item.
+/// by sending a new estimate, and can give the work up with release_work_item. Work that agents gave back <see cref="MaxGiveBacks"/>
+/// times because they could not do it needs attention as well: the next agent would not do better.
 /// </summary>
 public sealed record WorkClaimPolicy
 {
@@ -29,7 +30,8 @@ public sealed record WorkClaimPolicy
         int maxReclaims,
         TimeSpan? overdueGrace = null,
         TimeSpan? escalateGrace = null,
-        TimeSpan? maxEstimate = null)
+        TimeSpan? maxEstimate = null,
+        int maxGiveBacks = 3)
     {
         if (staleAfter <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(staleAfter), "StaleAfter must be positive.");
@@ -37,6 +39,8 @@ public sealed record WorkClaimPolicy
             throw new ArgumentOutOfRangeException(nameof(escalateAfter), "EscalateAfter cannot be shorter than StaleAfter.");
         if (maxReclaims < 0)
             throw new ArgumentOutOfRangeException(nameof(maxReclaims), "MaxReclaims cannot be negative.");
+        if (maxGiveBacks < 1)
+            throw new ArgumentOutOfRangeException(nameof(maxGiveBacks), "MaxGiveBacks must be positive.");
 
         var overdue = overdueGrace ?? TimeSpan.FromMinutes(15);
         var escalate = escalateGrace ?? TimeSpan.FromMinutes(60);
@@ -51,6 +55,7 @@ public sealed record WorkClaimPolicy
         StaleAfter = staleAfter;
         EscalateAfter = escalateAfter;
         MaxReclaims = maxReclaims;
+        MaxGiveBacks = maxGiveBacks;
         OverdueGrace = overdue;
         EscalateGrace = escalate;
         MaxEstimate = cap;
@@ -64,6 +69,9 @@ public sealed record WorkClaimPolicy
 
     /// <summary>Takeovers allowed before stale work goes to a person instead.</summary>
     public int MaxReclaims { get; }
+
+    /// <summary>How often agents may give work back before it goes to a person instead.</summary>
+    public int MaxGiveBacks { get; }
 
     /// <summary>How far past its own deadline a claim may run before another agent can take it over.</summary>
     public TimeSpan OverdueGrace { get; }
@@ -98,14 +106,24 @@ public sealed record WorkClaimStatus(
     TimeSpan? OverdueBy,
     DateTimeOffset? FinishFrom,
     DateTimeOffset? FinishBy,
-    int ReclaimCount);
+    int ReclaimCount,
+    int GiveBackCount);
 
 public static class WorkClaims
 {
+    /// <summary>Whatever waits for this waits for ever, until a person decides that it can go on without it.</summary>
+    public static bool WillNeverFinish(WorkItem item) =>
+        item.PlannedState == PlannedWorkState.Cancelled && item.ReportedState != ReportedExecutionState.Completed;
+
     public static WorkClaimStatus Describe(WorkItem item, WorkClaimPolicy policy, DateTimeOffset now)
     {
+        // Nobody is waited for, and nobody is asked, where the work is no longer wanted.
+        if (item.PlannedState == PlannedWorkState.Cancelled)
+            return Nobody(WorkClaimState.None);
         if (item.ReportedState != ReportedExecutionState.InProgress)
-            return new WorkClaimStatus(WorkClaimState.None, null, null, null, null, null, item.ReclaimCount);
+            return Nobody(item.ReportedState == ReportedExecutionState.NotStarted && item.GiveBackCount >= policy.MaxGiveBacks
+                ? WorkClaimState.NeedsAttention : WorkClaimState.None);
+        WorkClaimStatus Nobody(WorkClaimState state) => new(state, null, null, null, null, null, item.ReclaimCount, item.GiveBackCount);
 
         var idle = Max(now - item.UpdatedAt, TimeSpan.Zero);
         var holder = item.ReportedBy?.Value;
@@ -121,7 +139,7 @@ public static class WorkClaims
                         ? WorkClaimState.Stale
                         : WorkClaimState.Overdue;
             return new WorkClaimStatus(state, holder, idle, overdue > TimeSpan.Zero ? overdue : null,
-                item.EstimatedFinishFrom, by, item.ReclaimCount);
+                item.EstimatedFinishFrom, by, item.ReclaimCount, item.GiveBackCount);
         }
 
         var fallback = idle >= policy.EscalateAfter || (idle >= policy.StaleAfter && item.ReclaimCount >= policy.MaxReclaims)
@@ -129,7 +147,7 @@ public static class WorkClaims
             : idle >= policy.StaleAfter
                 ? WorkClaimState.Stale
                 : WorkClaimState.Held;
-        return new WorkClaimStatus(fallback, holder, idle, null, null, null, item.ReclaimCount);
+        return new WorkClaimStatus(fallback, holder, idle, null, null, null, item.ReclaimCount, item.GiveBackCount);
     }
 
     private static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;

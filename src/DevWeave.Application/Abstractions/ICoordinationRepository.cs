@@ -17,10 +17,14 @@ public interface ICoordinationRepository : IWorkPackageImpactSource
     Task<List<CoordinationChannel>> ListChannelsByProjectAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct = default);
 
     // Messages
-    Task AddMessageAsync(CoordinationMessage message, CancellationToken ct = default);
     Task<List<CoordinationMessage>> ListMessagesAsync(TenantId tenantId, ChannelId channelId, long sinceSequence, int limit, CancellationToken ct = default);
     Task<CoordinationMessage?> GetMessageByIdAsync(TenantId tenantId, MessageId id, CancellationToken ct = default);
-    Task<CoordinationMessage?> GetMessageByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default);
+    /// <summary>
+    /// Saves a message with the next number of its channel, or returns the one the sender already sent with this key. Messages to one
+    /// channel wait for each other, so none is lost when several arrive at once.
+    /// </summary>
+    Task<CoordinationMessage> AppendMessageAsync(CoordinationChannel channel, PrincipalId sender, string idempotencyKey,
+        Func<long, CoordinationMessage> write, CancellationToken ct = default);
 
     // Cursors
     Task UpsertCursorAsync(CoordinationCursor cursor, CancellationToken ct = default);
@@ -82,7 +86,7 @@ public interface ICoordinationRepository : IWorkPackageImpactSource
     // Integration Queue
     Task AddQueueItemAsync(IntegrationQueueItem item, CancellationToken ct = default);
     Task<IntegrationQueueItem?> GetQueueItemByIdAsync(TenantId tenantId, IntegrationQueueItemId id, CancellationToken ct = default);
-    Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default);
+    Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, ChangeSetId changeSetId, string idempotencyKey, CancellationToken ct = default);
 
     // Kill Switches
     Task AddKillSwitchAsync(CoordinationKillSwitch killSwitch, CancellationToken ct = default);

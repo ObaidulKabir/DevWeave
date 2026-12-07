@@ -202,6 +202,8 @@ export interface WorkClaim {
   expectedFinishFrom?: string | null;
   expectedFinishBy?: string | null;
   reclaimCount: number;
+  /** How often agents took it and gave it back because they could not do it. */
+  giveBackCount?: number;
 }
 
 export interface WorkItem {
@@ -211,6 +213,8 @@ export interface WorkItem {
   description?: string;
   milestoneId?: string | null;
   dependsOn?: string[];
+  /** Cancelled work it was to wait for, and that a person decided it goes on without. */
+  goesOnWithout?: string[];
   plannedState: string;
   reportedState: string;
   verificationState: string;

@@ -1277,7 +1277,7 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.HasIndex("ChannelId", "Sequence")
                         .IsUnique();
 
-                    b.HasIndex("TenantId", "IdempotencyKey")
+                    b.HasIndex("ChannelId", "SenderId", "IdempotencyKey")
                         .IsUnique();
 
                     b.ToTable("coordination_messages", (string)null);
@@ -1364,7 +1364,7 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TenantId", "IdempotencyKey")
+                    b.HasIndex("TenantId", "ChangeSetId", "IdempotencyKey")
                         .IsUnique();
 
                     b.ToTable("integration_queue_items", (string)null);
@@ -2342,6 +2342,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ApprovedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ClaimId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -2361,6 +2364,17 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset?>("EstimatedFinishFrom")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("GiveBackCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.PrimitiveCollection<Guid[]>("GoesOnWithout")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid[]")
+                        .HasDefaultValueSql("'{}'::uuid[]");
 
                     b.Property<string>("Key")
                         .IsRequired()

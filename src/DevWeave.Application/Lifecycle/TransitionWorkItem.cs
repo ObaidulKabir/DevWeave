@@ -26,17 +26,57 @@ public sealed class TransitionWorkItem
         _unitOfWork = unitOfWork;
     }
 
-    public Task<WorkItemChange> ChangePlannedAsync(TenantId tenantId, ProjectId projectId,
+    public async Task<WorkItemChange> ChangePlannedAsync(TenantId tenantId, ProjectId projectId,
         WorkItemId itemId, PlannedWorkState state, PrincipalId actorId, string reason,
-        int expectedVersion, CancellationToken ct = default) =>
-        ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: false, ct, item =>
-            [item.ChangePlannedState(state, actorId, reason, expectedVersion)]);
+        int expectedVersion, CancellationToken ct = default)
+    {
+        var isPerson = await IsPersonAsync(tenantId, actorId, ct);
+        return await ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: false, ct, item =>
+        {
+            if (state != PlannedWorkState.Cancelled)
+                return [item.ChangePlannedState(state, actorId, reason, expectedVersion)];
+            if (!isPerson && item.ReportedState == ReportedExecutionState.InProgress && item.ReportedBy != actorId)
+                throw new InvalidOperationException("Another agent is building this. Ask a person to cancel it.");
+            return item.Cancel(actorId, reason, expectedVersion);
+        });
+    }
 
-    public Task<WorkItemChange> ReportAsync(TenantId tenantId, ProjectId projectId,
+    /// <summary>
+    /// Lets work start although something it waits for was cancelled. Until a person decides this it would wait for ever, because
+    /// cancelled work is never finished.
+    /// </summary>
+    public async Task<WorkItemChange> GoOnWithoutCancelledAsync(TenantId tenantId, ProjectId projectId,
+        WorkItemId itemId, PrincipalId actorId, string reason, int expectedVersion, CancellationToken ct = default)
+    {
+        var cancelled = new List<WorkItem>();
+        return await ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: true, ct,
+            item => cancelled.Count > 0
+                ? [item.GoOnWithout(cancelled, actorId, reason, expectedVersion)]
+                : throw new ConflictException("This work does not wait for anything that was cancelled."),
+            async (item, token) =>
+            {
+                foreach (var dependency in (await _work.ListDependenciesAsync(tenantId, projectId, token)).Where(entry => entry.WorkItemId == itemId))
+                {
+                    if (!item.GoesOnWithout.Contains(dependency.DependsOnId.Value) &&
+                        await _work.GetWorkItemAsync(tenantId, projectId, dependency.DependsOnId, token) is { } below && WorkClaims.WillNeverFinish(below))
+                        cancelled.Add(below);
+                }
+            });
+    }
+
+    /// <summary>An agent can report about its own work, and nobody else's. A person can report about any.</summary>
+    public async Task<WorkItemChange> ReportAsync(TenantId tenantId, ProjectId projectId,
         WorkItemId itemId, ReportedExecutionState state, PrincipalId actorId, string reason,
-        int expectedVersion, CancellationToken ct = default) =>
-        ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: false, ct,
-            item => item.Report(state, actorId, reason, expectedVersion));
+        int expectedVersion, CancellationToken ct = default)
+    {
+        var isPerson = await IsPersonAsync(tenantId, actorId, ct);
+        return await ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: false, ct, item =>
+        {
+            if (!isPerson)
+                item.EnsureAgentMayReport(actorId);
+            return item.Report(state, actorId, reason, expectedVersion);
+        });
+    }
 
     /// <summary>Takes the work with the holder's estimated earliest and latest finish time.</summary>
     public Task<WorkItemChange> StartWorkAsync(TenantId tenantId, ProjectId projectId,
@@ -66,16 +106,16 @@ public sealed class TransitionWorkItem
 
     /// <summary>
     /// Returns work to the pool. The holder may release its own claim; a person with review authority
-    /// (project Owner or Admin) may release anyone's, which is how stuck work is freed.
+    /// (project Owner or Admin) may release anyone's, which is how stuck work is freed, and offer work again that agents gave back
+    /// too often. <paramref name="stopping"/> means that the agent stops for a reason that has nothing to do with the work.
     /// </summary>
     public async Task<WorkItemChange> ReleaseAsync(TenantId tenantId, ProjectId projectId,
         WorkItemId itemId, PrincipalId actorId, string reason, int expectedVersion,
-        CancellationToken ct = default)
+        bool stopping = false, CancellationToken ct = default)
     {
-        var principal = await _principals.GetByIdAsync(tenantId, actorId, ct);
-        var isPerson = principal is { IsActive: true, Type: PrincipalType.Human };
+        var isPerson = await IsPersonAsync(tenantId, actorId, ct);
         return await ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: isPerson, ct,
-            item => [item.Release(actorId, reason, expectedVersion, mayReleaseAny: isPerson)]);
+            item => [item.Release(actorId, reason, expectedVersion, mayReleaseAny: isPerson, cannotDo: !stopping)]);
     }
 
     /// <summary>
@@ -110,9 +150,12 @@ public sealed class TransitionWorkItem
         ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: true, ct,
             item => [item.RejectApproval(actorId, reason, expectedVersion)]);
 
+    private async Task<bool> IsPersonAsync(TenantId tenantId, PrincipalId actorId, CancellationToken ct) =>
+        await _principals.GetByIdAsync(tenantId, actorId, ct) is { IsActive: true, Type: PrincipalType.Human };
+
     private async Task<WorkItemChange> ExecuteAsync(TenantId tenantId, ProjectId projectId,
         WorkItemId itemId, PrincipalId actorId, bool reviewerOnly, CancellationToken ct,
-        Func<WorkItem, IReadOnlyList<WorkItemTransition>> transition)
+        Func<WorkItem, IReadOnlyList<WorkItemTransition>> transition, Func<WorkItem, CancellationToken, Task>? first = null)
     {
         var principal = await _principals.GetByIdAsync(tenantId, actorId, ct);
         if (principal is null || !principal.IsActive ||
@@ -122,6 +165,8 @@ public sealed class TransitionWorkItem
             reviewerOnly, ct);
         var item = await _work.GetWorkItemAsync(tenantId, projectId, itemId, ct)
             ?? throw new NotFoundException($"Work item '{itemId}' was not found within project '{projectId}'.");
+        if (first is not null)
+            await first(item, ct);
         var events = transition(item);
         await _work.AddTransitionsAsync(events, ct);
         await _unitOfWork.SaveChangesAsync(ct);

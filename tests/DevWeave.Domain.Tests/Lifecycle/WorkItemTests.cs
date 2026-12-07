@@ -103,6 +103,45 @@ public sealed class WorkItemTests
     }
 
     [Fact]
+    public void Cancelling_ends_the_claim_and_nothing_more_can_be_said_about_the_work()
+    {
+        var agent = PrincipalId.New();
+        var soon = DateTimeOffset.UtcNow.AddMinutes(30);
+        var item = Create();
+        item.StartWork(agent, "mine", item.Version, soon, soon);
+
+        Assert.Equal(2, item.Cancel(PrincipalId.New(), "not needed", item.Version).Count);
+        Assert.Equal((ReportedExecutionState.NotStarted, null, null), (item.ReportedState, item.ReportedBy, item.ClaimId));
+        Assert.Throws<InvalidOperationException>(() => item.Touch(agent, "still here", item.Version));
+        Assert.Throws<InvalidOperationException>(() => item.Report(ReportedExecutionState.Completed, agent, "done", item.Version));
+
+        item.ChangePlannedState(PlannedWorkState.Planned, agent, "needed after all", item.Version);
+        item.StartWork(agent, "mine", item.Version, soon, soon);
+        Assert.Single(Create().Cancel(agent, "nobody had it", 1));
+    }
+
+    [Fact]
+    public void Giving_work_back_counts_until_it_is_finished_or_a_person_steps_in()
+    {
+        var agent = PrincipalId.New();
+        var soon = DateTimeOffset.UtcNow.AddMinutes(30);
+        var item = Create();
+        void Take() => item.StartWork(agent, "mine", item.Version, soon, soon);
+        void GiveBack(bool cannotDo) => item.Release(agent, "back", item.Version, mayReleaseAny: false, cannotDo);
+
+        Take(); GiveBack(cannotDo: true); Take(); GiveBack(cannotDo: false); Take(); GiveBack(cannotDo: true);
+        Assert.Equal(2, item.GiveBackCount);
+        item.Release(PrincipalId.New(), "try again", item.Version, mayReleaseAny: true);
+        Assert.Equal(0, item.GiveBackCount);
+        // There is nothing to offer again, and nobody has it.
+        Assert.Throws<InvalidOperationException>(() => item.Release(PrincipalId.New(), "again", item.Version, mayReleaseAny: true));
+
+        Take(); GiveBack(cannotDo: true); Take();
+        item.Report(ReportedExecutionState.Completed, agent, "done", item.Version);
+        Assert.Equal(0, item.GiveBackCount);
+    }
+
+    [Fact]
     public void Where_the_project_allows_it_the_one_who_checked_may_approve_but_the_one_who_built_it_never()
     {
         var builder = PrincipalId.New();

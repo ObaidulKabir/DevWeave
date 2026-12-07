@@ -35,6 +35,23 @@ public sealed class WorkHistoryTests
     }
 
     [Fact]
+    public void Cancelling_is_one_thing_and_taking_away_is_not_giving_back()
+    {
+        var soon = DateTimeOffset.UtcNow.AddMinutes(30);
+        void Take() => _changes.AddRange(_item.StartWork(_agent, "Mine.", _item.Version, soon, soon));
+        Take();
+        _changes.Add(_item.Release(_person, "It is wrong.", _item.Version, mayReleaseAny: true));
+        Take();
+        _changes.Add(_item.Release(_agent, "I cannot.", _item.Version, mayReleaseAny: false, cannotDo: true));
+        _changes.Add(_item.Release(_person, "You can now.", _item.Version, mayReleaseAny: true));
+        Take();
+        _changes.AddRange(_item.Cancel(_person, "Not needed.", _item.Version));
+
+        Assert.Equal([WorkEventKind.Started, WorkEventKind.TakenAway, WorkEventKind.Started, WorkEventKind.GivenBack, WorkEventKind.OfferedAgain,
+            WorkEventKind.Started, WorkEventKind.Cancelled], WorkHistory.Tell(_changes).Select(entry => entry.Kind));
+    }
+
+    [Fact]
     public void Taking_over_is_not_mistaken_for_progress_and_giving_back_not_for_sending_back()
     {
         var other = PrincipalId.New();

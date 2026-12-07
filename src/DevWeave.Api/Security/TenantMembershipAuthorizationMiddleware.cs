@@ -47,9 +47,17 @@ public sealed class TenantMembershipAuthorizationMiddleware(RequestDelegate next
         }
 
         // Agent identities are authenticated independently and authorized by the endpoint's agent
-        // policy plus agent-specific credential, grant, and project-membership checks.
+        // policy plus agent-specific credential, grant, and project-membership checks. Not every route has such checks, so
+        // an agent of another project is turned away here. MCP checks each tool itself and says which permission is missing.
         if (principalType == PrincipalType.AiAgent)
         {
+            if (Guid.TryParse(context.Request.RouteValues["projectId"]?.ToString(), out var agentProject) &&
+                !(context.Request.Path.Value ?? string.Empty).Contains("/mcp/", StringComparison.OrdinalIgnoreCase) &&
+                !await BelongsToProjectAsync(context, projectMemberships, new TenantId(routeTenantId), new PrincipalId(principalGuid), new ProjectId(agentProject)))
+            {
+                await HideResource(context);
+                return;
+            }
             await next(context);
             return;
         }
@@ -144,6 +152,17 @@ public sealed class TenantMembershipAuthorizationMiddleware(RequestDelegate next
         await next(context);
     }
 
+    private static async Task<bool> BelongsToProjectAsync(HttpContext context, IProjectMembershipRepository memberships,
+        TenantId tenantId, PrincipalId agent, ProjectId project)
+    {
+        if ((await memberships.ListByPrincipalAsync(tenantId, agent, context.RequestAborted))
+            .Any(membership => membership.ProjectId == project && membership.Status == ProjectMembershipStatus.Active))
+            return true;
+        var grants = context.RequestServices.GetRequiredService<IAgentGrantRepository>();
+        return (await grants.ListForAgentAsync(tenantId, agent, context.RequestAborted))
+            .Any(grant => grant.IsActive(DateTimeOffset.UtcNow) && grant.CoversProject(project));
+    }
+
     private static bool IsAdministrativeProjectOperation(HttpContext context)
     {
         var method = context.Request.Method;
@@ -154,6 +173,8 @@ public sealed class TenantMembershipAuthorizationMiddleware(RequestDelegate next
                (method == HttpMethods.Delete && path.Contains("/projects/", StringComparison.OrdinalIgnoreCase)) ||
                (method == HttpMethods.Post &&
                 path.EndsWith("/coordination/baselines", StringComparison.OrdinalIgnoreCase)) ||
+               (path.Contains("/coordination/", StringComparison.OrdinalIgnoreCase) &&
+                path.EndsWith("/decide", StringComparison.OrdinalIgnoreCase)) ||
                path.EndsWith("/approve", StringComparison.OrdinalIgnoreCase) ||
                path.EndsWith("/reject", StringComparison.OrdinalIgnoreCase) ||
                path.EndsWith("/verify", StringComparison.OrdinalIgnoreCase) ||

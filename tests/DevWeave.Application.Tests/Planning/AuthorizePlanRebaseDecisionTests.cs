@@ -351,10 +351,9 @@ public sealed class AuthorizePlanRebaseDecisionTests
         public Task AddChannelAsync(CoordinationChannel channel, CancellationToken ct = default) => Unsupported();
         public Task<CoordinationChannel?> GetChannelByIdAsync(TenantId tenantId, ChannelId id, CancellationToken ct = default) => Unsupported<CoordinationChannel?>();
         public Task<List<CoordinationChannel>> ListChannelsByProjectAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct = default) => Unsupported<List<CoordinationChannel>>();
-        public Task AddMessageAsync(CoordinationMessage message, CancellationToken ct = default) => Unsupported();
         public Task<List<CoordinationMessage>> ListMessagesAsync(TenantId tenantId, ChannelId channelId, long sinceSequence, int limit, CancellationToken ct = default) => Unsupported<List<CoordinationMessage>>();
         public Task<CoordinationMessage?> GetMessageByIdAsync(TenantId tenantId, MessageId id, CancellationToken ct = default) => Unsupported<CoordinationMessage?>();
-        public Task<CoordinationMessage?> GetMessageByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default) => Unsupported<CoordinationMessage?>();
+        public Task<CoordinationMessage> AppendMessageAsync(CoordinationChannel channel, PrincipalId sender, string idempotencyKey, Func<long, CoordinationMessage> write, CancellationToken ct = default) => throw new NotSupportedException();
         public Task UpsertCursorAsync(CoordinationCursor cursor, CancellationToken ct = default) => Unsupported();
         public Task<CoordinationCursor?> GetCursorAsync(TenantId tenantId, ChannelId channelId, PrincipalId principalId, CancellationToken ct = default) => Unsupported<CoordinationCursor?>();
         public Task<WorkPackage?> GetWorkPackageByKeyAsync(TenantId tenantId, CampaignId campaignId, string key, CancellationToken ct = default) => Unsupported<WorkPackage?>();
@@ -381,7 +380,7 @@ public sealed class AuthorizePlanRebaseDecisionTests
         public Task<ParticipationOffer?> GetOfferByIdAsync(TenantId tenantId, ParticipationOfferId id, CancellationToken ct = default) => Unsupported<ParticipationOffer?>();
         public Task AddQueueItemAsync(IntegrationQueueItem item, CancellationToken ct = default) => Unsupported();
         public Task<IntegrationQueueItem?> GetQueueItemByIdAsync(TenantId tenantId, IntegrationQueueItemId id, CancellationToken ct = default) => Unsupported<IntegrationQueueItem?>();
-        public Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default) => Unsupported<IntegrationQueueItem?>();
+        public Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, ChangeSetId changeSetId, string idempotencyKey, CancellationToken ct = default) => Unsupported<IntegrationQueueItem?>();
         public Task AddKillSwitchAsync(CoordinationKillSwitch killSwitch, CancellationToken ct = default) => Unsupported();
         public Task<bool> IsTargetKilledAsync(TenantId tenantId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default) => Unsupported<bool>();
         public Task<List<ExecutionCampaign>> ListCampaignsByProjectAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct = default) => Unsupported<List<ExecutionCampaign>>();

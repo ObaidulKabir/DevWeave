@@ -28,6 +28,7 @@ public static class WorkPlanningEndpoints
         group.MapPost("/work-items/{itemId:guid}/report", ReportWorkAsync);
         group.MapPost("/work-items/{itemId:guid}/release", ReleaseWorkAsync);
         group.MapPost("/work-items/{itemId:guid}/send-back", SendBackAsync);
+        group.MapPost("/work-items/{itemId:guid}/go-on", GoOnAsync);
         group.MapPost("/work-items/{itemId:guid}/verify", VerifyWorkAsync);
         group.MapPost("/work-items/{itemId:guid}/approve", ApproveWorkAsync);
         group.MapPost("/work-items/{itemId:guid}/reject-approval", RejectApprovalAsync);
@@ -155,11 +156,18 @@ public static class WorkPlanningEndpoints
         ReviewWorkRequest request, HttpContext http, TransitionWorkItem useCase, CancellationToken ct) =>
         ExecuteTransitionAsync(http, tenantId, () => useCase.ReleaseAsync(
             new TenantId(tenantId), new ProjectId(projectId), new WorkItemId(itemId),
-            Actor(http.User), request.Reason, request.ExpectedVersion, ct));
+            Actor(http.User), request.Reason, request.ExpectedVersion, ct: ct));
 
     private static Task<IResult> SendBackAsync(Guid tenantId, Guid projectId, Guid itemId,
         ReviewWorkRequest request, HttpContext http, TransitionWorkItem useCase, CancellationToken ct) =>
         ExecuteTransitionAsync(http, tenantId, () => useCase.SendBackAsync(
+            new TenantId(tenantId), new ProjectId(projectId), new WorkItemId(itemId),
+            Actor(http.User), request.Reason, request.ExpectedVersion, ct));
+
+    /// <summary>Lets work start although something it waits for was cancelled.</summary>
+    private static Task<IResult> GoOnAsync(Guid tenantId, Guid projectId, Guid itemId,
+        ReviewWorkRequest request, HttpContext http, TransitionWorkItem useCase, CancellationToken ct) =>
+        ExecuteTransitionAsync(http, tenantId, () => useCase.GoOnWithoutCancelledAsync(
             new TenantId(tenantId), new ProjectId(projectId), new WorkItemId(itemId),
             Actor(http.User), request.Reason, request.ExpectedVersion, ct));
 
@@ -251,8 +259,8 @@ public static class WorkPlanningEndpoints
             new WorkClaimResponse(claim.State.ToString(), claim.HolderId,
                 claim.Idle is null ? null : (int)claim.Idle.Value.TotalMinutes,
                 claim.OverdueBy is null ? null : (int)claim.OverdueBy.Value.TotalMinutes,
-                claim.FinishFrom, claim.FinishBy, claim.ReclaimCount),
-            item.ReportedBy?.Value, item.VerifiedBy?.Value, item.ApprovedBy?.Value);
+                claim.FinishFrom, claim.FinishBy, claim.ReclaimCount, claim.GiveBackCount),
+            item.ReportedBy?.Value, item.VerifiedBy?.Value, item.ApprovedBy?.Value, GoesOnWithout: item.GoesOnWithout);
     }
 
     private static PullRequestResponse Map(PullRequestView view) =>

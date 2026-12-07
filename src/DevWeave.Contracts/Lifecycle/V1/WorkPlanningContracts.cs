@@ -69,11 +69,13 @@ public sealed record WorkItemResponse(
     Guid? ReportedBy = null,
     Guid? VerifiedBy = null,
     Guid? ApprovedBy = null,
-    IReadOnlyList<PullRequestResponse>? PullRequests = null);
+    IReadOnlyList<PullRequestResponse>? PullRequests = null,
+    IReadOnlyList<Guid>? GoesOnWithout = null);
 
 /// <summary>
 /// Who is working on an item and whether the claim is healthy. State is None, Held, Overdue (past the holder's own
-/// deadline), Stale (another agent may take it over) or NeedsAttention (a person must decide).
+/// deadline), Stale (another agent may take it over) or NeedsAttention (a person must decide: the holder went quiet, or agents
+/// gave the work back too often).
 /// </summary>
 public sealed record WorkClaimResponse(
     string State,
@@ -82,7 +84,8 @@ public sealed record WorkClaimResponse(
     int? OverdueMinutes,
     DateTimeOffset? ExpectedFinishFrom,
     DateTimeOffset? ExpectedFinishBy,
-    int ReclaimCount);
+    int ReclaimCount,
+    int GiveBackCount = 0);
 
 public sealed record UpdatePlannedStateRequest(
     PlannedWorkState State,

@@ -5,7 +5,7 @@ import { resetCatalogueCache } from '../src/lib/catalogue';
 import { describeItem } from '../src/lib/knowledgeStatus';
 import type { WorkItem } from '../src/lib/types';
 import { criteriaOf, gistOf } from '../src/lib/workBasis';
-import { describeWork, durationWords, whenWords, workHistory, type WorkTransition } from '../src/lib/workStatus';
+import { describeWork, durationWords, unfinishedBelow, whenWords, workHistory, type WorkTransition } from '../src/lib/workStatus';
 import { ApprovalSettingsPanel } from '../src/components/ApprovalSettingsPanel';
 import { WorkPage } from '../src/pages/WorkPage';
 
@@ -31,6 +31,26 @@ describe('where a piece of work stands, in words', () => {
     expect(say(second, { items: [first, second] })).toMatchObject({ group: 'waiting', short: 'Waits for Store orders' });
     expect(say(second, { items: [{ ...first, reportedState: 'Completed' }, second] })).toMatchObject({ group: 'ready', next: null });
     expect(say(work({ plannedState: 'Cancelled' })).group).toBe('cancelled');
+  });
+
+  it('asks a person where agents cannot go on by themselves', () => {
+    const gone = work({ id: 'w0', title: 'Store orders', plannedState: 'Cancelled' });
+    const waiting = work({ dependsOn: ['w0'] });
+    expect(say(waiting, { items: [gone, waiting] })).toMatchObject({ group: 'person', next: 'goOn', short: 'Waits for Store orders, which was cancelled' });
+    expect(say(waiting, { items: [{ ...gone, reportedState: 'Completed' }, waiting] }).group).toBe('ready');
+    expect(say({ ...waiting, goesOnWithout: ['w0'] }, { items: [gone, waiting] }).group).toBe('ready');
+
+    const givenBack = work({ claim: { state: 'NeedsAttention', reclaimCount: 0, giveBackCount: 3 } });
+    expect(say(givenBack)).toMatchObject({ group: 'person', next: 'offerAgain' });
+    expect(say(givenBack).explain).toContain('gave it back 3 times');
+  });
+
+  it('knows when work stands on something that is being done again', () => {
+    const below = work({ id: 'w0', title: 'Store orders' });
+    const above = work({ dependsOn: ['w0'], reportedState: 'InProgress', reportedBy: 'bot' });
+    expect(unfinishedBelow(above, [below, above])).toEqual([below]);
+    expect(unfinishedBelow(above, [{ ...below, reportedState: 'Completed' }, above])).toEqual([]);
+    expect(unfinishedBelow({ ...above, reportedState: 'NotStarted' }, [below, above])).toEqual([]);
   });
 
   it('names who is building it and until when, and asks a person when it stands still', () => {
@@ -97,6 +117,24 @@ describe('where a piece of work stands, in words', () => {
     // Tool names and ids are for agents.
     expect(told[3].reason).toBe('Taken over; takeover 1.');
     expect(told[4].reason).toBe('Expects to need 30 minutes to 3 hours.');
+
+    const ended = workHistory(
+      [
+        change(2, 'Reported', 'NotStarted', 'InProgress', 'bot'),
+        change(3, 'Reported', 'InProgress', 'NotStarted', 'me', 'It is wrong'),
+        change(4, 'Reported', 'NotStarted', 'InProgress', 'bot'),
+        change(5, 'Reported', 'InProgress', 'NotStarted', 'bot', 'I cannot'),
+        change(6, 'Reported', 'NotStarted', 'NotStarted', 'me', 'You can now'),
+        change(7, 'Reported', 'NotStarted', 'InProgress', 'bot'),
+        change(8, 'Planned', 'Planned', 'Cancelled', 'me', 'Not needed'),
+        change(9, 'Reported', 'InProgress', 'NotStarted', 'me', 'Not needed'),
+      ],
+      nameOf,
+    );
+    expect(ended.reverse().map((event) => `${event.who} ${event.what}`)).toEqual([
+      'Builder (agent) started on it', 'You took it away', 'Builder (agent) started on it', 'Builder (agent) gave it back', 'You offered it to agents again',
+      'Builder (agent) started on it', 'You cancelled it',
+    ]);
   });
 
   it('finds what a design item asks for, however its type writes it down', () => {
@@ -204,6 +242,23 @@ describe('the Work page', () => {
     fireEvent.click(screen.getByRole('radio', { name: /One person may do both/ }));
     await waitFor(() => expect(refreshProjects).toHaveBeenCalled());
     expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/p1/solo-approval', { method: 'PUT', body: JSON.stringify({ allowed: true }) });
+  });
+
+  it('lets a person decide about work that waits for cancelled work', async () => {
+    const gone = work({ id: 'w0', title: 'Store orders', plannedState: 'Cancelled' });
+    open([gone, work({ id: 'w2', title: 'List orders', dependsOn: ['w0'] })]);
+    const page = screen.getByRole('article');
+    expect(within(page).getByText('was to be finished first, and was cancelled')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Why can it go on/), { target: { value: 'We type it in' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Go on without it' }));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/p1/work-items/w2/go-on', { method: 'POST', body: JSON.stringify({ reason: 'We type it in', expectedVersion: 3 }) });
+  });
+
+  it('warns whoever checks work that stands on something unfinished', () => {
+    open([work({ id: 'w0', title: 'Store orders' }), { ...built, dependsOn: ['w0'] }]);
+    expect(screen.getByText(/It builds on “Store orders”, which is no longer finished/)).toBeTruthy();
+    expect(screen.getByText(/builds on work that is being done again/)).toBeTruthy();
   });
 
   it('opens the work a link asks for, and shows one milestone at a time', () => {

@@ -44,6 +44,7 @@ public sealed class McpServer
     private readonly PlanImportService _planImport;
     private readonly ImplementationBundles _bundles;
     private readonly PullRequestReader _pullRequests;
+    private readonly WorkNews _workNews;
     private readonly ListWorkItems _listWorkItems;
     private readonly TransitionWorkItem _transitionWorkItem;
     private readonly ClaimNextReadyWorkItem _claimNextReadyWorkItem;
@@ -74,6 +75,7 @@ public sealed class McpServer
         PlanImportService planImport,
         ImplementationBundles bundles,
         PullRequestReader pullRequests,
+        WorkNews workNews,
         ListWorkItems listWorkItems,
         TransitionWorkItem transitionWorkItem,
         ClaimNextReadyWorkItem claimNextReadyWorkItem,
@@ -100,6 +102,7 @@ public sealed class McpServer
         _planImport = planImport;
         _bundles = bundles;
         _pullRequests = pullRequests;
+        _workNews = workNews;
         _listWorkItems = listWorkItems;
         _transitionWorkItem = transitionWorkItem;
         _claimNextReadyWorkItem = claimNextReadyWorkItem;
@@ -621,13 +624,14 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("list_work_items", "List this project's Work items with independent planned, reported, verification, and approval states. Use after Owner Plan import. A newly imported item is Planned / NotStarted / Unverified / Pending even when the git slice already exists; reportedState becomes Completed only after report_work_item done. ReadKnowledge. Verify and approve are not MCP tools — humans do those in Studio, one or two people depending on the project's settings. An item that goes from Completed back to NotStarted was sent back by a person; get_implementation_bundle says why. If the project is connected to GitHub, pullRequests says which pull requests name the item, whether they are merged, and which of their tests failed.",
             new { }, Array.Empty<string>()),
-        NamedTool("report_work_item", "Planning agent claim of Work item progress (reported state). Does not verify or approve. After an existing build is imported, call this once per work item: done when that slice already exists in git, InProgress when it is partial, and omit the call to leave NotStarted. Pass workItemId or key from list_work_items. state: NotStarted, InProgress, Blocked, Completed, Failed; aliases done=Completed and not-done=reopen or leave unfinished. There is no Done value. Legal jumps: NotStarted→InProgress|Blocked|Completed|Failed; InProgress/Blocked→Blocked|Completed|Failed|InProgress; Completed/Failed→InProgress only. Optional expectedVersion (defaults to current). Requires WriteKnowledge, or ExecuteWorkflow for work you hold. Then read work.completion_estimate. Humans still verify and approve in Studio. An agent with only ExecuteWorkflow may report the work it currently holds (claim_next_ready_work_item), not other work.",
+        NamedTool("report_work_item", "Planning agent claim of Work item progress (reported state). Does not verify or approve. After an existing build is imported, call this once per work item: done when that slice already exists in git, InProgress when it is partial, and omit the call to leave NotStarted. Pass workItemId or key from list_work_items. state: NotStarted, InProgress, Blocked, Completed, Failed; aliases done=Completed and not-done=reopen or leave unfinished. There is no Done value. Legal jumps: NotStarted→InProgress|Blocked|Completed|Failed; InProgress/Blocked→Blocked|Completed|Failed|InProgress; Completed/Failed→InProgress only. Optional expectedVersion (defaults to current). Requires WriteKnowledge, or ExecuteWorkflow for work you hold. Then read work.completion_estimate. Humans still verify and approve in Studio. You can only report about your own work: what another agent has or reported last, what a person has checked, and cancelled work are refused with a conflict that says why. An agent with only ExecuteWorkflow may report the work it took (claim_next_ready_work_item), and open it again, not other work. note in the answer says what you should look at, such as tests that failed on GitHub or work below yours that was sent back.",
             new
             {
                 workItemId = UuidProp(),
                 key = StringProp("Work item key from list_work_items or plan import."),
                 state = StringProp("ReportedExecutionState or done / not-done."),
                 reason = StringProp("Why this report is true. References only — no source or secrets."),
+                claimId = UuidProp(),
                 expectedVersion = new { type = "integer", description = "CAS version from list_work_items. Defaults to the current version. A mismatch is -32009 conflict." },
             },
             ["state", "reason"]),
@@ -641,7 +645,7 @@ public sealed class McpServer
                 expectedVersion = new { type = "integer", description = "CAS version from list_work_items. Defaults to the current version. A mismatch is -32009 conflict." },
             },
             ["state", "reason"]),
-        NamedTool("claim_next_ready_work_item", "Ask the control plane for the next Work item you can start, and claim it exclusively in one call. Ready means Planned or Ready, NotStarted, and every dependency already reported Completed; the highest priority is taken first. You must report an estimate: estimateMinMinutes (the fewest minutes you expect) and estimateMaxMinutes (the most). The upper bound is your deadline: the control plane judges the claim against it, shows other agents and owners the window, and escalates if you overrun it. Optional filters: milestoneId or milestoneKey, and minPriority (Low, Normal, High, Critical = this priority or higher). Returns the claimed item (now reported InProgress by you) with what it depends on and what it unblocks, and bundle: everything the design says about building it (see get_implementation_bundle). Read bundle.warnings before you start: work that was sent back or left unfinished says so there, with the reason. If another agent takes the same item first you are handed the next one, so you never need to retry or see a conflict. If nothing is ready you get claimed=false with a reason and counts. A claim does not last forever: keep it alive with heartbeat_work_item while you work, give it up with release_work_item if you cannot finish, and report it Completed when done. Escalation follows your deadline: a short way past it the claim is Overdue (a warning), then another agent that asks for work takes it over and the response says reclaimed=true, and work far past its deadline or taken over twice is listed in needsAttention for a person and is not handed out. To keep working past your upper bound, send a new estimate with heartbeat_work_item before it passes. Requires ExecuteWorkflow or WriteKnowledge. Verify and approve stay with humans in Studio.",
+        NamedTool("claim_next_ready_work_item", "Ask the control plane for the next Work item you can start, and claim it exclusively in one call. Ready means Planned or Ready, NotStarted, and every dependency already reported Completed; the highest priority is taken first. You must report an estimate: estimateMinMinutes (the fewest minutes you expect) and estimateMaxMinutes (the most). The upper bound is your deadline: the control plane judges the claim against it, shows other agents and owners the window, and escalates if you overrun it. Optional filters: milestoneId or milestoneKey, and minPriority (Low, Normal, High, Critical = this priority or higher). Returns the claimed item (now reported InProgress by you) with what it depends on and what it unblocks, and bundle: everything the design says about building it (see get_implementation_bundle). Read bundle.warnings before you start: work that was sent back or left unfinished says so there, with the reason. If another agent takes the same item first you are handed the next one, so you never need to retry or see a conflict. If nothing is ready you get claimed=false with a reason and counts. A claim does not last forever: keep it alive with heartbeat_work_item while you work, give it up with release_work_item if you cannot finish, and report it Completed when done. Escalation follows your deadline: a short way past it the claim is Overdue (a warning), then another agent that asks for work takes it over and the response says reclaimed=true, and work far past its deadline, taken over twice, given back three times, or waiting for cancelled work is listed in needsAttention for a person and is not handed out. claimId names your claim. You only need it when your key holds more than one job at a time, for example in two sessions: then send it with every heartbeat, report and release. To keep working past your upper bound, send a new estimate with heartbeat_work_item before it passes. Requires ExecuteWorkflow or WriteKnowledge. Verify and approve stay with humans in Studio.",
             new
             {
                 estimateMinMinutes = new { type = "integer", minimum = 0, description = "Your lower bound: the fewest minutes you expect the work to take." },
@@ -651,23 +655,26 @@ public sealed class McpServer
                 minPriority = StringProp("Only claim work at this priority or higher: Low, Normal, High, or Critical."),
             },
             new[] { "estimateMinMinutes", "estimateMaxMinutes" }),
-        NamedTool("heartbeat_work_item", "Tell the control plane you are still working on a Work item you claimed, with a short progress note. Your claim is judged against the upper bound you promised: once you are past it by the grace period another agent takes the work over, so send a new estimate (remainingMaxMinutes) before that if you need longer. A note alone records progress but does not move the deadline. Pass workItemId or key. Only the agent holding the claim can send it; if the claim was taken over you get a conflict and should stop. Requires ExecuteWorkflow or WriteKnowledge.",
+        NamedTool("heartbeat_work_item", "Tell the control plane you are still working on a Work item you claimed, with a short progress note. Your claim is judged against the upper bound you promised: once you are past it by the grace period another agent takes the work over, so send a new estimate (remainingMaxMinutes) before that if you need longer. A note alone records progress but does not move the deadline. Pass workItemId or key. Only the agent holding the claim can send it; if the work was cancelled, taken away or taken over you get a conflict that says so, and should stop. note in the answer says when work below yours is no longer finished. Requires ExecuteWorkflow or WriteKnowledge.",
             new
             {
                 workItemId = UuidProp(),
                 key = StringProp("Work item key."),
                 note = StringProp("What you have done so far."),
+                claimId = UuidProp(),
                 remainingMinMinutes = new { type = "integer", minimum = 0, description = "Optional new lower bound: the fewest minutes still needed from now." },
                 remainingMaxMinutes = new { type = "integer", minimum = 1, description = "Optional new upper bound: the most minutes still needed from now. Sending it moves your deadline; leave it out to keep the deadline you promised." },
                 expectedVersion = new { type = "integer", description = "Optional CAS version. Defaults to the current version." },
             },
             ["note"]),
-        NamedTool("release_work_item", "Give a claimed Work item back so any agent can take it, when you cannot or will not finish it. Pass workItemId or key and a reason. The item returns to NotStarted and appears as ready work again. Only the agent holding the claim can release it. Requires ExecuteWorkflow or WriteKnowledge.",
+        NamedTool("release_work_item", "Give a claimed Work item back so any agent can take it, when you cannot or will not finish it. Pass workItemId or key and a reason. The item returns to NotStarted and appears as ready work again, with your reason for the next agent. After agents gave it back three times it goes to a person instead. Only the agent holding the claim can release it. Requires ExecuteWorkflow or WriteKnowledge.",
             new
             {
                 workItemId = UuidProp(),
                 key = StringProp("Work item key."),
-                reason = StringProp("Why you are giving it up."),
+                reason = StringProp("Why you are giving it up. The next agent reads it."),
+                claimId = UuidProp(),
+                stopping = new { type = "boolean", description = "True when you stop for a reason that has nothing to do with the work, such as a restart. It then does not count as given back." },
                 expectedVersion = new { type = "integer", description = "Optional CAS version. Defaults to the current version." },
             },
             ["reason"]),
@@ -1318,21 +1325,24 @@ public sealed class McpServer
     {
         var items = await _listWorkItems.ExecuteAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, ct);
         var onGitHub = await _pullRequests.ReadAsync(scope.TenantId, scope.ProjectId!, ct);
-        return new { workItems = items.Select(details => MapWorkItem(details.Item, details.DependsOn, onGitHub.For(details.Item.Id))).ToArray() };
+        return new { workItems = items.Select(details => MapWorkItem(details.Item, details.DependsOn, onGitHub.For(details.Item.Id), scope.ActorId)).ToArray() };
     }
 
     private async Task<object> ReportWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
     {
-        var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+        var details = await ResolveOwnWorkFromArgsAsync(scope, args, ct);
 
-        // An agent with only ExecuteWorkflow can finish or fail what it claimed, so a worker never ends a job it cannot
-        // report; reporting someone else's work, or work nobody holds, needs the planning (WriteKnowledge) grant.
+        // An agent with only ExecuteWorkflow can report what it claimed, so a worker never ends a job it cannot report, and can open
+        // it again when its tests fail. Work nobody has needs the planning (WriteKnowledge) grant, and what another agent has is
+        // nobody else's to report.
         var capabilities = await McpToolAuthorization.LoadActiveCapabilitiesAsync(
             _grants, scope.TenantId, scope.ProjectId!, scope.ActorId, ct);
         if (!capabilities.Contains(DevWeave.Domain.Agents.AgentCapability.WriteKnowledge) &&
-            !(details.Item.ReportedState == ReportedExecutionState.InProgress && details.Item.ReportedBy == scope.ActorId))
-            throw new UnauthorizedTenantException(
-                "An execution agent can only report work it currently holds. Claim it with claim_next_ready_work_item first.");
+            !(details.Item.ReportedState != ReportedExecutionState.NotStarted && details.Item.ReportedBy == scope.ActorId))
+            throw await _workNews.WhyLostAsync(scope.TenantId, scope.ProjectId!, details.Item, scope.ActorId, ct) is { } why
+                ? new ConflictException(why)
+                : new UnauthorizedTenantException(
+                    "An execution agent can only report work it currently holds. Claim it with claim_next_ready_work_item first.");
 
         var reason = RequireString(args, "reason");
         var expectedVersion = OptionalInt(args, "expectedVersion") ?? details.Item.Version;
@@ -1340,12 +1350,13 @@ public sealed class McpServer
         if (target is null)
             return MapWorkChange(details.Item, details.DependsOn, Array.Empty<WorkItemTransition>());
 
-        var change = await _transitionWorkItem.ReportAsync(
-            scope.TenantId, scope.ProjectId!, details.Item.Id, target.Value, scope.ActorId, reason, expectedVersion, ct);
+        var change = await OrWhyLostAsync(scope, details.Item, () => _transitionWorkItem.ReportAsync(
+            scope.TenantId, scope.ProjectId!, details.Item.Id, target.Value, scope.ActorId, reason, expectedVersion, ct), ct);
+        var notes = await _workNews.NoLongerFinishedAsync(scope.TenantId, scope.ProjectId!, change.Item, ct);
         if (target.Value != ReportedExecutionState.Completed)
-            return MapWorkChange(change);
+            return MapWorkChange(change.Item, change.DependsOn, change.Transitions, note: Note(notes));
         var onGitHub = await _pullRequests.ReadAsync(scope.TenantId, scope.ProjectId!, ct);
-        return MapWorkChange(change.Item, change.DependsOn, change.Transitions, onGitHub.For(change.Item.Id), PullRequestAdvice.AfterFinishing(change.Item, onGitHub));
+        return MapWorkChange(change.Item, change.DependsOn, change.Transitions, onGitHub.For(change.Item.Id), Note([.. notes, PullRequestAdvice.AfterFinishing(change.Item, onGitHub)]));
     }
 
     private async Task<object> ListKnowledgeQuestionsFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
@@ -1450,7 +1461,7 @@ public sealed class McpServer
                         ? "Nothing is ready: the remaining items are waiting on dependencies that are not Completed yet."
                         : "Nothing is ready: every matching item is claimed, finished, blocked or cancelled.")
                     + (claim.NeedsAttention.Count > 0
-                        ? $" {claim.NeedsAttention.Count} item(s) have had no progress for too long and are waiting on a person: {string.Join(", ", claim.NeedsAttention)}."
+                        ? $" {claim.NeedsAttention.Count} item(s) wait for a person to decide: {string.Join(", ", claim.NeedsAttention)}."
                         : string.Empty),
             };
         }
@@ -1459,7 +1470,8 @@ public sealed class McpServer
         return new
         {
             claimed = true,
-            workItem = MapWorkItem(claim.Change!.Item, claim.Change.DependsOn),
+            claimId = claim.Change!.Item.ClaimId,
+            workItem = MapWorkItem(claim.Change.Item, claim.Change.DependsOn),
             dependsOn = claim.DependsOn.Select(Ref).ToArray(),
             dependents = claim.Dependents.Select(Ref).ToArray(),
             reclaimed = claim.Reclaimed,
@@ -1471,6 +1483,10 @@ public sealed class McpServer
             bundle = await BundleForClaimAsync(scope, claim.Change.Item.Id, ct),
             hint = (claim.Reclaimed
                     ? "You took this over from an agent that stopped making progress. "
+                    : string.Empty)
+                + (claim.AlreadyHeld.Count > 0
+                    ? $"You already hold {string.Join(", ", claim.AlreadyHeld)}. If another session that uses your key is building that, leave it alone; if not, finish it or release it. " +
+                      "From now on send claimId with every heartbeat, report and release. "
                     : string.Empty)
                 + "Send heartbeat_work_item while you work so it is not taken from you, release_work_item if you cannot finish, and report_work_item Completed when done. Humans verify and approve.",
         };
@@ -1488,6 +1504,7 @@ public sealed class McpServer
             expectedFinishBy = claim.FinishBy,
             overdueMinutes = claim.OverdueBy is null ? (int?)null : (int)claim.OverdueBy.Value.TotalMinutes,
             reclaimCount = claim.ReclaimCount,
+            giveBackCount = claim.GiveBackCount,
         };
     }
 
@@ -1524,7 +1541,7 @@ public sealed class McpServer
 
     private async Task<object> HeartbeatWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
     {
-        var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+        var details = await ResolveOwnWorkFromArgsAsync(scope, args, ct);
         var expectedVersion = OptionalInt(args, "expectedVersion") ?? details.Item.Version;
         var remainingMin = OptionalInt(args, "remainingMinMinutes");
         var remainingMax = OptionalInt(args, "remainingMaxMinutes");
@@ -1543,33 +1560,44 @@ public sealed class McpServer
             finishBy = now.AddMinutes(most);
         }
 
-        try
-        {
-            var change = await _transitionWorkItem.TouchAsync(
-                scope.TenantId, scope.ProjectId!, details.Item.Id, scope.ActorId, RequireString(args, "note"), expectedVersion,
-                finishFrom, finishBy, ct);
-            return MapWorkChange(change);
-        }
-        catch (InvalidOperationException ex)
-        {
-            // The claim is gone or never was yours: say so as a conflict, so the agent stops instead of carrying on.
-            throw new ConflictException(ex.Message);
-        }
+        var note = RequireString(args, "note");
+        var change = await OrWhyLostAsync(scope, details.Item, () => _transitionWorkItem.TouchAsync(
+            scope.TenantId, scope.ProjectId!, details.Item.Id, scope.ActorId, note, expectedVersion, finishFrom, finishBy, ct), ct);
+        return MapWorkChange(change.Item, change.DependsOn, change.Transitions,
+            note: Note(await _workNews.NoLongerFinishedAsync(scope.TenantId, scope.ProjectId!, change.Item, ct)));
     }
 
     private async Task<object> ReleaseWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
     {
-        var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+        var details = await ResolveOwnWorkFromArgsAsync(scope, args, ct);
         var expectedVersion = OptionalInt(args, "expectedVersion") ?? details.Item.Version;
+        var reason = RequireString(args, "reason");
+        var stopping = args.TryGetProperty("stopping", out var value) && value.ValueKind == JsonValueKind.True;
+        var change = await OrWhyLostAsync(scope, details.Item, () => _transitionWorkItem.ReleaseAsync(
+            scope.TenantId, scope.ProjectId!, details.Item.Id, scope.ActorId, reason, expectedVersion, stopping, ct), ct);
+        return MapWorkChange(change.Item, change.DependsOn, change.Transitions, note: change.Item.GiveBackCount >= _claimPolicy.MaxGiveBacks
+            ? "Agents gave this work back too often, so it now waits for a person." : null);
+    }
+
+    private static string? Note(IEnumerable<string?> notes)
+    {
+        var said = string.Join(" ", notes.Where(note => note is not null));
+        return said.Length == 0 ? null : said;
+    }
+
+    /// <summary>
+    /// Runs something only the holder can do. When the work is not the agent's any more it gets a conflict that says what happened,
+    /// so it stops instead of carrying on.
+    /// </summary>
+    private async Task<WorkItemChange> OrWhyLostAsync(AuthorizedScope scope, WorkItem item, Func<Task<WorkItemChange>> action, CancellationToken ct)
+    {
         try
         {
-            var change = await _transitionWorkItem.ReleaseAsync(
-                scope.TenantId, scope.ProjectId!, details.Item.Id, scope.ActorId, RequireString(args, "reason"), expectedVersion, ct);
-            return MapWorkChange(change);
+            return await action();
         }
         catch (InvalidOperationException ex)
         {
-            throw new ConflictException(ex.Message);
+            throw new ConflictException(await _workNews.WhyLostAsync(scope.TenantId, scope.ProjectId!, item, scope.ActorId, ct) ?? ex.Message);
         }
     }
 
@@ -1587,9 +1615,31 @@ public sealed class McpServer
         return MapWorkChange(change);
     }
 
-    private async Task<WorkItemDetails> ResolveWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    /// <summary>
+    /// The work an agent speaks about, made sure to be the job of this session. An agent with one job needs nothing for that. Where
+    /// one key holds several jobs, two sessions may be using it, and then claimId says whose job it is.
+    /// </summary>
+    private async Task<WorkItemDetails> ResolveOwnWorkFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
     {
         var listed = await _listWorkItems.ExecuteAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, ct);
+        var details = Find(scope, args, listed);
+        if (details.Item.ClaimId is not { } claimId || details.Item.ReportedBy != scope.ActorId)
+            return details;
+        var given = OptionalGuid(args, "claimId");
+        if (given is not null && given != claimId)
+            throw new ConflictException($"That claim on {details.Item.Key} has ended, and the work was taken again since. Stop working on it.");
+        var jobs = listed.Where(row => row.Item.ClaimId is not null && row.Item.ReportedBy == scope.ActorId).Select(row => row.Item.Key).ToArray();
+        if (given is null && jobs.Length > 1)
+            throw new ArgumentException($"Your key holds {jobs.Length} jobs ({string.Join(", ", jobs)}), so another session may be building {details.Item.Key}. " +
+                "Send the claimId you were given when you took it. If you are sure that no other session has it, read claimId in list_work_items.");
+        return details;
+    }
+
+    private async Task<WorkItemDetails> ResolveWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct) =>
+        Find(scope, args, await _listWorkItems.ExecuteAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, ct));
+
+    private static WorkItemDetails Find(AuthorizedScope scope, JsonElement args, IReadOnlyList<WorkItemDetails> listed)
+    {
         var id = OptionalGuid(args, "workItemId");
         var key = OptionalString(args, "key");
         if (id is null && string.IsNullOrWhiteSpace(key))
@@ -1647,9 +1697,11 @@ public sealed class McpServer
         raw.Trim().Replace("-", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal)
             .Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant();
 
-    private object MapWorkItem(WorkItem item, IReadOnlyList<WorkItemId> dependsOn, IReadOnlyList<PullRequestView>? pullRequests = null) => new
+    private object MapWorkItem(WorkItem item, IReadOnlyList<WorkItemId> dependsOn, IReadOnlyList<PullRequestView>? pullRequests = null, PrincipalId? reader = null) => new
     {
         claim = ClaimView(item),
+        // Only for whoever holds it: another agent has no use for it.
+        claimId = reader is not null && item.ReportedBy == reader ? item.ClaimId : null,
         id = item.Id.Value,
         key = item.Key,
         title = item.Title,

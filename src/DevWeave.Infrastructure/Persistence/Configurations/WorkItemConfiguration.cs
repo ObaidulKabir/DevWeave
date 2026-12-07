@@ -49,6 +49,9 @@ internal sealed class WorkItemConfiguration : IEntityTypeConfiguration<WorkItem>
             .HasConversion(id => id.Value, value => new PrincipalId(value))
             .IsRequired();
         builder.Property(item => item.ReclaimCount).IsRequired().HasDefaultValue(0);
+        builder.Property(item => item.GiveBackCount).IsRequired().HasDefaultValue(0);
+        builder.Property(item => item.ClaimId);
+        builder.Property(item => item.GoesOnWithout).HasColumnType("uuid[]").HasDefaultValueSql("'{}'::uuid[]").IsRequired();
         builder.Property(item => item.EstimatedFinishFrom);
         builder.Property(item => item.EstimatedFinishBy);
         builder.Property(item => item.Version).IsConcurrencyToken().IsRequired();

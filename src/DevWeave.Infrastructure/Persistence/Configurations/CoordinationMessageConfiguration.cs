@@ -55,6 +55,7 @@ public sealed class CoordinationMessageConfiguration : IEntityTypeConfiguration<
         builder.Property(m => m.CreatedAt);
 
         builder.HasIndex(m => new { m.ChannelId, m.Sequence }).IsUnique();
-        builder.HasIndex(m => new { m.TenantId, m.IdempotencyKey }).IsUnique();
+        // A key is the sender's own. Two agents that both send "status-1" say two different things.
+        builder.HasIndex(m => new { m.ChannelId, m.SenderId, m.IdempotencyKey }).IsUnique();
     }
 }

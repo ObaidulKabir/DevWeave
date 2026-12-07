@@ -64,7 +64,8 @@ public interface IRuntimeRegistry
         CancellationToken ct = default);
     Task HeartbeatAsync(AuthorizedScope scope, Guid runtimeId, DateTimeOffset observedAt,
         CancellationToken ct = default);
-    Task RevokeAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct = default);
+    /// <summary>Ends a session and what it reserved. With <paramref name="ownOnly"/> only a session of whoever asks.</summary>
+    Task RevokeAsync(AuthorizedScope scope, Guid runtimeId, bool ownOnly, CancellationToken ct = default);
 }
 
 public interface IParticipationScheduler

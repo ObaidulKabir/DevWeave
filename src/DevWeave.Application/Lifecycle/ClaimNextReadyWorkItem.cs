@@ -27,8 +27,8 @@ public enum NothingClaimedReason
 /// <summary>
 /// Outcome of <see cref="ClaimNextReadyWorkItem"/>. When Claimed, Change holds the item with its new state; when it
 /// was taken over from another agent, Reclaimed is true and PreviousHolder says from whom. Otherwise Reason says
-/// why nothing was claimed. NeedsAttention lists work that went quiet beyond what agents may take over: a person
-/// has to decide about it.
+/// why nothing was claimed. NeedsAttention lists work a person has to decide about: it went quiet beyond what agents may take
+/// over, agents gave it back too often, or it waits for work that was cancelled.
 /// </summary>
 public sealed record ReadyWorkClaim(
     bool Claimed,
@@ -168,7 +168,7 @@ public sealed class ClaimNextReadyWorkItem(
         PrincipalId actorId)
     {
         var now = DateTimeOffset.UtcNow;
-        var reported = items.ToDictionary(i => i.Item.Id, i => i.Item.ReportedState);
+        var byId = items.ToDictionary(i => i.Item.Id, i => i.Item);
         var ready = new List<Candidate>();
         var stale = new List<Candidate>();
         var needsAttention = new List<string>();
@@ -203,10 +203,13 @@ public sealed class ClaimNextReadyWorkItem(
                 item.PlannedState is not (PlannedWorkState.Planned or PlannedWorkState.Ready))
                 continue;
 
-            var dependenciesDone = details.DependsOn.All(id =>
-                reported.TryGetValue(id, out var state) && state == ReportedExecutionState.Completed);
+            var waitsFor = details.DependsOn.Where(id => !item.GoesOnWithout.Contains(id.Value)).ToArray();
+            var dependenciesDone = waitsFor.All(id =>
+                byId.TryGetValue(id, out var below) && below.ReportedState == ReportedExecutionState.Completed);
             if (dependenciesDone)
                 ready.Add(new Candidate(details, Reclaim: false, TimeSpan.Zero));
+            else if (waitsFor.Any(id => byId.TryGetValue(id, out var below) && WorkClaims.WillNeverFinish(below)))
+                needsAttention.Add(item.Key);
             else
                 waiting++;
         }

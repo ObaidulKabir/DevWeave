@@ -34,11 +34,6 @@ public sealed class CoordinationRepository : ICoordinationRepository
             .ToListAsync(ct);
     }
 
-    public async Task AddMessageAsync(CoordinationMessage message, CancellationToken ct = default)
-    {
-        await _context.CoordinationMessages.AddAsync(message, ct);
-    }
-
     public async Task<List<CoordinationMessage>> ListMessagesAsync(TenantId tenantId, ChannelId channelId, long sinceSequence, int limit, CancellationToken ct = default)
     {
         return await _context.CoordinationMessages
@@ -54,10 +49,24 @@ public sealed class CoordinationRepository : ICoordinationRepository
             .FirstOrDefaultAsync(m => m.TenantId == tenantId && m.Id == id, ct);
     }
 
-    public async Task<CoordinationMessage?> GetMessageByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default)
+    public async Task<CoordinationMessage> AppendMessageAsync(CoordinationChannel channel, PrincipalId sender, string idempotencyKey,
+        Func<long, CoordinationMessage> write, CancellationToken ct = default)
     {
-        return await _context.CoordinationMessages
-            .FirstOrDefaultAsync(m => m.TenantId == tenantId && m.IdempotencyKey == idempotencyKey, ct);
+        await using var transaction = await _context.Database.BeginTransactionAsync(ct);
+        // A channel id is a GUID; its first eight bytes make a stable 64-bit lock key. The lock ends with the transaction.
+        var key = BitConverter.ToInt64(channel.Id.Value.ToByteArray(), 0);
+        await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({key})", ct);
+        if (await _context.CoordinationMessages.FirstOrDefaultAsync(m =>
+                m.TenantId == channel.TenantId && m.ChannelId == channel.Id && m.SenderId == sender && m.IdempotencyKey == idempotencyKey, ct) is { } sent)
+            return sent;
+
+        // What was read before the lock may be behind.
+        await _context.Entry(channel).ReloadAsync(ct);
+        var message = write(channel.NextSequence());
+        await _context.CoordinationMessages.AddAsync(message, ct);
+        await _context.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return message;
     }
 
     public async Task UpsertCursorAsync(CoordinationCursor cursor, CancellationToken ct = default)
@@ -417,10 +426,10 @@ public sealed class CoordinationRepository : ICoordinationRepository
             .FirstOrDefaultAsync(i => i.TenantId == tenantId && i.Id == id, ct);
     }
 
-    public async Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default)
+    public async Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, ChangeSetId changeSetId, string idempotencyKey, CancellationToken ct = default)
     {
         return await _context.IntegrationQueueItems
-            .FirstOrDefaultAsync(i => i.TenantId == tenantId && i.IdempotencyKey == idempotencyKey, ct);
+            .FirstOrDefaultAsync(i => i.TenantId == tenantId && i.ChangeSetId == changeSetId && i.IdempotencyKey == idempotencyKey, ct);
     }
 
     // Kill Switches

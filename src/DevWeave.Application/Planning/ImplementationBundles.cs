@@ -68,6 +68,7 @@ public sealed class ImplementationBundles(
     IKnowledgeQuestionRepository questions,
     IPrincipalRepository principals,
     PullRequestReader pullRequests,
+    WorkNews news,
     SpecificationService specifications,
     IContentInspector inspector)
 {
@@ -87,7 +88,7 @@ public sealed class ImplementationBundles(
             ?? throw new NotFoundException("Work item was not found in this project.");
         var (history, earlier) = await HistoryAsync(tenant, project, actor, workItemId, ct);
         var onGitHub = await pullRequests.ReadAsync(tenant, project, ct);
-        earlier = [.. earlier, .. PullRequestAdvice.Warnings(item, onGitHub.For(item.Id))];
+        earlier = [.. earlier, .. await news.NoLongerFinishedAsync(tenant, project, item, ct), .. PullRequestAdvice.Warnings(item, onGitHub.For(item.Id))];
         ImplementationBundle WithGitHub(ImplementationBundle bundle) => bundle with
         {
             PullRequests = onGitHub.For(item.Id),
@@ -224,9 +225,11 @@ public sealed class ImplementationBundles(
             warnings.Add($"This work was done before, and {(sentBack.Actor == reader ? "you" : "a person")} sent it back: \"{sentBack.Reason}\" " +
                          "Put that right. Do not start over: look in the repository for what is there.");
         else if (sinceFinished.LastOrDefault(entry => entry.Actor != reader &&
-                     entry.Kind is WorkEventKind.GivenBack or WorkEventKind.Stuck or WorkEventKind.Failed or WorkEventKind.Started or WorkEventKind.Progress) is { } left)
+                     entry.Kind is WorkEventKind.GivenBack or WorkEventKind.TakenAway or WorkEventKind.Stuck or WorkEventKind.Failed or WorkEventKind.Started or WorkEventKind.Progress) is { } left)
             warnings.Add($"Somebody worked on this before and did not finish it. The last thing written: \"{left.Reason ?? "nothing"}\" " +
                          "Read history, and look in the repository for what is there.");
+        if (sinceFinished.LastOrDefault(entry => entry.Kind is WorkEventKind.OfferedAgain or WorkEventKind.GivenBack) is { Kind: WorkEventKind.OfferedAgain } again)
+            warnings.Insert(0, $"Agents gave this work back several times, and a person wants you to try again: \"{again.Reason}\"");
         return (events.TakeLast(MaxHistory).Select(entry => new BundleEvent(Who(entry.Actor), entry.What, entry.Reason, entry.At)).ToArray(), warnings);
     }
 

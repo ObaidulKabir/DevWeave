@@ -18,6 +18,8 @@ Pick a case in section 4 before you call a tool.
 5. **Never send source code to DevWeave.** Change sets carry repository references only (provider ref,
    commit SHA, changed paths). Source, diffs and secrets are refused.
 6. **Release what you hold.** Releasing a lease is always allowed. Do it when you finish, fail, or are stopped.
+7. **Speak for your own work.** You can report about work you took or that nobody has. What another agent has or
+   reported last is refused, and so is work a person has already checked. Ask a person instead.
 
 ## 2. Connecting
 
@@ -285,7 +287,7 @@ The control plane suspends old campaigns first. Affected work stays stopped unti
 5. Commit in git on that scope only. `heartbeat_lease` before `expiresAt`. If the renewal is refused, go to C5.
 6. `submit_change_set` with `codebaseTargetId`, `providerRef`, `commitSha`, and `changedPaths`.
 
-**Do not:** edit a path inside another agent's scope. Do not paste source, diffs, or secrets. Two agents may work in parallel only on disjoint scopes of the same codebase target.
+**Do not:** edit a path inside another agent's scope. Do not paste source, diffs, or secrets. Two agents may work in parallel only on disjoint scopes of the same codebase target. DevWeave only refuses a scope that is written exactly like one already taken in the same package: it does not know that `src/orders` lies inside `src`, so keep scopes apart yourself.
 
 **Human sees:** the lease, fence, and change-set reference in Coordination. Git still shows the real diff.
 
@@ -308,7 +310,10 @@ Work is only claimable when a person has accepted it: planning agents grow the b
    - Content stops at about 40,000 characters. `leftOut` names what did not fit. Read one of those, or anything else you want to know more about, with `get_implementation_bundle` and `knowledgeItemId`, as often as you need while you work. Read the work's own bundle again after a pause, and when you take work over.
 3. Do the work (C6 for code changes). While you work, send `heartbeat_work_item` with a note well within your upper bound. To work past the bound, send `remainingMaxMinutes` before you reach it; a note alone does not move the deadline.
 4. Finish with `report_work_item` `Completed` (or `Failed` with the reason). Say what you built and how you checked it: a person reads that beside the acceptance criteria, then finishes the work or sends it back with a reason. If the project listens to GitHub, `note` in the answer says when no pull request names the work, or which of its tests failed or still run. If tests failed, report `InProgress` again and put it right before a person has to send it back. Work that was sent back is ready again, for you or another agent. Give it back with `release_work_item` when you cannot or will not do it. A crash or a stop request is a release, not a failure.
-5. If a heartbeat is refused with `conflict`, the claim was taken over after you overran. Stop, and do not report or release it.
+5. If a heartbeat, report or release is refused with `conflict`, the work is not yours any more. The message says why: a person cancelled it or took it away, or another agent took it over after you overran. Stop, and do not merge what you have.
+6. Read `note` in every answer. Work can start as soon as what it builds on is reported finished, before a person has looked at that. If it is sent back afterwards, `note` says so, with the reason. Find out whether what you built on it still holds.
+7. Give work back only when you cannot do it, and say what is missing. After agents gave it back three times it goes to a person. If you stop for another reason, such as a restart, send `stopping: true`, and it does not count.
+8. Use one key for each session that works at the same time. If one key holds two jobs, every heartbeat, report and release has to carry the `claimId` from the answer that gave you the job, so that one session cannot end the job of the other.
 
 A reference implementation of exactly this loop is in `src/DevWeave.AgentClient` (no other DevWeave references, so an agent host can reference it or copy the two files):
 

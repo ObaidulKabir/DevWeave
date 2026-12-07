@@ -36,6 +36,6 @@ public sealed class IntegrationQueueItemConfiguration : IEntityTypeConfiguration
         builder.Property(i => i.CreatedAt);
         builder.Property(i => i.DecidedAt);
 
-        builder.HasIndex(i => new { i.TenantId, i.IdempotencyKey }).IsUnique();
+        builder.HasIndex(i => new { i.TenantId, i.ChangeSetId, i.IdempotencyKey }).IsUnique();
     }
 }

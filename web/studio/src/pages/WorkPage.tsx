@@ -10,7 +10,7 @@ import { describeGitHub } from '../lib/pullRequests';
 import type { WorkItem } from '../lib/types';
 import { useFreshWork } from '../lib/useFreshWork';
 import { usePrincipalLabels } from '../lib/usePrincipalLabels';
-import { describeWork, WORK_GROUPS, type WorkGroup, type WorkStatus } from '../lib/workStatus';
+import { describeWork, unfinishedBelow, WORK_GROUPS, type WorkGroup, type WorkStatus } from '../lib/workStatus';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 const DOT: Record<WorkStatus['tone'], string> = {
@@ -124,7 +124,7 @@ export function WorkPage() {
                 FOLDED.includes(group.group) ? (
                   <details key={group.group} className="border-b border-[var(--line)] last:border-b-0" open={group.entries.some((entry) => entry === selected) || undefined}>
                     <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">{group.title} <Count value={group.entries.length} /></summary>
-                    <Rows entries={group.entries} selected={selected} onOpen={open} />
+                    <Rows entries={group.entries} all={workItems} selected={selected} onOpen={open} />
                   </details>
                 ) : (
                   <section key={group.group} className="border-b border-[var(--line)] last:border-b-0" aria-labelledby={`group-${group.group}`}>
@@ -132,7 +132,7 @@ export function WorkPage() {
                       <h3 id={`group-${group.group}`} className="text-sm font-semibold">{group.title} <Count value={group.entries.length} /></h3>
                       <p className="text-xs text-[var(--muted)]">{group.hint}</p>
                     </div>
-                    <Rows entries={group.entries} selected={selected} onOpen={open} />
+                    <Rows entries={group.entries} all={workItems} selected={selected} onOpen={open} />
                   </section>
                 ),
               )}
@@ -190,7 +190,7 @@ function Filter({ on, onClick, children }: { on: boolean; onClick: () => void; c
   );
 }
 
-function Rows({ entries, selected, onOpen }: { entries: Entry[]; selected: Entry | null; onOpen: (id: string) => void }) {
+function Rows({ entries, all, selected, onOpen }: { entries: Entry[]; all: WorkItem[]; selected: Entry | null; onOpen: (id: string) => void }) {
   return (
     <ul className="pb-2">
       {entries.map((entry) => {
@@ -209,6 +209,7 @@ function Rows({ entries, selected, onOpen }: { entries: Entry[]; selected: Entry
                 <span className="block text-sm font-semibold">{entry.item.title}</span>
                 <span className="block text-xs text-[var(--muted)]">
                   {entry.status.short}
+                  {unfinishedBelow(entry.item, all).length > 0 ? <span className="font-semibold text-amber-800"> · builds on work that is being done again</span> : null}
                   {gitHub?.short ? <span className={gitHub.tone === 'attention' ? 'font-semibold text-amber-800' : undefined}> · {gitHub.short}</span> : null}
                 </span>
               </span>

@@ -321,11 +321,11 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
                 .RegisterAsync(owner, "github", "acme/app", "main", "abc1234");
             campaignId = await services.GetRequiredService<ICampaignCoordinator>().CreateAsync(owner,
                 new CampaignDraft(baselineId, [pinned], "Build", "Mediated", "camp-part3"));
-            runtimeId = await services.GetRequiredService<IRuntimeRegistry>().RegisterAsync(owner,
+            runtimeId = await services.GetRequiredService<IRuntimeRegistry>().RegisterAsync(owner with { ActorId = seed.Executor.Id },
                 new RuntimeRegistration(seed.Executor.Id.Value, "laptop", "1.0", ["code.write"], $"attest-{Guid.NewGuid():N}"));
             packageId = await services.GetRequiredService<IParticipationScheduler>().CreatePackageAsync(owner,
                 new PackageDraft(campaignId, baselineId, "Implement", [], [], [], [seed.RootRevision.Id.Value]));
-            var lease = await services.GetRequiredService<ILeaseAuthority>().AcquireAsync(owner,
+            var lease = await services.GetRequiredService<ILeaseAuthority>().AcquireAsync(owner with { ActorId = seed.Executor.Id },
                 new LeaseRequest(packageId, runtimeId, "paths:/api", DateTimeOffset.UtcNow.AddMinutes(20), 0, "lease-part3"));
             leaseId = lease.Id;
             fence = lease.Fence;
@@ -402,13 +402,13 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
                 .RegisterAsync(owner, "github", "acme/app", "main", "abc1234");
             var campaignId = await services.GetRequiredService<ICampaignCoordinator>().CreateAsync(owner,
                 new CampaignDraft(baselineId, [pinned], "Build", "Mediated", "camp-part5"));
-            runtimeId = await services.GetRequiredService<IRuntimeRegistry>().RegisterAsync(owner,
+            runtimeId = await services.GetRequiredService<IRuntimeRegistry>().RegisterAsync(owner with { ActorId = seed.Executor.Id },
                 new RuntimeRegistration(seed.Executor.Id.Value, "laptop", "1.0", ["code.write"], $"attest-{Guid.NewGuid():N}"));
-            otherRuntimeId = await services.GetRequiredService<IRuntimeRegistry>().RegisterAsync(owner,
+            otherRuntimeId = await services.GetRequiredService<IRuntimeRegistry>().RegisterAsync(owner with { ActorId = seed.ExecutorB.Id },
                 new RuntimeRegistration(seed.ExecutorB.Id.Value, "other-laptop", "1.0", ["code.write"], $"attest-b-{Guid.NewGuid():N}"));
             var packageId = await services.GetRequiredService<IParticipationScheduler>().CreatePackageAsync(owner,
                 new PackageDraft(campaignId, baselineId, "Implement", [], [], [], [seed.RootRevision.Id.Value]));
-            var lease = await services.GetRequiredService<ILeaseAuthority>().AcquireAsync(owner,
+            var lease = await services.GetRequiredService<ILeaseAuthority>().AcquireAsync(owner with { ActorId = seed.Executor.Id },
                 new LeaseRequest(packageId, runtimeId, "paths:/api", DateTimeOffset.UtcNow.AddMinutes(20), 0, "lease-part5"));
             leaseId = lease.Id;
             fence = lease.Fence;
@@ -689,7 +689,6 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         var url = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc";
         using var executor = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
         using var executorB = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.ExecutorB.Id.Value);
-        using var planner = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
         var id = 1;
 
         async Task<JsonElement> ClaimAsync(HttpClient client, object args) =>
@@ -725,7 +724,7 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         Assert.Contains("waiting on dependencies", empty.GetProperty("hint").GetString(), StringComparison.Ordinal);
 
         // Finishing A makes B ready; the claim carries A as a completed dependency.
-        _ = McpJson.Payload(await CallAsync(planner, url, id++, McpMethods.CallTool, new
+        _ = McpJson.Payload(await CallAsync(executorB, url, id++, McpMethods.CallTool, new
         {
             name = "report_work_item",
             arguments = new { key = $"A-{key}", state = "done", reason = "Finished" },
@@ -1144,7 +1143,7 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         var stuck = await ClaimAsync(executorB);
         Assert.False(stuck.GetProperty("claimed").GetBoolean());
         Assert.Equal(new[] { key }, stuck.GetProperty("needsAttention").EnumerateArray().Select(e => e.GetString()).ToArray());
-        Assert.Contains("waiting on a person", stuck.GetProperty("hint").GetString(), StringComparison.Ordinal);
+        Assert.Contains("wait for a person to decide", stuck.GetProperty("hint").GetString(), StringComparison.Ordinal);
 
         // The owner releases it, and it is ordinary ready work again with the takeover count reset.
         using (var scope = _factory.Services.CreateScope())

@@ -18,7 +18,7 @@ export const WORK_GROUPS: { group: WorkGroup; title: string; hint: string }[] = 
 ];
 
 /** What a person can usefully do next. The rest stays under "More". */
-export type WorkStep = 'check' | 'approve' | 'release' | 'sendBack' | null;
+export type WorkStep = 'check' | 'approve' | 'release' | 'sendBack' | 'offerAgain' | 'goOn' | null;
 
 export interface WorkStatus {
   group: WorkGroup;
@@ -70,8 +70,21 @@ export function durationWords(minutes: number): string {
 /** The work this one waits for: what it depends on that nobody has reported finished. */
 export function waitingFor(item: WorkItem, items: WorkItem[]): WorkItem[] {
   return (item.dependsOn ?? [])
+    .filter((id) => !item.goesOnWithout?.includes(id))
     .map((id) => items.find((other) => other.id === id))
     .filter((other): other is WorkItem => Boolean(other) && other!.reportedState !== 'Completed');
+}
+
+/** Work that was cancelled is never finished, so whatever waits for it waits for a person's decision. */
+const willNeverFinish = (item: WorkItem) => item.plannedState === 'Cancelled' && item.reportedState !== 'Completed';
+
+/**
+ * What a piece of work builds on that is no longer finished. Work starts as soon as what it needs is reported finished, before a
+ * person has looked at that, and a person may send it back afterwards.
+ */
+export function unfinishedBelow(item: WorkItem, items: WorkItem[]): WorkItem[] {
+  if (item.reportedState === 'NotStarted' || item.plannedState === 'Cancelled') return [];
+  return waitingFor(item, items).filter((other) => !willNeverFinish(other));
 }
 
 export function describeWork(item: WorkItem, context: WorkContext): WorkStatus {
@@ -99,7 +112,22 @@ export function describeWork(item: WorkItem, context: WorkContext): WorkStatus {
       break;
   }
 
+  if (item.claim?.state === 'NeedsAttention') {
+    return {
+      group: 'person', tone: 'attention', short: 'Agents keep giving it back', next: 'offerAgain',
+      explain: `Agents took it and gave it back ${item.claim.giveBackCount ?? 3} times. The history says why. Put right what is in the way, then let them try again.`,
+    };
+  }
+
   const waits = waitingFor(item, items);
+  const gone = waits.filter(willNeverFinish);
+  if (gone.length > 0) {
+    const names = gone.map((other) => `“${other.title}”`).join(' and ');
+    return {
+      group: 'person', tone: 'attention', short: `Waits for ${gone[0].title}, which was cancelled`, next: 'goOn',
+      explain: `It was to start after ${names}, which ${gone.length === 1 ? 'was' : 'were'} cancelled. Decide whether it can be done without ${gone.length === 1 ? 'that' : 'them'}.`,
+    };
+  }
   if (waits.length > 0) {
     const more = waits.length > 1 ? ` and ${waits.length - 1} more` : '';
     return {
@@ -240,6 +268,7 @@ export function workHistory(transitions: WorkTransition[], nameOf: WorkContext['
       if (sentBack) {
         add('sent it back');
         i = ordered.indexOf(release!);
+        holder = null;
         continue;
       }
     }
@@ -250,6 +279,15 @@ export function workHistory(transitions: WorkTransition[], nameOf: WorkContext['
         add('took it over');
         continue;
       }
+    }
+    if (change.dimension === 'Reported' && change.toState === 'NotStarted' && change.fromState !== 'NotStarted') {
+      const other = holder !== null && holder !== change.actorId;
+      holder = null;
+      // Cancelling work ends the claim on it. That is one thing somebody did, and it is told already.
+      const before = ordered[i - 1];
+      if (before?.dimension === 'Planned' && before.toState === 'Cancelled' && before.actorId === change.actorId && before.reason === change.reason) continue;
+      add(other ? 'took it away' : 'gave it back');
+      continue;
     }
     // A check or an approval that stopped counting because the work was reopened.
     if ((change.dimension === 'Verification' && change.toState === 'Unverified') || (change.dimension === 'Approval' && change.toState === 'Pending')) continue;
@@ -279,7 +317,7 @@ function wordsFor({ dimension, fromState, toState }: WorkTransition): string {
     case 'Reported:Blocked':
       return 'got stuck';
     case 'Reported:NotStarted':
-      return 'gave it back';
+      return 'offered it to agents again';
     case 'Verification:Verified':
       return 'checked it';
     case 'Approval:Approved':
@@ -296,6 +334,10 @@ function wordsFor({ dimension, fromState, toState }: WorkTransition): string {
       return 'put it on hold';
     case 'Planned:Cancelled':
       return 'cancelled it';
+    case 'Details:goes on':
+      return 'decided that it goes on';
+    case 'Details:replanned':
+      return 'changed its description';
     default:
       return `changed ${dimension.toLowerCase()} to ${toState.toLowerCase()}`;
   }

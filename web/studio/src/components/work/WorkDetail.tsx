@@ -7,7 +7,7 @@ import { formatWhen } from '../../lib/format';
 import type { KnowledgeItem, KnowledgeRevision, WorkItem } from '../../lib/types';
 import { describeGitHub, workMark } from '../../lib/pullRequests';
 import { criteriaOf, gistOf } from '../../lib/workBasis';
-import { waitingFor, workHistory, workSteps, type WorkEvent, type WorkStatus, type WorkTransition } from '../../lib/workStatus';
+import { unfinishedBelow, waitingFor, workHistory, workSteps, type WorkEvent, type WorkStatus, type WorkTransition } from '../../lib/workStatus';
 import { useWorkspace } from '../../workspace/WorkspaceContext';
 import { AgentBundle } from '../AgentBundle';
 import { GitHubPart } from './GitHubPart';
@@ -89,6 +89,7 @@ export function WorkDetail({
   const links = outline.links.filter((link) => link.workItemId === item.id);
   const milestone = milestones.find((entry) => entry.id === item.milestoneId);
   const waits = waitingFor(item, workItems);
+  const shaken = unfinishedBelow(item, workItems);
   const met = (item.dependsOn ?? []).map((id) => workItems.find((other) => other.id === id)).filter((other): other is WorkItem => Boolean(other) && !waits.includes(other!));
   const neededBy = workItems.filter((other) => other.dependsOn?.includes(item.id));
   const other = (work: WorkItem, note: string) => (
@@ -110,6 +111,13 @@ export function WorkDetail({
       <section className={`mt-4 rounded-xl border px-4 py-3 ${TONE[status.tone]}`} aria-labelledby="work-status">
         <h4 id="work-status" className="text-sm font-semibold">{status.short}</h4>
         <p className="mt-1 text-sm leading-relaxed">{status.explain}</p>
+        {shaken.length > 0 ? (
+          <p className="mt-1 text-sm leading-relaxed">
+            <strong>
+              It builds on {shaken.map((other) => `“${other.title}”`).join(' and ')}, which {shaken.length === 1 ? 'is' : 'are'} no longer finished. Wait for {shaken.length === 1 ? 'that' : 'them'} before you rely on this.
+            </strong>
+          </p>
+        ) : null}
         {gitHub && status.group !== 'cancelled' ? (
           <p className="mt-1 text-sm leading-relaxed">
             {gitHub.tone === 'attention' ? <strong>{gitHub.explain}</strong> : gitHub.explain}
@@ -173,8 +181,8 @@ export function WorkDetail({
       {waits.length + met.length + neededBy.length > 0 ? (
         <Part title="Other work">
           <ul className="space-y-1 text-sm">
-            {waits.map((work) => other(work, 'has to be finished first'))}
-            {met.map((work) => other(work, 'had to be finished first, and is'))}
+            {waits.map((work) => other(work, work.plannedState === 'Cancelled' ? 'was to be finished first, and was cancelled' : shaken.includes(work) ? 'is being done again' : 'has to be finished first'))}
+            {met.map((work) => other(work, item.goesOnWithout?.includes(work.id) ? 'was cancelled, and this goes on without it' : 'had to be finished first, and is'))}
             {neededBy.map((work) => other(work, item.reportedState !== 'Completed' && work.reportedState === 'NotStarted' ? 'waits for this' : 'builds on this'))}
           </ul>
         </Part>
@@ -305,6 +313,27 @@ function NextStep({ item, status, act, finish }: { item: WorkItem; status: WorkS
           choices={[{ text: 'Put it back for an agent', primary: true, go: (reason) => act('send-back', { reason }) }]}
         />
       );
+    case 'offerAgain':
+      return (
+        <Decide
+          key={`${item.id}-again`}
+          label="What did you change, or what should the next agent know?"
+          hint="The next agent reads this first."
+          choices={[{ text: 'Let agents try again', primary: true, go: (reason) => act('release', { reason }) }]}
+        />
+      );
+    case 'goOn':
+      return (
+        <Decide
+          key={`${item.id}-on`}
+          label="Why can it go on without that, or not?"
+          hint="Your words stay in the history."
+          choices={[
+            { text: 'Go on without it', primary: true, go: (reason) => act('go-on', { reason }) },
+            { text: 'Cancel this too', go: (reason) => act('planned-state', { state: 'Cancelled', reason }, 'PATCH') },
+          ]}
+        />
+      );
     case 'release':
       return (
         <Decide
@@ -326,13 +355,13 @@ function OtherActions({ item, status, act }: { item: WorkItem; status: WorkStatu
   if (status.group === 'progress' && status.next !== 'release') choices.push({ text: 'Take it away and release it', go: (reason) => act('release', { reason }) });
   if (['progress', 'ready', 'waiting'].includes(status.group)) choices.push({ text: 'Mark it as finished', go: (reason) => act('report', { state: 'Completed', reason }) });
   if (status.group === 'cancelled') choices.push({ text: 'Bring it back into the plan', go: (reason) => act('planned-state', { state: 'Planned', reason }, 'PATCH') });
-  else if (item.reportedState !== 'Completed') choices.push({ text: 'Cancel it', go: (reason) => act('planned-state', { state: 'Cancelled', reason }, 'PATCH') });
+  else if (item.reportedState !== 'Completed' && status.next !== 'goOn') choices.push({ text: 'Cancel it', go: (reason) => act('planned-state', { state: 'Cancelled', reason }, 'PATCH') });
   if (!live || choices.length === 0) return null;
   return (
     <details className="mt-5 rounded-xl border border-[var(--line)] px-4 py-3">
       <summary className="cursor-pointer text-sm font-semibold">More you can do</summary>
       <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
-        Agents report what they build themselves. If you mark something as finished, someone else has to check it.
+        Agents report what they build themselves. If you mark something as finished, someone else has to check it. If you cancel it while an agent is building it, the agent is told to stop.
       </p>
       <Decide key={`${item.id}-more`} label="Why?" hint="Your words stay in the history." choices={choices} />
     </details>

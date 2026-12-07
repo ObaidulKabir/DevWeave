@@ -44,7 +44,8 @@ builder.Services.AddSingleton(new DevWeave.Application.Lifecycle.WorkClaimPolicy
     workClaims.GetValue("MaxReclaims", DevWeave.Application.Lifecycle.WorkClaimPolicy.Default.MaxReclaims),
     TimeSpan.FromMinutes(workClaims.GetValue("OverdueGraceMinutes", 15d)),
     TimeSpan.FromMinutes(workClaims.GetValue("EscalateGraceMinutes", 60d)),
-    TimeSpan.FromMinutes(workClaims.GetValue("MaxEstimateMinutes", 480d))));
+    TimeSpan.FromMinutes(workClaims.GetValue("MaxEstimateMinutes", 480d)),
+    workClaims.GetValue("MaxGiveBacks", DevWeave.Application.Lifecycle.WorkClaimPolicy.Default.MaxGiveBacks)));
 
 // Register infrastructure layer (EF Core DbContext, adapters)
 builder.Services.AddInfrastructure();

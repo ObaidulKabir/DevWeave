@@ -57,7 +57,8 @@ public static class CoordinationEndpoints
         group.MapPost("/packages/{workPackageId:guid}/assignments", AssignPackageAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapPost("/offers", OfferParticipationAsync);
-        group.MapPost("/offers/{offerId:guid}/decide", DecideOfferAsync);
+        group.MapPost("/offers/{offerId:guid}/decide", DecideOfferAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
 
         group.MapPost("/leases", AcquireLeaseAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Agent);
@@ -85,7 +86,8 @@ public static class CoordinationEndpoints
         group.MapPost("/integration-queue", EnqueueIntegrationAsync);
         group.MapPost("/integration-queue/{queueItemId:guid}/stage", RecordIntegrationStageAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
-        group.MapPost("/integration-queue/{queueItemId:guid}/decide", DecideIntegrationAsync);
+        group.MapPost("/integration-queue/{queueItemId:guid}/decide", DecideIntegrationAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
 
         group.MapGet("/mcp", GetMcpDirectoryAsync);
 
@@ -429,7 +431,9 @@ public static class CoordinationEndpoints
     {
         try
         {
-            await registry.RevokeAsync(Scope(tenantId, projectId, http, "Revoke runtime"), runtimeId, ct);
+            // A person may end any session (project Owner or Admin), and an agent only its own.
+            var isAgent = http.User.HasClaim(AuthClaims.PrincipalType, nameof(PrincipalType.AiAgent));
+            await registry.RevokeAsync(Scope(tenantId, projectId, http, "Revoke runtime"), runtimeId, ownOnly: isAgent, ct);
             return Results.NoContent();
         }
         catch (NotFoundException) { return Results.NotFound(); }

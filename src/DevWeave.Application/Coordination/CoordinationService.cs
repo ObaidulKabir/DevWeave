@@ -111,7 +111,8 @@ public sealed class CoordinationService :
         var runtime = AgentRuntimeInstance.Register(
             scope.TenantId,
             scope.ProjectId!,
-            new PrincipalId(registration.AgentPrincipalId),
+            // An agent speaks for itself, whatever the request says.
+            scope.ActorId,
             registration.AttestationRef, // Using AttestationRef as session key for now
             registration.RuntimeClass,
             registration.ProtocolVersion,
@@ -130,7 +131,7 @@ public sealed class CoordinationService :
     {
         var runtime = await _repository.GetRuntimeByIdAsync(scope.TenantId, new RuntimeId(runtimeId), ct)
             ?? throw new NotFoundException("Runtime instance not found.");
-        if (runtime.ProjectId != scope.ProjectId)
+        if (runtime.ProjectId != scope.ProjectId || runtime.PrincipalId != scope.ActorId)
             throw new NotFoundException("Runtime instance not found.");
         if (runtime.Status != RuntimeStatus.Connected)
             throw new ConflictException("The runtime is disconnected and cannot record a heartbeat.");
@@ -139,11 +140,11 @@ public sealed class CoordinationService :
         await _uow.SaveChangesAsync(ct);
     }
 
-    public async Task RevokeAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct = default)
+    public async Task RevokeAsync(AuthorizedScope scope, Guid runtimeId, bool ownOnly, CancellationToken ct = default)
     {
         var runtime = await _repository.GetRuntimeByIdAsync(scope.TenantId, new RuntimeId(runtimeId), ct)
             ?? throw new NotFoundException("Runtime instance not found.");
-        if (runtime.ProjectId != scope.ProjectId)
+        if (runtime.ProjectId != scope.ProjectId || (ownOnly && runtime.PrincipalId != scope.ActorId))
             throw new NotFoundException("Runtime instance not found.");
 
         runtime.Disconnect();
@@ -173,27 +174,23 @@ public sealed class CoordinationService :
     public async Task<MessageView> SendAsync(AuthorizedScope scope, Guid runtimeId, MessageDraft draft, CancellationToken ct = default)
     {
         var channel = await RequireParticipantChannelAsync(scope, draft.ChannelId, ct);
+        if (runtimeId != Guid.Empty)
+            await RequireOwnRuntimeAsync(scope, runtimeId, ct);
 
-        // Idempotency check
-        var existing = await _repository.GetMessageByIdempotencyKeyAsync(scope.TenantId, draft.IdempotencyKey, ct);
-        if (existing != null) return Map(existing);
-
-        var message = CoordinationMessage.Create(
+        // Messages to one channel queue up behind each other, so each gets its own number. Sending one again with the same key returns
+        // the first; the key is the sender's own, so two agents can both call theirs "status-1".
+        return Map(await _repository.AppendMessageAsync(channel, scope.ActorId, draft.IdempotencyKey, sequence => CoordinationMessage.Create(
             scope.TenantId,
             scope.ProjectId!,
             channel.Id,
             scope.ActorId,
             new RuntimeId(runtimeId),
-            channel.NextSequence(),
+            sequence,
             draft.MessageType,
             draft.SchemaVersion,
             draft.AllowedMetadataJson,
             draft.IdempotencyKey,
-            draft.ParentMessageId.HasValue ? new MessageId(draft.ParentMessageId.Value) : null);
-
-        await _repository.AddMessageAsync(message, ct);
-        await _uow.SaveChangesAsync(ct);
-        return Map(message);
+            draft.ParentMessageId.HasValue ? new MessageId(draft.ParentMessageId.Value) : null), ct));
     }
 
     public async Task<Page<MessageView>> ReplayAsync(AuthorizedScope scope, Guid channelId, long afterSequence, int limit, CancellationToken ct = default)
@@ -360,6 +357,8 @@ public sealed class CoordinationService :
     {
         var campaign = await _repository.GetCampaignByIdAsync(scope.TenantId, new CampaignId(campaignId), ct)
             ?? throw new NotFoundException("Campaign not found.");
+        if (campaign.ProjectId != scope.ProjectId)
+            throw new NotFoundException("Campaign not found.");
 
         switch (command.TargetState)
         {
@@ -466,6 +465,7 @@ public sealed class CoordinationService :
             throw new NotFoundException("Lease not found.");
 
         EnsureHoldingRuntime(lease, runtimeId);
+        await RequireOwnRuntimeAsync(scope, runtimeId, ct);
 
         try
         {
@@ -481,12 +481,17 @@ public sealed class CoordinationService :
 
     private async Task RequireConnectedRuntimeAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct)
     {
-        var runtime = await _repository.GetRuntimeByIdAsync(scope.TenantId, new RuntimeId(runtimeId), ct)
-            ?? throw new NotFoundException("Runtime was not found within this project.");
-        if (runtime.ProjectId != scope.ProjectId)
-            throw new NotFoundException("Runtime was not found within this project.");
-        if (runtime.Status != RuntimeStatus.Connected)
+        if ((await RequireOwnRuntimeAsync(scope, runtimeId, ct)).Status != RuntimeStatus.Connected)
             throw new ConflictException("The runtime is disconnected and cannot hold a lease.");
+    }
+
+    /// <summary>The number of a session is no secret, so it only counts together with the key of the agent that registered it.</summary>
+    private async Task<AgentRuntimeInstance> RequireOwnRuntimeAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct)
+    {
+        var runtime = await _repository.GetRuntimeByIdAsync(scope.TenantId, new RuntimeId(runtimeId), ct);
+        if (runtime is null || runtime.ProjectId != scope.ProjectId || runtime.PrincipalId != scope.ActorId)
+            throw new NotFoundException("You have no runtime with this id in this project. Register one with register_runtime.");
+        return runtime;
     }
 
     private static void EnsureHoldingRuntime(TaskLease lease, Guid runtimeId)
@@ -1142,8 +1147,9 @@ public sealed class CoordinationService :
 
     public async Task<Decision> DecideAsync(AuthorizedScope scope, Guid offerId, bool accept, CancellationToken ct = default)
     {
-        var offer = await _repository.GetOfferByIdAsync(scope.TenantId, new ParticipationOfferId(offerId), ct)
-            ?? throw new NotFoundException("Offer not found.");
+        var offer = await _repository.GetOfferByIdAsync(scope.TenantId, new ParticipationOfferId(offerId), ct);
+        if (offer is null || offer.ProjectId != scope.ProjectId)
+            throw new NotFoundException("Offer not found.");
 
         offer.Decide(accept, null);
         await _uow.SaveChangesAsync(ct);
@@ -1296,7 +1302,7 @@ public sealed class CoordinationService :
 
     public async Task<Guid> EnqueueAsync(AuthorizedScope scope, Guid changeSetId, string idempotencyKey, CancellationToken ct = default)
     {
-        var existing = await _repository.GetQueueItemByIdempotencyKeyAsync(scope.TenantId, idempotencyKey, ct);
+        var existing = await _repository.GetQueueItemByIdempotencyKeyAsync(scope.TenantId, new ChangeSetId(changeSetId), idempotencyKey, ct);
         if (existing != null) return existing.Id.Value;
 
         var changeSet = await _repository.GetChangeSetByIdAsync(scope.TenantId, new ChangeSetId(changeSetId), ct);

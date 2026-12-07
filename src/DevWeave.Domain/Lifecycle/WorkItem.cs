@@ -26,6 +26,15 @@ public sealed class WorkItem
     public PrincipalId? ReportedBy { get; private set; }
     /// <summary>How many times work that went quiet was taken over from its holder. Resets when the item is released.</summary>
     public int ReclaimCount { get; private set; }
+    /// <summary>
+    /// How many times agents took this work and gave it back because they could not do it. A person who offers it again, and an agent
+    /// that finishes it, start the count over.
+    /// </summary>
+    public int GiveBackCount { get; private set; }
+    /// <summary>Cancelled work that this one was to wait for, and that a person decided it goes on without.</summary>
+    public IReadOnlyList<Guid> GoesOnWithout { get; private set; } = [];
+    /// <summary>Which claim is running. One key can be used in two sessions at once, and this tells their jobs apart.</summary>
+    public Guid? ClaimId { get; private set; }
     /// <summary>The earliest the holder expects to finish: the lower bound of the estimate it reported when it took the work.</summary>
     public DateTimeOffset? EstimatedFinishFrom { get; private set; }
     /// <summary>The latest the holder expects to finish: its upper bound, and the deadline its claim is judged against.</summary>
@@ -133,11 +142,47 @@ public sealed class WorkItem
         return Changed(WorkItemTransitionDimension.Planned, previous, target, actor, reason);
     }
 
+    /// <summary>Takes the work out of the plan. Whoever is building it has to stop, so their claim ends with it.</summary>
+    public IReadOnlyList<WorkItemTransition> Cancel(PrincipalId actor, string reason, int expectedVersion)
+    {
+        var cancelled = ChangePlannedState(PlannedWorkState.Cancelled, actor, reason, expectedVersion);
+        return ReportedState == ReportedExecutionState.InProgress ? [cancelled, EndClaim(actor, reason)] : [cancelled];
+    }
+
+    /// <summary>
+    /// Lets the work start although something it waited for was cancelled. What it was to wait for stays recorded; it only no longer
+    /// counts.
+    /// </summary>
+    public WorkItemTransition GoOnWithout(IReadOnlyCollection<WorkItem> cancelled, PrincipalId actor, string reason, int expectedVersion)
+    {
+        EnsureVersion(expectedVersion);
+        EnsureReason(reason);
+        GoesOnWithout = GoesOnWithout.Concat(cancelled.Select(item => item.Id.Value)).Distinct().ToArray();
+        var told = $"Without {string.Join(", ", cancelled.Select(item => item.Key))}. {reason}";
+        Version++;
+        UpdatedAt = DateTimeOffset.UtcNow;
+        return WorkItemTransition.Create(this, WorkItemTransitionDimension.Details, "waiting", "goes on", actor, told.Length <= 1000 ? told : told[..1000]);
+    }
+
+    /// <summary>
+    /// An agent speaks for its own work: what another agent has, or reported last, is not its to change, and neither is what a
+    /// person has already checked. People can always change it.
+    /// </summary>
+    public void EnsureAgentMayReport(PrincipalId agent)
+    {
+        if (ReportedState != ReportedExecutionState.NotStarted && ReportedBy is not null && ReportedBy != agent)
+            throw new InvalidOperationException("Another agent has this work or reported it last, so only that agent or a person can report about it.");
+        if (ApprovalState == WorkApprovalState.Approved || (VerificationState == WorkVerificationState.Verified && ApprovalState != WorkApprovalState.Rejected))
+            throw new InvalidOperationException("A person has already checked this work. Ask a person to send it back if something is wrong with it.");
+    }
+
     public IReadOnlyList<WorkItemTransition> Report(ReportedExecutionState target, PrincipalId actor,
         string reason, int expectedVersion)
     {
         EnsureVersion(expectedVersion);
         EnsureReason(reason);
+        if (PlannedState == PlannedWorkState.Cancelled)
+            throw new InvalidOperationException("This work was cancelled, so there is nothing to report about it.");
         if (!Enum.IsDefined(target) || !IsAllowed(ReportedState, target))
             throw new InvalidOperationException($"Reported state cannot transition from '{ReportedState}' to '{target}'.");
 
@@ -148,6 +193,9 @@ public sealed class WorkItem
         // An estimate belongs to one claim. A plain report never carries one, so it starts without a window.
         EstimatedFinishFrom = null;
         EstimatedFinishBy = null;
+        ClaimId = null;
+        if (target == ReportedExecutionState.Completed)
+            GiveBackCount = 0;
         transitions.Add(Changed(WorkItemTransitionDimension.Reported, previous, target, actor, reason));
 
         if (target != ReportedExecutionState.Completed)
@@ -188,6 +236,7 @@ public sealed class WorkItem
     {
         EnsureWindow(finishFrom, finishBy);
         var transitions = Report(ReportedExecutionState.InProgress, actor, reason, expectedVersion);
+        ClaimId = Guid.NewGuid();
         EstimatedFinishFrom = finishFrom;
         EstimatedFinishBy = finishBy;
         return transitions;
@@ -210,6 +259,7 @@ public sealed class WorkItem
     {
         EnsureVersion(expectedVersion);
         EnsureReason(note);
+        EnsureNotCancelled();
         if (ReportedState != ReportedExecutionState.InProgress)
             throw new InvalidOperationException("Only work that is in progress can record a heartbeat.");
         if (actor != ReportedBy)
@@ -243,12 +293,14 @@ public sealed class WorkItem
         if (finishBy is { } newBy)
             EnsureWindow(finishFrom ?? newBy, newBy);
         EnsureReason(reason);
+        EnsureNotCancelled();
         if (ReportedState != ReportedExecutionState.InProgress)
             throw new InvalidOperationException("Only work that is in progress can be taken over.");
         if (actor == ReportedBy)
             throw new InvalidOperationException("The agent already holds this work.");
 
         ReportedBy = actor;
+        ClaimId = Guid.NewGuid();
         ReclaimCount++;
         EstimatedFinishFrom = finishBy is { } ? finishFrom ?? finishBy : null;
         EstimatedFinishBy = finishBy;
@@ -258,20 +310,34 @@ public sealed class WorkItem
     /// <summary>
     /// Gives work back to the pool so any agent can claim it. The holder can release its own claim; a person with
     /// review authority can release anyone's (<paramref name="mayReleaseAny"/>). Execution is back to NotStarted
-    /// and the reclaim count starts over.
+    /// and the reclaim count starts over. <paramref name="cannotDo"/> says that the agent could not do the work, which counts
+    /// against the work; an agent that only stops says nothing about it. Work that agents gave back too often is offered to them
+    /// again when a person releases it.
     /// </summary>
-    public WorkItemTransition Release(PrincipalId actor, string reason, int expectedVersion, bool mayReleaseAny)
+    public WorkItemTransition Release(PrincipalId actor, string reason, int expectedVersion, bool mayReleaseAny, bool cannotDo = false)
     {
         EnsureVersion(expectedVersion);
         EnsureReason(reason);
+        if (mayReleaseAny && ReportedState == ReportedExecutionState.NotStarted && GiveBackCount > 0)
+        {
+            GiveBackCount = 0;
+            return Changed(WorkItemTransitionDimension.Reported, ReportedState, ReportedState, actor, reason);
+        }
         if (ReportedState != ReportedExecutionState.InProgress)
             throw new InvalidOperationException("Only work that is in progress can be released.");
         if (!mayReleaseAny && actor != ReportedBy)
             throw new InvalidOperationException("Only the agent holding this work, or a person with review authority, can release it.");
 
+        GiveBackCount = mayReleaseAny ? 0 : cannotDo ? GiveBackCount + 1 : GiveBackCount;
+        return EndClaim(actor, reason);
+    }
+
+    private WorkItemTransition EndClaim(PrincipalId actor, string reason)
+    {
         var previous = ReportedState;
         ReportedState = ReportedExecutionState.NotStarted;
         ReportedBy = null;
+        ClaimId = null;
         ReclaimCount = 0;
         EstimatedFinishFrom = null;
         EstimatedFinishBy = null;
@@ -349,6 +415,12 @@ public sealed class WorkItem
         Version++;
         UpdatedAt = DateTimeOffset.UtcNow;
         return WorkItemTransition.Create(this, dimension, from.ToString(), to.ToString(), actor, reason);
+    }
+
+    private void EnsureNotCancelled()
+    {
+        if (PlannedState == PlannedWorkState.Cancelled)
+            throw new InvalidOperationException("This work was cancelled. Stop working on it.");
     }
 
     private void EnsureVersion(int expectedVersion)

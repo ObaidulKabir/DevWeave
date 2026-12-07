@@ -307,6 +307,15 @@ public static class CoordinationEndpoints
                 status = c.Status,
                 objective = c.Objective,
             }),
+            approvedRevisionDrift = (plan.ApprovedRevisionDrift ?? Array.Empty<ApprovedRevisionDrift>())
+                .Select(drift => new
+                {
+                    itemId = drift.ItemId,
+                    key = drift.Key,
+                    lockedRevisionId = drift.LockedRevisionId,
+                    approvedRevisionId = drift.ApprovedRevisionId,
+                    instruction = "A newer approved revision exists. Agents keep implementing the locked revision until a person locks the next plan version.",
+                }),
         });
     }
 
@@ -346,6 +355,15 @@ public static class CoordinationEndpoints
         assignedRuntimeId = p.AssignedRuntimeId,
         contextSnapshotId = p.ContextSnapshotId,
         snapshotRevisionIds = p.SnapshotRevisionIds ?? Array.Empty<Guid>(),
+        continuationWorkPackageId = p.ContinuationWorkPackageId,
+        revisionDrift = (p.RevisionDrift ?? Array.Empty<ApprovedRevisionDrift>()).Select(drift => new
+        {
+            itemId = drift.ItemId,
+            key = drift.Key,
+            lockedRevisionId = drift.LockedRevisionId,
+            approvedRevisionId = drift.ApprovedRevisionId,
+            instruction = "Keep implementing the locked revision. A person must lock before execution follows the newer approved revision.",
+        }),
         latestWorkthrough = p.LatestWorkthrough is null ? null : new
         {
             id = p.LatestWorkthrough.Id,

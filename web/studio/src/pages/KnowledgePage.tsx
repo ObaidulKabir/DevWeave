@@ -66,6 +66,7 @@ export function KnowledgePage() {
   const [editorContent, setEditorContent] = useState('');
   const [editorReason, setEditorReason] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
+  const [migrateSchema, setMigrateSchema] = useState(false);
   const editorPanel = useRef<HTMLFormElement>(null);
   const [confirmApprove, setConfirmApprove] = useState(false);
   const [confirmReject, setConfirmReject] = useState(false);
@@ -328,7 +329,10 @@ export function KnowledgePage() {
   const nextToReview = knowledge.find((item) => matchesFilter(item, 'review') && item.id !== selected?.id) ?? null;
   const canDecide = live && !busy && selected?.state === 'Proposed' && Boolean(selected.currentRevisionId);
   const rejectMissingReason = touchedReject && !reviewComment.trim();
-  const unchanged = Boolean(current && sameContent(editorContent, current.content));
+  const unchanged = Boolean(current && sameContent(editorContent, current.content) && !migrateSchema);
+  const latestSchema = selected ? schemas.find((schema) => schema.namespace === selected.typeId) : undefined;
+  const newerSchema = latestSchema && selected && latestSchema.version !== selected.schemaVersion ? latestSchema : undefined;
+  const editorSchemaVersion = migrateSchema && newerSchema ? newerSchema.version : selected?.schemaVersion ?? '';
 
   async function createItem(event: FormEvent) {
     event.preventDefault();
@@ -367,12 +371,13 @@ export function KnowledgePage() {
         method: 'POST',
         body: JSON.stringify({
           expectedCurrentRevisionNumber: selected.currentRevisionNumber,
-          schemaVersion: selected.schemaVersion,
+          schemaVersion: migrateSchema && newerSchema ? newerSchema.version : selected.schemaVersion,
           content: editorContent,
           actor: '00000000-0000-0000-0000-000000000000',
           reason: editorReason,
           sourceReference: null,
           supersededRevisionId: null,
+          migrateSchema: Boolean(migrateSchema && newerSchema),
         }),
       }),
     );
@@ -394,6 +399,7 @@ export function KnowledgePage() {
 
   function startEdit() {
     setEditorContent(current ? current.content : '');
+    setMigrateSchema(false);
     setEditorOpen(true);
   }
 
@@ -718,7 +724,28 @@ export function KnowledgePage() {
                     </div>
                     <button type="button" className="text-xs font-semibold text-[var(--muted)] hover:underline" onClick={() => setEditorOpen(false)}>Cancel</button>
                   </div>
-                  <ContentEditor typeId={selected.typeId} schemaVersion={selected.schemaVersion} value={editorContent} onChange={setEditorContent} />
+                  <ContentEditor
+                    key={editorSchemaVersion}
+                    typeId={selected.typeId}
+                    schemaVersion={editorSchemaVersion}
+                    value={editorContent}
+                    onChange={setEditorContent}
+                  />
+                  {newerSchema ? (
+                    <label className="flex items-start gap-2 text-sm" htmlFor="migrate-schema">
+                      <input
+                        id="migrate-schema"
+                        type="checkbox"
+                        className="mt-1"
+                        checked={migrateSchema}
+                        onChange={(event) => setMigrateSchema(event.target.checked)}
+                      />
+                      <span>
+                        Move this item onto schema v{newerSchema.version}. The new revision is checked against that schema.
+                        Earlier revisions stay on v{selected.schemaVersion}. The type does not change.
+                      </span>
+                    </label>
+                  ) : null}
                   <label className="block space-y-1 text-xs font-semibold" htmlFor="revision-reason">
                     <span>What changed and why</span>
                     <input id="revision-reason" required className="field font-normal" placeholder="e.g. Clarified the empty-title rule" value={editorReason} onChange={(e) => setEditorReason(e.target.value)} />

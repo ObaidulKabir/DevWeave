@@ -21,7 +21,8 @@ public sealed record AddRevisionRequest(
     string? SourceReference,
     Guid? SupersededRevisionId,
     DateTimeOffset? ValidFrom = null,
-    DateTimeOffset? ValidTo = null);
+    DateTimeOffset? ValidTo = null,
+    bool MigrateSchema = false);
 
 /// <summary>
 /// A review decision on one specific revision. <see cref="RevisionId"/> is mandatory so a decision

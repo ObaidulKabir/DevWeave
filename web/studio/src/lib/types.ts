@@ -414,6 +414,41 @@ export interface PlanStatus {
   currentBaselineId: string | null;
   lockedAt: string | null;
   campaigns: PlanStatusCampaign[];
+  approvedRevisionDrift?: ApprovedRevisionDrift[];
+}
+
+export interface ApprovedRevisionDrift {
+  itemId: string;
+  key: string;
+  lockedRevisionId: string;
+  approvedRevisionId: string;
+  instruction?: string;
+}
+
+export interface RebaseDecision {
+  id: string;
+  workPackageId: string;
+  impactReportId: string;
+  kind: string;
+  reason: string;
+  continuationWorkPackageId?: string | null;
+  requiresContextRefresh: boolean;
+}
+
+export interface ImpactFinding {
+  position: number;
+  itemId: string;
+  revisionId?: string | null;
+  resourceKind: string;
+  disposition: string;
+  relationPath: string;
+  rule: string;
+}
+
+export interface ImpactReport {
+  id: string;
+  analyzedAt: string;
+  findings: ImpactFinding[];
 }
 
 export interface Workthrough {
@@ -445,6 +480,8 @@ export interface WorkPackageStatus {
   specTopics: string[];
   unscoped: boolean;
   latestWorkthrough?: Workthrough | null;
+  continuationWorkPackageId?: string | null;
+  revisionDrift?: ApprovedRevisionDrift[];
 }
 
 export interface Runtime {

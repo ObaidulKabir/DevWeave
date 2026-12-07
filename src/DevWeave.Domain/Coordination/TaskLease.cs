@@ -100,4 +100,16 @@ public sealed class TaskLease
 
         Status = LeaseStatus.Expired;
     }
+
+    /// <summary>
+    /// Ends an active lease because the work moved onto a continuation package.
+    /// The holder takes a new lease there; this one cannot be renewed.
+    /// </summary>
+    public void Revoke()
+    {
+        if (Status != LeaseStatus.Active)
+            throw new InvalidOperationException("Lease is not active.");
+
+        Status = LeaseStatus.Revoked;
+    }
 }

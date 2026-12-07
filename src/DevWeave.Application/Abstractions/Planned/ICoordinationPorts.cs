@@ -179,11 +179,18 @@ public interface IWorkStatusReader
         CancellationToken ct = default);
 }
 
+public sealed record ApprovedRevisionDrift(
+    Guid ItemId,
+    string Key,
+    Guid LockedRevisionId,
+    Guid ApprovedRevisionId);
+
 public sealed record PlanStatusView(
     int CurrentPlanVersion,
     Guid? CurrentBaselineId,
     DateTimeOffset? LockedAt,
-    IReadOnlyList<CampaignStatusView> Campaigns);
+    IReadOnlyList<CampaignStatusView> Campaigns,
+    IReadOnlyList<ApprovedRevisionDrift>? ApprovedRevisionDrift = null);
 
 public sealed record CampaignStatusView(
     Guid Id,
@@ -222,7 +229,9 @@ public sealed record WorkPackageStatusView(
     IReadOnlyList<Guid>? DependsOnPackageIds = null,
     Guid? AssignedRuntimeId = null,
     Guid? ContextSnapshotId = null,
-    IReadOnlyList<Guid>? SnapshotRevisionIds = null);
+    IReadOnlyList<Guid>? SnapshotRevisionIds = null,
+    Guid? ContinuationWorkPackageId = null,
+    IReadOnlyList<ApprovedRevisionDrift>? RevisionDrift = null);
 
 public sealed record WorkthroughView(
     Guid Id,

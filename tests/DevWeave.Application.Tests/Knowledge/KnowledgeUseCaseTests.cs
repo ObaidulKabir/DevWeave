@@ -234,6 +234,35 @@ public sealed class KnowledgeUseCaseTests
     }
 
     [Fact]
+    public async Task A_person_can_move_an_item_onto_a_newer_active_schema_of_the_same_type()
+    {
+        var fakes = CreateFakes();
+        await SeedActiveSchemaAsync(fakes, "type", "1");
+        await SeedActiveSchemaAsync(fakes, "type", "1.1");
+        var tenant = Tenant.Create("Alpha Corp");
+        var project = await SeedProjectAsync(fakes, tenant.Id, "shop-api");
+        var actor = await SeedPrincipalAsync(fakes, tenant.Id, "a@alphacorp.com");
+        var item = await new CreateKnowledgeItem(fakes.Items, fakes.Projects, fakes.Principals, fakes.Schemas, fakes.Types, fakes.Memberships, fakes.UnitOfWork)
+            .ExecuteAsync(tenant.Id, project.Id, "api", "t", Classification.Internal, RepresentationKind.Text, "type", "1", actor.Id);
+        var add = new AddRevision(fakes.Items, fakes.Revisions, fakes.Principals, fakes.Schemas, fakes.PayloadValidator, fakes.Inspector, fakes.Memberships, fakes.UnitOfWork);
+        var first = await add.ExecuteAsync(tenant.Id, item.Id, 0, "1", "{}", actor.Id, "seed", null, null);
+
+        var moved = await add.ExecuteAsync(
+            tenant.Id, item.Id, 1, "1.1", "{\"note\":\"moved\"}", actor.Id, "move onto 1.1", null, null,
+            migrateSchema: true);
+
+        Assert.Equal("1", first.SchemaVersion);
+        Assert.Equal("1.1", moved.SchemaVersion);
+        Assert.Equal("1.1", item.SchemaVersion);
+        Assert.Equal(moved.Id, item.CurrentRevisionId);
+        Assert.Equal(ReviewState.Pending, item.ReviewState);
+
+        await Assert.ThrowsAsync<NotFoundException>(() => add.ExecuteAsync(
+            tenant.Id, item.Id, item.CurrentRevisionNumber, "9.9", "{}", actor.Id, "missing schema", null, null,
+            migrateSchema: true));
+    }
+
+    [Fact]
     public async Task KNW_004_add_revision_rejects_an_invalid_payload_and_accepts_a_valid_one()
     {
         var fakes = CreateFakes();

@@ -738,6 +738,216 @@ public sealed class PlanDesignIntegrationTests : IClassFixture<IdentityTestFacto
         Assert.False(listedPackage.GetProperty("canProgress").GetBoolean());
     }
 
+    [Fact]
+    public async Task Locking_the_same_revisions_leaves_the_running_campaign_in_place()
+    {
+        var seed = await SeedAsync();
+        var owner = new AuthorizedScope(seed.Tenant.Id, seed.Owner.Id, seed.Project.Id, "test", "corr");
+        Guid campaignId;
+        Guid packageId;
+
+        using (var setup = _factory.Services.CreateScope())
+        {
+            await setup.ServiceProvider.GetRequiredService<PlanDesignService>()
+                .AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Root.Id, null, 0);
+            var db = setup.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            (await db.KnowledgeItems.SingleAsync(item => item.Id == seed.Root.Id)).Approve(seed.Root.CurrentRevisionId!);
+            await db.SaveChangesAsync();
+            var registry = setup.ServiceProvider.GetRequiredService<ICodebaseRegistry>();
+            var targetId = await registry.RegisterAsync(owner, "github", "acme/app", "main", "abc1234");
+            var baselineId = await setup.ServiceProvider.GetRequiredService<IPlanBaselines>().LockAsync(owner,
+                new BaselineDraft("Version 1", Array.Empty<ResourceRef>(), Array.Empty<Guid>(), ["criterion"], 1));
+            campaignId = await setup.ServiceProvider.GetRequiredService<ICampaignCoordinator>().CreateAsync(owner,
+                new CampaignDraft(baselineId, [targetId], "Build version 1", "Mediated", $"camp-{Guid.NewGuid():N}"));
+            packageId = await setup.ServiceProvider.GetRequiredService<IParticipationScheduler>().CreatePackageAsync(owner,
+                new PackageDraft(campaignId, baselineId, "Implement the idea", [], [], [],
+                    [seed.Root.CurrentRevisionId!.Value]));
+            await setup.ServiceProvider.GetRequiredService<ICampaignCoordinator>().TransitionAsync(owner,
+                campaignId, new TransitionCommand("Active", "start", 1, $"start-{Guid.NewGuid():N}"));
+            await setup.ServiceProvider.GetRequiredService<IPlanBaselines>().LockAsync(owner,
+                new BaselineDraft("Version 2", Array.Empty<ResourceRef>(), Array.Empty<Guid>(), ["criterion"], 2));
+        }
+
+        using var client = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var base_ = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/coordination";
+        using var planStatus = await client.GetAsync($"{base_}/plan-status");
+        Assert.Equal(HttpStatusCode.OK, planStatus.StatusCode);
+        using var planDoc = await planStatus.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.Equal(2, planDoc!.RootElement.GetProperty("currentPlanVersion").GetInt32());
+        Assert.Empty(planDoc.RootElement.GetProperty("approvedRevisionDrift").EnumerateArray());
+        var campaign = Assert.Single(planDoc.RootElement.GetProperty("campaigns").EnumerateArray());
+        Assert.Equal(campaignId, campaign.GetProperty("id").GetGuid());
+        Assert.True(campaign.GetProperty("onCurrentPlan").GetBoolean());
+        Assert.Equal("Active", campaign.GetProperty("status").GetString());
+
+        using var workStatus = await client.GetAsync($"{base_}/packages/{packageId}/status");
+        using var workDoc = await workStatus.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.True(workDoc!.RootElement.GetProperty("canProgress").GetBoolean());
+        Assert.True(workDoc.RootElement.GetProperty("onCurrentPlan").GetBoolean());
+
+        using var after = _factory.Services.CreateScope();
+        var suspended = await after.ServiceProvider.GetRequiredService<IPlanBaselines>()
+            .SuspendDriftedCampaignsAsync(owner);
+        Assert.Equal(0, suspended);
+    }
+
+    [Fact]
+    public async Task Plan_status_names_an_approved_revision_that_execution_does_not_follow_yet()
+    {
+        var seed = await SeedAsync();
+        var owner = new AuthorizedScope(seed.Tenant.Id, seed.Owner.Id, seed.Project.Id, "test", "corr");
+        Guid packageId;
+        Guid nextRevisionId;
+
+        using (var setup = _factory.Services.CreateScope())
+        {
+            var services = setup.ServiceProvider;
+            await services.GetRequiredService<PlanDesignService>()
+                .AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Root.Id, null, 0);
+            var db = services.GetRequiredService<DevWeaveDbContext>();
+            var root = await db.KnowledgeItems.SingleAsync(item => item.Id == seed.Root.Id);
+            root.Approve(seed.Root.CurrentRevisionId!);
+            await db.SaveChangesAsync();
+            var targetId = await services.GetRequiredService<ICodebaseRegistry>()
+                .RegisterAsync(owner, "github", "acme/app", "main", "abc1234");
+            var baselineId = await services.GetRequiredService<IPlanBaselines>().LockAsync(owner,
+                new BaselineDraft("Version 1", Array.Empty<ResourceRef>(), Array.Empty<Guid>(), ["criterion"], 1));
+            var campaignId = await services.GetRequiredService<ICampaignCoordinator>().CreateAsync(owner,
+                new CampaignDraft(baselineId, [targetId], "Build version 1", "Mediated", $"camp-{Guid.NewGuid():N}"));
+            packageId = await services.GetRequiredService<IParticipationScheduler>().CreatePackageAsync(owner,
+                new PackageDraft(campaignId, baselineId, "Implement the idea", [], [], [],
+                    [seed.Root.CurrentRevisionId!.Value]));
+            var next = root.AddRevision("1.0", "{\"summary\":\"Waiting\"}", seed.Owner.Id, "revised", null, null, root.CurrentRevisionNumber);
+            db.Add(next);
+            await db.SaveChangesAsync();
+            root.Approve(next.Id);
+            await db.SaveChangesAsync();
+            nextRevisionId = next.Id.Value;
+        }
+
+        using var client = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var base_ = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/coordination";
+        using var planStatus = await client.GetAsync($"{base_}/plan-status");
+        using var planDoc = await planStatus.Content.ReadFromJsonAsync<JsonDocument>();
+        var drift = Assert.Single(planDoc!.RootElement.GetProperty("approvedRevisionDrift").EnumerateArray());
+        Assert.Equal(seed.Root.Key, drift.GetProperty("key").GetString());
+        Assert.Equal(seed.Root.CurrentRevisionId!.Value, drift.GetProperty("lockedRevisionId").GetGuid());
+        Assert.Equal(nextRevisionId, drift.GetProperty("approvedRevisionId").GetGuid());
+        Assert.Contains("person", drift.GetProperty("instruction").GetString(), StringComparison.OrdinalIgnoreCase);
+
+        using var workStatus = await client.GetAsync($"{base_}/packages/{packageId}/status");
+        using var workDoc = await workStatus.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.True(workDoc!.RootElement.GetProperty("canProgress").GetBoolean());
+        var packageDrift = Assert.Single(workDoc.RootElement.GetProperty("revisionDrift").EnumerateArray());
+        Assert.Equal(seed.Root.Key, packageDrift.GetProperty("key").GetString());
+        Assert.Equal(nextRevisionId, packageDrift.GetProperty("approvedRevisionId").GetGuid());
+    }
+
+    [Fact]
+    public async Task A_lock_continues_unaffected_work_and_reopens_finished_work_on_the_changed_item()
+    {
+        var seed = await SeedAsync();
+        var owner = new AuthorizedScope(seed.Tenant.Id, seed.Owner.Id, seed.Project.Id, "test", "corr");
+        Guid changedPackageId;
+        Guid freePackageId;
+        Guid runtimeId;
+        Guid leaseId;
+
+        using (var setup = _factory.Services.CreateScope())
+        {
+            var services = setup.ServiceProvider;
+            var design = services.GetRequiredService<PlanDesignService>();
+            await design.AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Root.Id, null, 0);
+            await design.AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Child.Id, seed.Root.Id, 0);
+            var db = services.GetRequiredService<DevWeaveDbContext>();
+            var root = await db.KnowledgeItems.SingleAsync(item => item.Id == seed.Root.Id);
+            var child = await db.KnowledgeItems.SingleAsync(item => item.Id == seed.Child.Id);
+            root.Approve(seed.Root.CurrentRevisionId!);
+            child.Approve(seed.Child.CurrentRevisionId!);
+            var work = await db.WorkItems.SingleAsync(item => item.Id == seed.Work.Id);
+            work.Report(ReportedExecutionState.Completed, seed.Editor.Id, "done", work.Version);
+            work.Verify(seed.Reviewer.Id, "checked", work.Version);
+            work.Approve(seed.Owner.Id, "accepted", work.Version);
+            await db.SaveChangesAsync();
+            await design.LinkAsync(
+                seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Work.Id, seed.Root.Id, seed.Root.CurrentRevisionId!);
+
+            var targetId = await services.GetRequiredService<ICodebaseRegistry>()
+                .RegisterAsync(owner, "github", "acme/app", "main", "abc1234");
+            var baselineId = await services.GetRequiredService<IPlanBaselines>().LockAsync(owner,
+                new BaselineDraft("Version 1", Array.Empty<ResourceRef>(), Array.Empty<Guid>(), ["criterion"], 1));
+            var campaignId = await services.GetRequiredService<ICampaignCoordinator>().CreateAsync(owner,
+                new CampaignDraft(baselineId, [targetId], "Build version 1", "Mediated", $"camp-{Guid.NewGuid():N}"));
+            var scheduler = services.GetRequiredService<IParticipationScheduler>();
+            changedPackageId = await scheduler.CreatePackageAsync(owner, new PackageDraft(
+                campaignId, baselineId, "Implement the changed idea", [], [], [],
+                [seed.Root.CurrentRevisionId!.Value], [seed.Work.Id.Value]));
+            freePackageId = await scheduler.CreatePackageAsync(owner, new PackageDraft(
+                campaignId, baselineId, "Implement the untouched module", [], [], [],
+                [seed.Child.CurrentRevisionId!.Value]));
+            runtimeId = await services.GetRequiredService<IRuntimeRegistry>().RegisterAsync(owner,
+                new RuntimeRegistration(seed.Owner.Id.Value, "laptop", "1.0", ["code.write"], $"attest-{Guid.NewGuid():N}"));
+            var lease = await services.GetRequiredService<ILeaseAuthority>().AcquireAsync(owner, new LeaseRequest(
+                freePackageId, runtimeId, "src/module", DateTimeOffset.UtcNow.AddMinutes(10), 0, $"lease-{Guid.NewGuid():N}"));
+            leaseId = lease.Id;
+
+            var next = root.AddRevision("1.0", "{\"summary\":\"Changed idea\"}", seed.Owner.Id, "changed", null, null, root.CurrentRevisionNumber);
+            db.Add(next);
+            await db.SaveChangesAsync();
+            root.Approve(next.Id);
+            await db.SaveChangesAsync();
+            await services.GetRequiredService<IPlanBaselines>().LockAsync(owner,
+                new BaselineDraft("Version 2", Array.Empty<ResourceRef>(), Array.Empty<Guid>(), ["criterion"], 2));
+        }
+
+        using (var after = _factory.Services.CreateScope())
+        {
+            var db = after.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            var work = await db.WorkItems.SingleAsync(item => item.Id == seed.Work.Id);
+            Assert.Equal(ReportedExecutionState.Completed, work.ReportedState);
+            Assert.Equal(WorkVerificationState.Unverified, work.VerificationState);
+            Assert.Equal(WorkApprovalState.Pending, work.ApprovalState);
+            var oldLease = await db.TaskLeases.SingleAsync(lease => lease.Id == new LeaseId(leaseId));
+            Assert.Equal(LeaseStatus.Revoked, oldLease.Status);
+        }
+
+        using var client = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var base_ = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/coordination";
+        using var planStatus = await client.GetAsync($"{base_}/plan-status");
+        using var planDoc = await planStatus.Content.ReadFromJsonAsync<JsonDocument>();
+        var campaigns = planDoc!.RootElement.GetProperty("campaigns").EnumerateArray().ToArray();
+        Assert.Equal(2, campaigns.Length);
+        Assert.Contains(campaigns, campaign => campaign.GetProperty("status").GetString() == "Suspended"
+            && !campaign.GetProperty("onCurrentPlan").GetBoolean());
+        var continued = Assert.Single(campaigns, campaign => campaign.GetProperty("status").GetString() == "Active");
+        Assert.True(continued.GetProperty("onCurrentPlan").GetBoolean());
+
+        using var changedStatus = await client.GetAsync($"{base_}/packages/{changedPackageId}/status");
+        using var changedDoc = await changedStatus.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.False(changedDoc!.RootElement.GetProperty("canProgress").GetBoolean());
+        Assert.Contains("suspended", changedDoc.RootElement.GetProperty("blockedReason").GetString());
+        Assert.Equal(JsonValueKind.Null, changedDoc.RootElement.GetProperty("continuationWorkPackageId").ValueKind);
+
+        using var freeStatus = await client.GetAsync($"{base_}/packages/{freePackageId}/status");
+        using var freeDoc = await freeStatus.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.False(freeDoc!.RootElement.GetProperty("canProgress").GetBoolean());
+        var continuationId = freeDoc.RootElement.GetProperty("continuationWorkPackageId").GetGuid();
+        Assert.Contains(continuationId.ToString(), freeDoc.RootElement.GetProperty("blockedReason").GetString());
+
+        using var continuationStatus = await client.GetAsync($"{base_}/packages/{continuationId}/status");
+        using var continuationDoc = await continuationStatus.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.True(continuationDoc!.RootElement.GetProperty("canProgress").GetBoolean());
+        Assert.True(continuationDoc.RootElement.GetProperty("onCurrentPlan").GetBoolean());
+        Assert.Equal(seed.Child.CurrentRevisionId!.Value, Assert.Single(
+            continuationDoc.RootElement.GetProperty("implementsRevisionIds").EnumerateArray()).GetGuid());
+
+        using var leaseScope = _factory.Services.CreateScope();
+        var acquired = await leaseScope.ServiceProvider.GetRequiredService<ILeaseAuthority>().AcquireAsync(owner,
+            new LeaseRequest(continuationId, runtimeId, "src/module-next", DateTimeOffset.UtcNow.AddMinutes(10), 0,
+                $"lease-{Guid.NewGuid():N}"));
+        Assert.Equal(continuationId, acquired.WorkPackageId);
+    }
+
     private async Task<Seed> SeedAsync()
     {
         using var scope = _factory.Services.CreateScope();

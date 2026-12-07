@@ -260,8 +260,8 @@ public sealed class CoordinationRepository : ICoordinationRepository
 
     public async Task<List<TaskLease>> ListLeasesByWorkPackageAsync(TenantId tenantId, WorkPackageId workPackageId, CancellationToken ct = default)
     {
+        // Tracked: a continuation revokes these leases in the same unit of work.
         return await _context.TaskLeases
-            .AsNoTracking()
             .Where(l => l.TenantId == tenantId && l.WorkPackageId == workPackageId)
             .ToListAsync(ct);
     }

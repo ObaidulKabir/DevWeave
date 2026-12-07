@@ -6,7 +6,7 @@ import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import { campaignsStillOnOlderPlan } from '../lib/plan';
-import type { PlanBaselineSummary, PlanLockPreview, PlanStatus, PlanStatusCampaign, WorkPackageStatus } from '../lib/types';
+import type { ImpactReport, PlanBaselineSummary, PlanLockPreview, PlanStatus, PlanStatusCampaign, RebaseDecision, WorkPackageStatus } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 const DEFAULT_CRITERIA = 'PR green\nNo source in DevWeave';
@@ -76,6 +76,16 @@ function WorkPackagesPanel({ campaignId, base }: { campaignId: string; base: str
           </div>
           {pkg.blockedReason ? (
             <p className="mt-1.5 text-xs text-amber-900" role="status">{pkg.blockedReason}</p>
+          ) : null}
+          {pkg.continuationWorkPackageId ? (
+            <p className="mt-1.5 text-xs text-teal-900">
+              Continues as <span className="font-mono">{shortId(pkg.continuationWorkPackageId)}</span>. The revisions are the same. The agent takes a new lease there.
+            </p>
+          ) : null}
+          {pkg.revisionDrift && pkg.revisionDrift.length > 0 ? (
+            <p className="mt-1.5 text-xs text-sky-950">
+              Newer approved revision waiting for a lock: {pkg.revisionDrift.map((drift) => drift.key).join(', ')}. This package still implements the locked revision.
+            </p>
           ) : null}
           <p className="mt-1.5 text-xs text-[var(--muted)]">
             {pkg.unscoped ? (
@@ -212,9 +222,9 @@ export function PlanVersionsPage() {
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">Plan versions</p>
         <h2 className="font-display mt-2 text-3xl font-bold tracking-tight">One frozen plan at a time, with a clear history of change</h2>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
-          Locking takes a snapshot of every approved item in the outline as a new plan version. Agents build against
-          one version at a time; locking a newer one stops work on the older ones. You can lock a new version at any
-          time — nothing here needs a campaign to already exist.
+          Locking freezes every approved outline item as the next plan version. Work whose revisions are still in that
+          version continues. Work the change reaches stays stopped until you decide. Locking the same revisions leaves
+          running work in place. An agent can read this page's status. It cannot approve a revision or lock a version.
         </p>
         {!live ? <p className="mt-4 text-sm text-amber-800">Connect to a live API to manage plan versions.</p> : null}
         {message ? <p className="mt-4 text-sm text-emerald-800" role="status">{message}</p> : null}
@@ -245,10 +255,16 @@ export function PlanVersionsPage() {
         {offCurrentPlan.length > 0 ? (
           <p className="mt-3 text-sm text-amber-900" role="status">
             {offCurrentPlan.length} campaign{offCurrentPlan.length === 1 ? ' is' : 's are'} still marked {offCurrentPlan.map((c) => c.status).join(', ')}{' '}
-            on an older version. Work on them is refused until they are suspended.
+            on an older version whose knowledge differs. Work on them is refused until they are suspended or continued.
             <button type="button" className="btn btn-ghost ml-3 text-xs" disabled={!live || busy} onClick={() => void suspendDrifted()}>
               Suspend them now
             </button>
+          </p>
+        ) : null}
+        {planStatus?.approvedRevisionDrift && planStatus.approvedRevisionDrift.length > 0 ? (
+          <p className="mt-3 text-sm text-sky-950" role="status">
+            Approved and not in the locked plan yet: {planStatus.approvedRevisionDrift.map((drift) => drift.key).join(', ')}.
+            Agents still build the locked revision. Lock the next version when this change should reach execution.
           </p>
         ) : null}
       </section>
@@ -300,7 +316,7 @@ export function PlanVersionsPage() {
                 <p className="text-sm text-[var(--muted)]">
                   {lockPreview.currentPlanVersion === 0
                     ? `Ready to lock ${lockPreview.items.length} item${lockPreview.items.length === 1 ? '' : 's'} as plan version 1.`
-                    : 'No changes since the last lock. Locking now would make an identical version.'}
+                    : 'No knowledge changes since the last lock. Locking again keeps the same revisions, and running work stays in place.'}
                 </p>
               )}
 
@@ -382,15 +398,158 @@ export function PlanVersionsPage() {
         </Panel>
       </div>
 
+      {live && tenantId && project ? (
+        <LockOutcome tenantId={tenantId} projectId={project.id} knowledge={knowledge} busy={busy} run={run} onDone={() => void Promise.all([load(), refresh()])} />
+      ) : null}
+
       <ConfirmDialog
         open={confirmLock}
         title={`Lock plan version ${lockPreview?.nextPlanVersion ?? '?'}?`}
-        body={`This freezes the ${lockPreview?.items?.length ?? 0} approved item${lockPreview?.items?.length === 1 ? '' : 's'} listed above as plan version ${lockPreview?.nextPlanVersion ?? '?'}. Any campaign still running on an older version is suspended, and agents are stopped from leasing, submitting or integrating work on it. This does not start a campaign — do that separately on the Coordination page.`}
+        body={
+          (drift?.addedKeys.length ?? 0) + (drift?.changedKeys.length ?? 0) + (drift?.removedKeys.length ?? 0) > 0
+            ? `This freezes the ${lockPreview?.items?.length ?? 0} approved item${lockPreview?.items?.length === 1 ? '' : 's'} as plan version ${lockPreview?.nextPlanVersion ?? '?'}. Work outside the change continues on a new campaign. Work the change reaches stays stopped until you decide below. Agents are not asked to redesign the revisions that did not change.`
+            : `This records plan version ${lockPreview?.nextPlanVersion ?? '?'} with the same approved revisions. Running work stays in place.`
+        }
         confirmLabel="Lock version"
         busy={busy}
         onCancel={() => setConfirmLock(false)}
         onConfirm={lockVersion}
       />
     </div>
+  );
+}
+
+const REBASE_ACTIONS: { kind: string; label: string; reason: string }[] = [
+  { kind: 'ContinueUnchanged', label: 'Continue unchanged', reason: 'The owner checked this package. Its revisions are still the ones it should implement.' },
+  { kind: 'ContinueAfterContextRefresh', label: 'Continue after context refresh', reason: 'Continue once a new context package is assembled for this work.' },
+  { kind: 'Replan', label: 'Replan', reason: 'This package needs a new plan before it runs.' },
+  { kind: 'Block', label: 'Keep stopped', reason: 'Keep this package stopped.' },
+  { kind: 'Cancel', label: 'Cancel', reason: 'Cancel this package.' },
+  { kind: 'Supersede', label: 'Supersede', reason: 'Replace this package with a successor on the current plan.' },
+];
+
+function LockOutcome({
+  tenantId,
+  projectId,
+  knowledge,
+  busy,
+  run,
+  onDone,
+}: {
+  tenantId: string;
+  projectId: string;
+  knowledge: { id: string; key: string }[];
+  busy: boolean;
+  run: <T>(action: () => Promise<T>) => Promise<T | undefined>;
+  onDone: () => void;
+}) {
+  const [report, setReport] = useState<ImpactReport | null>(null);
+  const [decisions, setDecisions] = useState<RebaseDecision[]>([]);
+  const [stopped, setStopped] = useState<WorkPackageStatus[]>([]);
+
+  const load = useCallback(async () => {
+    const base = `/tenants/${tenantId}/projects/${projectId}`;
+    try {
+      const reports = await apiFetch<ImpactReport[]>(`${base}/impact-reports`);
+      const newest = (Array.isArray(reports) ? reports : [])
+        .slice()
+        .sort((left, right) => right.analyzedAt.localeCompare(left.analyzedAt))[0] ?? null;
+      setReport(newest);
+      if (!newest) {
+        setDecisions([]);
+        setStopped([]);
+        return;
+      }
+      const [decisionList, status] = await Promise.all([
+        apiFetch<RebaseDecision[]>(`${base}/impact-reports/${newest.id}/rebase-decisions`),
+        apiFetch<PlanStatus>(`${base}/coordination/plan-status`),
+      ]);
+      setDecisions(Array.isArray(decisionList) ? decisionList : []);
+      const suspended = (status.campaigns ?? []).filter((campaign) => campaign.status === 'Suspended');
+      const packages = (await Promise.all(suspended.map((campaign) =>
+        apiFetch<WorkPackageStatus[]>(`${base}/coordination/campaigns/${campaign.id}/packages`).catch(() => [] as WorkPackageStatus[])))).flat();
+      const open = new Set(['Proposed', 'Available', 'Leased', 'Submitted']);
+      setStopped(packages.filter((pkg) => open.has(pkg.status)));
+    } catch {
+      setReport(null);
+      setDecisions([]);
+      setStopped([]);
+    }
+  }, [tenantId, projectId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const keyOf = useMemo(() => new Map(knowledge.map((item) => [item.id, item.key])), [knowledge]);
+  const continued = decisions.filter((decision) => decision.continuationWorkPackageId);
+
+  async function decide(workPackageId: string, kind: string, reason: string) {
+    if (!report) return;
+    const saved = await run(() => apiFetch(`/tenants/${tenantId}/projects/${projectId}/impact-reports/${report.id}/rebase-decisions`, {
+      method: 'POST',
+      body: JSON.stringify({ workPackageId, kind, reason }),
+    }));
+    if (saved !== undefined) {
+      await load();
+      onDone();
+    }
+  }
+
+  return (
+    <Panel title="What the last lock did to running work" subtitle="Continued work is already on the new plan. Stopped work waits for a decision here.">
+      {!report ? (
+        <EmptyState label="No impact report yet. A lock that changes knowledge writes one." />
+      ) : (
+        <div className="space-y-4 p-5">
+          {report.findings.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">The last report found nothing that needs a new decision.</p>
+          ) : (
+            <ul className="space-y-1 text-sm">
+              {report.findings.map((finding) => (
+                <li key={`${finding.position}-${finding.itemId}`}>
+                  <span className="font-mono text-xs">{keyOf.get(finding.itemId) ?? shortId(finding.itemId)}</span>
+                  {' · '}
+                  {finding.disposition}
+                  {finding.relationPath ? <span className="text-[var(--muted)]"> · {finding.relationPath}</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {continued.length > 0 ? (
+            <p className="text-sm text-teal-900">
+              {continued.length} package{continued.length === 1 ? '' : 's'} continued onto the new plan. The agent takes a new lease on the continuation. The revisions are the same.
+            </p>
+          ) : null}
+          {stopped.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">No stopped package is waiting for a decision.</p>
+          ) : (
+            <ul className="space-y-3">
+              {stopped.map((pkg) => (
+                <li key={pkg.id} className="rounded-lg border border-[var(--line)] px-3 py-3">
+                  <p className="text-sm">
+                    <span className="font-mono text-xs text-[var(--muted)]">{pkg.key}</span> {pkg.objective}
+                  </p>
+                  {pkg.blockedReason ? <p className="mt-1 text-xs text-amber-900">{pkg.blockedReason}</p> : null}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {REBASE_ACTIONS.map((action) => (
+                      <button
+                        key={action.kind}
+                        type="button"
+                        className="btn btn-ghost text-xs"
+                        disabled={busy}
+                        onClick={() => void decide(pkg.id, action.kind, action.reason)}
+                      >
+                        {action.label}
+                      </button>
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </Panel>
   );
 }

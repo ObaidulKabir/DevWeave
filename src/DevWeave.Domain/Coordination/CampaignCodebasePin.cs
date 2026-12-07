@@ -41,6 +41,18 @@ public sealed class CampaignCodebasePin
         PinnedAt = pinnedAt;
     }
 
+    public CampaignCodebasePin CopyOnto(CampaignId campaignId) =>
+        new(
+            campaignId,
+            TargetId,
+            TenantId,
+            ProjectId,
+            Provider,
+            RepositoryId,
+            TargetBranch,
+            BaseCommitSha,
+            DateTimeOffset.UtcNow);
+
     public static CampaignCodebasePin Pin(CampaignId campaignId, CodebaseTarget target)
     {
         return new CampaignCodebasePin(

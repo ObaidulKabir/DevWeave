@@ -13,7 +13,7 @@ namespace DevWeave.Application.Tests.Planning;
 public sealed class AuthorizePlanRebaseDecisionTests
 {
     [Fact]
-    public async Task Authorize_continue_creates_continuation_and_resumes_campaign()
+    public async Task Authorize_continue_creates_continuation_on_a_new_campaign()
     {
         var fakes = new Fakes();
         var tenant = Tenant.Create("Rebase Corp");
@@ -39,7 +39,15 @@ public sealed class AuthorizePlanRebaseDecisionTests
         var package = WorkPackage.Create(
             tenant.Id, project.Id, campaign.Id, campaign.BaselineId, "wp-1", "implement cart",
             scopeRevisionIds: [Guid.NewGuid()]);
+        var sibling = WorkPackage.Create(
+            tenant.Id, project.Id, campaign.Id, campaign.BaselineId, "wp-sibling", "unaffected neighbor",
+            scopeRevisionIds: [Guid.NewGuid()]);
         fakes.Coordination.Packages.Add(package);
+        fakes.Coordination.Packages.Add(sibling);
+        var runtimeId = new RuntimeId(Guid.NewGuid());
+        var lease = TaskLease.Acquire(
+            tenant.Id, project.Id, package.Id, runtimeId, "src/app", 9, TimeSpan.FromMinutes(10));
+        fakes.Coordination.Leases.Add(lease);
 
         var report = ImpactAnalysisReport.Create(
             tenant.Id,
@@ -77,9 +85,18 @@ public sealed class AuthorizePlanRebaseDecisionTests
         Assert.True(decision.AllowsCampaignResume);
         Assert.True(decision.RequiresContextRefresh);
         Assert.NotNull(decision.ContinuationWorkPackageId);
-        Assert.Equal(CampaignStatus.Active, campaign.Status);
+        Assert.Equal(CampaignStatus.Suspended, campaign.Status);
         Assert.Equal(WorkPackageStatus.Cancelled, package.Status);
-        Assert.Contains(fakes.Coordination.Packages, p => p.Id == decision.ContinuationWorkPackageId);
+        Assert.Equal(WorkPackageStatus.Proposed, sibling.Status);
+        Assert.Equal(LeaseStatus.Revoked, lease.Status);
+        var moved = Assert.Single(fakes.Coordination.Leases, item => item.Status == LeaseStatus.Active);
+        Assert.Equal(decision.ContinuationWorkPackageId, moved.WorkPackageId);
+        Assert.Equal(runtimeId, moved.RuntimeId);
+        var continuation = Assert.Single(fakes.Coordination.Packages, p => p.Id == decision.ContinuationWorkPackageId);
+        Assert.NotEqual(campaign.Id, continuation.CampaignId);
+        Assert.Equal(baseline.Id.Value, continuation.BaselineId);
+        var continued = Assert.Single(fakes.Coordination.Campaigns, c => c.Id == continuation.CampaignId);
+        Assert.Equal(CampaignStatus.Active, continued.Status);
         Assert.Contains(fakes.Outbox.Events, e => e.EventType == "plan.rebase.authorized");
     }
 
@@ -317,6 +334,7 @@ public sealed class AuthorizePlanRebaseDecisionTests
         public List<ExecutionCampaign> Campaigns { get; } = new();
         public List<WorkPackage> Packages { get; } = new();
         public List<PlanBaseline> Baselines { get; } = new();
+        public List<TaskLease> Leases { get; } = new();
 
         public Task AddWorkPackageAsync(WorkPackage workPackage, CancellationToken ct = default)
         {
@@ -358,11 +376,16 @@ public sealed class AuthorizePlanRebaseDecisionTests
         public Task UpsertCursorAsync(CoordinationCursor cursor, CancellationToken ct = default) => Unsupported();
         public Task<CoordinationCursor?> GetCursorAsync(TenantId tenantId, ChannelId channelId, PrincipalId principalId, CancellationToken ct = default) => Unsupported<CoordinationCursor?>();
         public Task<WorkPackage?> GetWorkPackageByKeyAsync(TenantId tenantId, CampaignId campaignId, string key, CancellationToken ct = default) => Unsupported<WorkPackage?>();
-        public Task AddLeaseAsync(TaskLease lease, CancellationToken ct = default) => Unsupported();
+        public Task AddLeaseAsync(TaskLease lease, CancellationToken ct = default)
+        {
+            Leases.Add(lease);
+            return Task.CompletedTask;
+        }
         public Task<TaskLease?> GetLeaseByIdAsync(TenantId tenantId, LeaseId id, CancellationToken ct = default) => Unsupported<TaskLease?>();
         public Task<TaskLease?> GetActiveLeaseAsync(TenantId tenantId, WorkPackageId workPackageId, string resourceScope, CancellationToken ct = default) => Unsupported<TaskLease?>();
         public Task<TaskLease?> GetOccupyingLeaseAsync(TenantId tenantId, WorkPackageId workPackageId, string resourceScope, CancellationToken ct = default) => Unsupported<TaskLease?>();
-        public Task<List<TaskLease>> ListLeasesByWorkPackageAsync(TenantId tenantId, WorkPackageId workPackageId, CancellationToken ct = default) => Unsupported<List<TaskLease>>();
+        public Task<List<TaskLease>> ListLeasesByWorkPackageAsync(TenantId tenantId, WorkPackageId workPackageId, CancellationToken ct = default) =>
+            Task.FromResult(Leases.Where(lease => lease.TenantId == tenantId && lease.WorkPackageId == workPackageId).ToList());
         public Task<List<TaskLease>> ListActiveLeasesByRuntimeAsync(TenantId tenantId, RuntimeId runtimeId, CancellationToken ct = default) => Unsupported<List<TaskLease>>();
         public Task<List<TaskLease>> ListActiveLeasesByProjectAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct = default) => Unsupported<List<TaskLease>>();
         public Task AddRuntimeAsync(AgentRuntimeInstance runtime, CancellationToken ct = default) => Unsupported();
@@ -385,11 +408,15 @@ public sealed class AuthorizePlanRebaseDecisionTests
         public Task AddKillSwitchAsync(CoordinationKillSwitch killSwitch, CancellationToken ct = default) => Unsupported();
         public Task<bool> IsTargetKilledAsync(TenantId tenantId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default) => Unsupported<bool>();
         public Task<List<ExecutionCampaign>> ListCampaignsByProjectAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct = default) => Unsupported<List<ExecutionCampaign>>();
-        public Task AddCampaignAsync(ExecutionCampaign campaign, CancellationToken ct = default) => Unsupported();
-        public Task AddCampaignPinsAsync(IReadOnlyList<CampaignCodebasePin> pins, CancellationToken ct = default) => Unsupported();
+        public Task AddCampaignAsync(ExecutionCampaign campaign, CancellationToken ct = default)
+        {
+            Campaigns.Add(campaign);
+            return Task.CompletedTask;
+        }
+        public Task AddCampaignPinsAsync(IReadOnlyList<CampaignCodebasePin> pins, CancellationToken ct = default) => Task.CompletedTask;
         public Task<List<CampaignCodebasePin>> ListPinsByCampaignsAsync(
             TenantId tenantId, IReadOnlyCollection<CampaignId> campaignIds, CancellationToken ct = default) =>
-            Unsupported<List<CampaignCodebasePin>>();
+            Task.FromResult(new List<CampaignCodebasePin>());
         public Task<List<WorkPackage>> ListWorkPackagesByCampaignAsync(TenantId tenantId, CampaignId campaignId, CancellationToken ct = default) => Unsupported<List<WorkPackage>>();
         public Task<List<WorkPackage>> ListWorkPackagesByProjectAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct = default) =>
             Task.FromResult(Packages.Where(package => package.TenantId == tenantId && package.ProjectId == projectId).ToList());

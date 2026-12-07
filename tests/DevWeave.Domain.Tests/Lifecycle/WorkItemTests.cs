@@ -463,6 +463,27 @@ public sealed class WorkItemTests
         Assert.Equal(PlannedWorkState.Planned, planned.PlannedState);
     }
 
+    [Fact]
+    public void A_changed_requirement_reopens_verification_and_keeps_the_completion_report()
+    {
+        var builder = PrincipalId.New();
+        var reviewer = PrincipalId.New();
+        var owner = PrincipalId.New();
+        var item = Create();
+        item.Report(ReportedExecutionState.Completed, builder, "done", 1);
+        item.Verify(reviewer, "checked", item.Version);
+        item.Approve(owner, "accepted", item.Version);
+
+        var reopened = item.RequireReverification(owner, "The locked knowledge changed.", item.Version);
+
+        Assert.Equal(ReportedExecutionState.Completed, item.ReportedState);
+        Assert.Equal(WorkVerificationState.Unverified, item.VerificationState);
+        Assert.Equal(WorkApprovalState.Pending, item.ApprovalState);
+        Assert.Null(item.VerifiedBy);
+        Assert.Null(item.ApprovedBy);
+        Assert.Equal(2, reopened.Count);
+    }
+
     private static WorkItem Create() =>
         WorkItem.Create(new TenantId(Guid.NewGuid()), new ProjectId(Guid.NewGuid()),
             "DW-1", "Implement endpoint", "Work item description", null, null, null,

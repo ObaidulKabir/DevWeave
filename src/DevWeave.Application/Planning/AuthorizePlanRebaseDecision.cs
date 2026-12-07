@@ -1,6 +1,7 @@
 using System.Text.Json;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
+using DevWeave.Application.Coordination;
 using DevWeave.Application.Lifecycle;
 using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
@@ -10,8 +11,9 @@ using DevWeave.Domain.Projects;
 namespace DevWeave.Application.Planning;
 
 /// <summary>
-/// Records an Owner/Admin rebase decision for one work package against an impact report, creates a
-/// continuation package when continuation is authorized, then resumes the campaign when allowed.
+/// Records an Owner/Admin rebase decision for one work package against an impact report.
+/// A continuation is a new package on a new campaign at the latest plan version. The old
+/// campaign stays suspended, so other packages on it do not start running again.
 /// </summary>
 public sealed class AuthorizePlanRebaseDecision
 {
@@ -83,26 +85,39 @@ public sealed class AuthorizePlanRebaseDecision
             var latestBaseline = baselines.OrderByDescending(baseline => baseline.CreatedAt).FirstOrDefault()
                 ?? throw new ConflictException("A continuation package requires a locked plan baseline.");
 
+            var campaign = ExecutionCampaign.Create(
+                tenantId,
+                projectId,
+                latestBaseline.Id.Value,
+                $"Continue {package.Key} on plan version {latestBaseline.ExpectedPlanVersion}",
+                "Mediated");
+            campaign.Activate();
+            await _coordination.AddCampaignAsync(campaign, ct);
+
+            var pins = await _coordination.ListPinsByCampaignsAsync(tenantId, [package.CampaignId], ct);
+            var copied = pins
+                .GroupBy(pin => pin.TargetId)
+                .Select(group => group.First().CopyOnto(campaign.Id))
+                .ToArray();
+            if (copied.Length > 0)
+                await _coordination.AddCampaignPinsAsync(copied, ct);
+
             var continuationKey = $"{package.Key}.cont.{decision.Id.Value:N}"[..Math.Min(
                 100,
                 $"{package.Key}.cont.{decision.Id.Value:N}".Length)];
-            var continuation = WorkPackage.CreateContinuation(package, latestBaseline.Id.Value, continuationKey);
+            var continuation = WorkPackage.CreateContinuation(
+                package, latestBaseline.Id.Value, continuationKey, campaign.Id);
             await _coordination.AddWorkPackageAsync(continuation, ct);
             decision.AttachContinuation(continuation.Id);
 
             if (package.IsOpen)
+            {
+                await LeaseHandoff.MoveActiveAsync(_coordination, package, continuation, ct);
                 package.Cancel();
+            }
         }
 
         await _decisions.AddAsync(decision, ct);
-
-        if (decision.AllowsCampaignResume)
-        {
-            var campaign = await _coordination.GetCampaignByIdAsync(tenantId, package.CampaignId, ct)
-                ?? throw new NotFoundException($"Campaign '{package.CampaignId}' was not found.");
-            if (campaign.Status == CampaignStatus.Suspended)
-                campaign.Resume();
-        }
 
         await _outbox.EnqueueAsync(
             new AuthorizedScope(

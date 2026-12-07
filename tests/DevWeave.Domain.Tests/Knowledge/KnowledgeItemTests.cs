@@ -55,7 +55,7 @@ public sealed class KnowledgeItemTests
         Assert.Equal(RepresentationKind.Document, item.RepresentationKind);
 
         Assert.False(typeof(KnowledgeItem).GetProperty(nameof(KnowledgeItem.TypeId))!.CanWrite);
-        Assert.False(typeof(KnowledgeItem).GetProperty(nameof(KnowledgeItem.SchemaVersion))!.CanWrite);
+        Assert.Null(typeof(KnowledgeItem).GetProperty(nameof(KnowledgeItem.SchemaVersion))!.GetSetMethod());
     }
 
     [Fact]
@@ -248,6 +248,22 @@ public sealed class KnowledgeItemTests
         Assert.Equal("2.0", v2.SchemaVersion);
         Assert.Equal(v2.Id, item.CurrentRevisionId);
         Assert.Equal(2, item.CurrentRevisionNumber);
+    }
+
+    [Fact]
+    public void A_deliberate_schema_move_pins_the_item_and_leaves_the_old_revision()
+    {
+        var (tenant, project, actor) = Seed();
+        var item = CreateItem(tenant, project, actor);
+        var first = item.AddRevision("1.0", "{}", actor, "seed", null, null, 0);
+
+        item.AdoptSchema("1.1");
+        var second = item.AddRevision("1.1", "{\"note\":\"moved\"}", actor, "schema migration", null, null, 1);
+
+        Assert.Equal("1.1", item.SchemaVersion);
+        Assert.Equal("1.0", first.SchemaVersion);
+        Assert.Equal("1.1", second.SchemaVersion);
+        Assert.Throws<InvalidOperationException>(() => item.AdoptSchema("1.1"));
     }
 
     [Fact]

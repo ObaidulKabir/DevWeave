@@ -240,7 +240,11 @@ public sealed class McpServer
             "closedloop.evidence_backed_completion stays 0 until a human verifies. Reported completion is not acceptance. " +
             "C2 specifications — propose_spec_* and wait until a human binds them; " +
             "C4 later design — propose_plan_expansion, and propose_relations to connect or correct items that already exist; " +
-            "C5 plan moved — if get_work_status says canProgress false, stop coding, report_workthrough Blocked, release_lease; " +
+            "C5 plan moved — if get_work_status says canProgress false, read continuationWorkPackageId. " +
+            "When it is set, the same revisions continue on that package: request_assignment there and keep going. " +
+            "When it is absent, stop coding, report_workthrough Blocked, and release_lease. " +
+            "If approvedRevisionDrift or revisionDrift is present, a newer approved revision is waiting. " +
+            "Keep implementing the locked revision. There is no MCP tool to add a revision, approve it, or lock a plan version. " +
             "Claimed work comes with its bundle: what to build, its tests, the parts, rules, contracts and data involved, and what is not " +
             "settled. Read its warnings first, build from it, and read it again with get_implementation_bundle instead of guessing. " +
             "When you report Completed, a person checks the work in Studio and either finishes it or sends it back with a reason. " +
@@ -263,7 +267,8 @@ public sealed class McpServer
             "before writing an item: it says what the type is for and not for, gives each field's help and an example, a " +
             "checklist, the relations it usually has, what makes it ready to decide and ready to build, and a worked example. " +
             "The prompts draft_knowledge_item and review_knowledge_item write or check one item from its template. " +
-            "New items use the isLatest schemaVersion; an item keeps the version it was created with, and its revisions use it. " +
+            "New items use the isLatest schemaVersion. An item keeps its type. A person can move it onto a newer active schema of that type; " +
+            "until they do, revisions stay on the schema version the item is pinned to. " +
             "Content may carry optional facets when its schema has them: priority (must, should, could, won't), value (low, " +
             "medium, high), effort (XS to XL), confidence, owner, dueBy (YYYY-MM-DD) and tags; set priority on every requirement. " +
             "list_relation_types and devweave://relations give each code's phrase and inversePhrase (a component satisfies a requirement; the " +
@@ -398,11 +403,11 @@ public sealed class McpServer
         NamedTool("request_assignment", "Acquire an exclusive lease for one disjoint resourceScope. One desktop agent and one device hold it. Another agent or device must choose a different scope or wait. Do not code before this succeeds.",
             new { workPackageId = UuidProp(), resourceScope = StringProp(), expiresAt = StringProp(), idempotencyKey = StringProp() },
             new[] { "workPackageId", "resourceScope", "expiresAt", "idempotencyKey" }),
-        NamedTool("get_plan_status", "Current plan version and every campaign with the plan version it runs on. Call at start-up and whenever a request is refused",
+        NamedTool("get_plan_status", "Current plan version, every campaign, and approvedRevisionDrift when a newer approved revision is not in the lock yet. Call at start-up and whenever a request is refused. A drift entry is not permission to implement the new revision",
             new { }, Array.Empty<string>()),
         NamedTool("list_work_packages", "List a campaign's work packages with status, declared scope and whether each can still progress (and why not)",
             new { campaignId = UuidProp() }, new[] { "campaignId" }),
-        NamedTool("get_work_status", "Check whether one work package can still progress, and the reason if it cannot (for example a newer plan version was locked)",
+        NamedTool("get_work_status", "Check whether one work package can still progress. continuationWorkPackageId is the package to take a lease on when this one was continued. revisionDrift lists a newer approved revision that execution does not follow until a person locks",
             new { workPackageId = UuidProp() }, new[] { "workPackageId" }),
         NamedTool("create_work_package", "Create a work package under a campaign's plan version. Declare what it implements (approved knowledge revisions from that version, work items, specification topics) so plan changes can be traced to it",
             new

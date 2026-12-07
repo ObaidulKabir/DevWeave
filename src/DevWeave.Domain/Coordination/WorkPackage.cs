@@ -161,7 +161,8 @@ public sealed class WorkPackage
     public static WorkPackage CreateContinuation(
         WorkPackage predecessor,
         Guid newBaselineId,
-        string continuationKey)
+        string continuationKey,
+        CampaignId? campaignId = null)
     {
         ArgumentNullException.ThrowIfNull(predecessor);
         if (newBaselineId == Guid.Empty)
@@ -176,7 +177,7 @@ public sealed class WorkPackage
             WorkPackageId.New(),
             predecessor.TenantId,
             predecessor.ProjectId,
-            predecessor.CampaignId,
+            campaignId ?? predecessor.CampaignId,
             newBaselineId,
             continuationKey.Trim(),
             predecessor.Objective,

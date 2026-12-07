@@ -32,7 +32,7 @@ public sealed class KnowledgeItem
     public VerificationState VerificationState { get; private set; }
     public CurrencyState CurrencyState { get; private set; }
     public string TypeId { get; }
-    public string SchemaVersion { get; }
+    public string SchemaVersion { get; private set; }
     public KnowledgeRevisionId? CurrentRevisionId { get; private set; }
     public int CurrentRevisionNumber { get; private set; }
     public PrincipalId CreatedBy { get; }
@@ -127,6 +127,23 @@ public sealed class KnowledgeItem
     public void SetDescription(string? description)
     {
         Description = description?.Trim() ?? string.Empty;
+    }
+
+    /// <summary>
+    /// Pins the item to another active schema version of the same type. Call this only as part of
+    /// appending a revision that was validated against that schema. Earlier revisions keep the schema
+    /// version they were written with.
+    /// </summary>
+    public void AdoptSchema(string schemaVersion)
+    {
+        if (string.IsNullOrWhiteSpace(schemaVersion))
+            throw new ArgumentException("Schema version is required.", nameof(schemaVersion));
+
+        var next = schemaVersion.Trim();
+        if (string.Equals(SchemaVersion, next, StringComparison.Ordinal))
+            throw new InvalidOperationException($"Knowledge item is already on schema version '{SchemaVersion}'.");
+
+        SchemaVersion = next;
     }
 
     /// <summary>

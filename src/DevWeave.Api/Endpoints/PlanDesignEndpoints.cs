@@ -30,6 +30,7 @@ public static class PlanDesignEndpoints
         group.MapGet("/work-proposals", ListWorkProposalsAsync);
         group.MapPost("/work-proposals", ProposeWorkAsync);
         group.MapPost("/work-proposals/{proposalId:guid}/decide", DecideWorkAsync);
+        group.MapGet("/bundle", ReadBundleAsync);
         group.MapGet("/relation-proposals", ListRelationProposalsAsync);
         group.MapPost("/relation-proposals", ProposeRelationsAsync);
         group.MapPost("/relation-proposals/{proposalId:guid}/decide", DecideRelationAsync);
@@ -58,6 +59,18 @@ public static class PlanDesignEndpoints
                 proposal = PlanDesignProjection.WorkProposal(result.Proposal),
                 workItemId = result.Work?.Id.Value,
             }));
+
+    /// <summary>What an agent receives with a work item or a design item, for a person to check. The limit is the agent's, Internal unless given.</summary>
+    private static async Task<IResult> ReadBundleAsync(Guid tenantId, Guid projectId, Guid? workItemId, Guid? knowledgeItemId,
+        Classification? classification, HttpContext http, ImplementationBundles bundles, CancellationToken ct) =>
+        await ExecuteAsync(() =>
+        {
+            var actor = AuthenticatedPrincipal.GetId(http);
+            var limit = classification ?? Classification.Internal;
+            return workItemId is { } work ? bundles.ForWorkAsync(new(tenantId), new(projectId), actor, new(work), limit, ct)
+                : knowledgeItemId is { } item ? bundles.ForItemAsync(new(tenantId), new(projectId), actor, new(item), limit, ct)
+                : throw new ArgumentException("Give workItemId or knowledgeItemId.");
+        }, bundle => Results.Ok(BundleProjection.Project(bundle)));
 
     private static async Task<IResult> ListRelationProposalsAsync(Guid tenantId, Guid projectId, HttpContext http,
         PlanDesignService service, CancellationToken ct) =>

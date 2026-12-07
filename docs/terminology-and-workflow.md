@@ -39,6 +39,7 @@ Rule of thumb: **an agent proposes, a person decides, nothing becomes binding un
 | **Milestone** | A group of work around a delivery outcome. | Group and filter work. |
 | **Work link** | A pin from a work item to the approved revision it delivers. | If the requirement changes, the work is flagged as built on an older revision. |
 | **Work proposal** | An agent's suggestion for a work item against an approved item. | Nothing is claimable until a person creates the work item from it. |
+| **Implementation bundle** | Everything the design says about building one work item, put together from the relations and given to the agent with the work. | Open "What an agent receives" on a work item or a Knowledge item to see whether the design says enough. |
 | **Claim, estimate, heartbeat** | An agent takes a ready item, promises a time window, and reports progress. | The upper bound is a deadline. An overrun escalates, and another agent can take over. |
 | **Reported / verified / approved** | Three separate states: the agent says it is done, a person verifies it, a person approves it. | An agent's Completed is only a claim. |
 
@@ -98,7 +99,7 @@ flowchart TD
 | 5 | Define the work | Planning agent, then Owner | Work | `propose_work_item`, then Create work item | Not claimable until a person creates it. It is pinned to the approved revision |
 | 6 | Decide to lock | Owner | Plan versions | Read the lock preview | The lock is refused while any outline item is unapproved |
 | 7 | Lock a slice | Owner | Plan versions | Lock baseline | Owner or Admin only. Suspends campaigns on the old version |
-| 8 | Build | Execution agents | Work, Coordination | `claim_next_ready_work_item`, `heartbeat_work_item`, `report_work_item`; campaign leases and change sets | A claim is exclusive. Overruns escalate to take-over or to a person |
+| 8 | Build | Execution agents | Work, Coordination | `claim_next_ready_work_item` (comes with its bundle), `heartbeat_work_item`, `report_work_item`; campaign leases and change sets | A claim is exclusive. Overruns escalate to take-over or to a person |
 | 9 | Verify | Owner | Work, Evidence | Review evidence, verify and approve work | An agent's Completed is only a claim |
 | 10 | Change | Owner and agents | Knowledge, Plan versions | New revision, approve, impact analysis, new lock, rebase decisions | Work on the old version stays stopped until the Owner decides |
 

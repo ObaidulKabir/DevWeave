@@ -833,6 +833,9 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         DevWeave.AgentClient.IWorkExecutor Executor() => new ScriptedExecutor(async (work, _, _) =>
         {
             order.Enqueue("start " + work.Key);
+            // Work without a design item comes with a bundle too. It says that the description is all there is.
+            if (work.Bundle?.GetProperty("warnings").GetArrayLength() != 1)
+                return DevWeave.AgentClient.WorkOutcome.Failed("The bundle is missing.");
             await Task.Delay(30);
             order.Enqueue("done " + work.Key);
             return DevWeave.AgentClient.WorkOutcome.Completed($"Finished {work.Key}");

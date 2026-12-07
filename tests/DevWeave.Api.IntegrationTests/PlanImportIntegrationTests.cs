@@ -1466,6 +1466,274 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         Assert.Equal("""{"strength": "needs"}""", dependsOn.Details);
     }
 
+    /// <summary>An item as its template's worked example shows it, so the content is valid for its type.</summary>
+    private static object Example(string @ref, string title, string typeId, Func<string, string>? change = null)
+    {
+        var template = KnowledgeTemplates.Find(typeId)!;
+        return new
+        {
+            @ref,
+            key = $"{@ref.ToUpperInvariant()}-{Guid.NewGuid():N}"[..14],
+            title,
+            typeId,
+            schemaVersion = template.Version,
+            classification = "Internal",
+            representationKind = "StructuredData",
+            content = change is null ? template.Example : change(template.Example),
+            reason = "Design",
+        };
+    }
+
+    /// <summary>
+    /// Publishes a flat plan under a vision, whose one work item is linked to the first item given, and returns the ids of its
+    /// items by title. Nothing is said by where an item sits, so the relations have to say it.
+    /// </summary>
+    private async Task<(string WorkKey, Dictionary<string, Guid> Items)> SeedBuildableAsync(Seed seed, object[] knowledge, object[] relations)
+    {
+        using var planner = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        var refs = knowledge.Select(item => (string)item.GetType().GetProperty("ref")!.GetValue(item)!).ToArray();
+        var workKey = $"W-{Guid.NewGuid():N}"[..12];
+        using var plan = await CallToolAsync(planner, McpUrl(seed), 1, new
+        {
+            name = "propose_initial_plan",
+            arguments = new
+            {
+                idempotencyKey = $"bundle-{Guid.NewGuid():N}",
+                requireEmptyProject = true,
+                knowledge = knowledge.Prepend(Example("root", "Cakes for everyone", "strategy.vision")).ToArray(),
+                outline = refs.Prepend("root").Select((name, index) => new { itemRef = name, parentRef = index == 0 ? null : "root", position = Math.Max(0, index - 1) }).ToArray(),
+                relations,
+                milestones = Array.Empty<object>(),
+                workItems = new[] { new { @ref = "w", key = workKey, title = "Deliver it", description = "Build it.", milestoneRef = (string?)null, priority = "Normal", dependsOnRefs = Array.Empty<string>() } },
+                workLinks = new[] { new { workItemRef = "w", knowledgeRef = refs[0] } },
+            },
+        });
+        await ApproveImportAsync(seed, McpJson.Payload(plan.RootElement).GetProperty("id").GetGuid());
+        using var scope = _factory.Services.CreateScope();
+        return (workKey, await scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>().KnowledgeItems
+            .Where(i => i.ProjectId == seed.Project.Id).ToDictionaryAsync(i => i.Title, i => i.Id.Value));
+    }
+
+    private static JsonElement[] Section(JsonElement bundle, string name) =>
+        bundle.GetProperty("sections").EnumerateArray().Where(section => section.GetProperty("section").GetString() == name)
+            .SelectMany(section => section.GetProperty("items").EnumerateArray()).ToArray();
+
+    private static string[] Titles(JsonElement bundle, string section) =>
+        Section(bundle, section).Select(item => item.GetProperty("title").GetString()!).Order(StringComparer.Ordinal).ToArray();
+
+    [Fact]
+    public async Task Claimed_work_comes_with_everything_the_design_says_about_building_it()
+    {
+        var seed = await SeedAsync(planning: true, execution: true);
+        using var executor = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+        var (workKey, items) = await SeedBuildableAsync(seed,
+            [
+                Example("req", "Order a custom cake", "requirements.functional"),
+                Example("cmp", "Order service", "architecture.component", example => example.Replace("\"responsibility\":\"", "\"responsibility\":\"Books a Slot for every cake. ", StringComparison.Ordinal)),
+                Example("ent", "Cake order", "domain.entity"),
+                Example("tc", "Ordering for a free date", "verification.test-case"),
+                Example("term", "Slot", "domain.term"),
+                Example("unused", "Voucher wallet", "domain.term", example => example.Replace("Slot", "Voucher wallet", StringComparison.Ordinal).Replace("Baking place", "Gift purse", StringComparison.Ordinal)),
+                Example("goal", "Fewer phone orders", "strategy.goal"),
+            ],
+            [
+                new { sourceRef = "cmp", targetRef = "req", relationTypeCode = "satisfies" },
+                new { sourceRef = "cmp", targetRef = "ent", relationTypeCode = "writes", rationale = "It creates the order.", details = new { operations = new[] { "create" } } },
+                new { sourceRef = "tc", targetRef = "req", relationTypeCode = "verifies" },
+                new { sourceRef = "req", targetRef = "goal", relationTypeCode = "contributes_to" },
+            ]);
+
+        using var claimed = await CallToolAsync(executor, url, 2, new { name = "claim_next_ready_work_item", arguments = new { estimateMinMinutes = 5, estimateMaxMinutes = 30 } });
+        var bundle = McpJson.Payload(claimed.RootElement).GetProperty("bundle");
+
+        Assert.Equal(workKey, bundle.GetProperty("workItem").GetProperty("key").GetString());
+        Assert.Empty(bundle.GetProperty("warnings").EnumerateArray());
+        var build = Assert.Single(Section(bundle, "build"));
+        Assert.Equal("Functional requirement", build.GetProperty("type").GetString());
+        Assert.True(build.GetProperty("approved").GetBoolean());
+        Assert.NotEmpty(build.GetProperty("content").GetProperty("acceptanceCriteria").EnumerateArray());
+        // Its fields come in the template's order, not in the order the database happens to keep them.
+        var written = build.GetProperty("content").EnumerateObject().Select(property => property.Name).ToArray();
+        Assert.Equal(KnowledgeTemplates.Find("requirements.functional")!.Fields.Select(field => field.Name).Append("facets").Where(written.Contains), written);
+        Assert.Equal(["Ordering for a free date"], Titles(bundle, "checks"));
+        Assert.Equal(["Order service"], Titles(bundle, "parts"));
+        Assert.Equal(["Slot"], Titles(bundle, "terms"));
+        Assert.Equal(["Cakes for everyone", "Fewer phone orders"], Titles(bundle, "purpose"));
+        Assert.All(Section(bundle, "purpose"), item => Assert.False(item.TryGetProperty("content", out _)));
+        Assert.Equal("Order service writes Cake order. What it does to the data: create. Because: It creates the order.",
+            Assert.Single(Assert.Single(Section(bundle, "data")).GetProperty("connections").EnumerateArray()).GetString());
+        Assert.Equal(JsonValueKind.Array, bundle.GetProperty("technology").ValueKind);
+        Assert.False(bundle.TryGetProperty("withheld", out _));
+
+        // The owner changes the requirement and the service. The work keeps the requirement it was approved for, and the agent is told.
+        async Task ReviseAsync(string title, string typeId)
+        {
+            var template = KnowledgeTemplates.Find(typeId)!;
+            using var revised = await owner.PostAsJsonAsync($"/tenants/{seed.Tenant.Id.Value}/knowledge/{items[title]}/revisions",
+                new AddRevisionRequest(1, template.Version, template.Example, seed.Owner.Id.Value, "Rework", null, null), JsonOptions);
+            Assert.Equal(HttpStatusCode.Created, revised.StatusCode);
+        }
+        await ReviseAsync("Order a custom cake", "requirements.functional");
+        await ReviseAsync("Order service", "architecture.component");
+        using var reread = await CallToolAsync(executor, url, 3, new { name = "get_implementation_bundle", arguments = new { key = workKey } });
+        var later = McpJson.Payload(reread.RootElement);
+        Assert.Equal(1, Assert.Single(Section(later, "build")).GetProperty("revisionNumber").GetInt32());
+        Assert.True(Assert.Single(Section(later, "build")).GetProperty("approved").GetBoolean());
+        Assert.False(Assert.Single(Section(later, "parts")).GetProperty("approved").GetBoolean());
+        var warnings = later.GetProperty("warnings").EnumerateArray().Select(warning => warning.GetString()!).ToArray();
+        Assert.Equal(2, warnings.Length);
+        Assert.Contains(warnings, warning => warning.Contains("This is revision 1", StringComparison.Ordinal));
+        Assert.Contains(warnings, warning => warning.StartsWith("Not approved yet", StringComparison.Ordinal));
+
+        // Any item can be read the same way.
+        using var part = await CallToolAsync(executor, url, 4, new { name = "get_implementation_bundle", arguments = new { knowledgeItemId = items["Order service"] } });
+        Assert.Equal(["Order service"], Titles(McpJson.Payload(part.RootElement), "build"));
+        Assert.Equal(["Order a custom cake"], Titles(McpJson.Payload(part.RootElement), "requirements"));
+        Assert.Equal(["Ordering for a free date"], Titles(McpJson.Payload(part.RootElement), "checks"));
+        await AssertRefusedAsync(executor, url, 5, new { }, -32602, "invalid", "Provide workItemId", "get_implementation_bundle");
+        await AssertRefusedAsync(executor, url, 6, new { knowledgeItemId = Guid.NewGuid() }, -32004, "not-found", "not found", "get_implementation_bundle");
+    }
+
+    [Fact]
+    public async Task A_bundle_leaves_out_what_the_agent_may_not_read_and_a_person_sees_that_it_does()
+    {
+        var seed = await SeedAsync(planning: true, execution: true);
+        using var executor = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var (workKey, items) = await SeedBuildableAsync(seed, [Example("req", "Order a custom cake", "requirements.functional")], []);
+        var root = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}";
+        using var created = await owner.PostAsJsonAsync($"{root}/knowledge",
+            new CreateKnowledgeItemRequest($"TC-{Guid.NewGuid():N}"[..12], "Secret shopper script", Classification.Restricted, RepresentationKind.StructuredData,
+                "verification.test-case", "1.0", seed.Owner.Id.Value), JsonOptions);
+        var secret = (await ReadOkAsync<KnowledgeItemResponse>(created, HttpStatusCode.Created)).Id;
+        using (var connected = await owner.PostAsJsonAsync($"{root}/relationships",
+                   new { sourceItemId = secret, targetItemId = items["Order a custom cake"], relationTypeCode = "verifies" }, JsonOptions))
+            Assert.Equal(HttpStatusCode.Created, connected.StatusCode);
+
+        using var read = await CallToolAsync(executor, McpUrl(seed), 2, new { name = "get_implementation_bundle", arguments = new { key = workKey } });
+        Assert.DoesNotContain("Secret shopper", read.RootElement.GetRawText(), StringComparison.Ordinal);
+        Assert.False(McpJson.Payload(read.RootElement).TryGetProperty("withheld", out _));
+
+        Guid workId;
+        using (var scope = _factory.Services.CreateScope())
+            workId = (await scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>().WorkItems.SingleAsync(w => w.ProjectId == seed.Project.Id)).Id.Value;
+        async Task<JsonElement> AsOwnerAsync(string query)
+        {
+            using var response = await owner.GetAsync($"{root}/plan/bundle?{query}");
+            using var body = await ReadOkAsync<JsonDocument>(response, HttpStatusCode.OK);
+            return body.RootElement.Clone();
+        }
+        var asAgent = await AsOwnerAsync($"workItemId={workId}");
+        Assert.Equal(1, asAgent.GetProperty("withheld").GetInt32());
+        Assert.Empty(Section(asAgent, "checks"));
+        var inFull = await AsOwnerAsync($"workItemId={workId}&classification=Restricted");
+        Assert.Equal(["Secret shopper script"], Titles(inFull, "checks"));
+        // Nobody has written the script yet, and the bundle says so instead of looking complete.
+        Assert.True(Assert.Single(Section(inFull, "checks")).GetProperty("noContentYet").GetBoolean());
+        using var nothing = await owner.GetAsync($"{root}/plan/bundle");
+        Assert.Equal(HttpStatusCode.BadRequest, nothing.StatusCode);
+
+        // An agent that may only do work still gets it, and is told why the design is missing.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            db.RemoveRange(await db.AgentGrants.Where(g => g.AgentId == seed.Executor.Id && g.Capability == AgentCapability.ReadKnowledge).ToListAsync());
+            await db.SaveChangesAsync();
+        }
+        using var claimed = await CallToolAsync(executor, McpUrl(seed), 3, new { name = "claim_next_ready_work_item", arguments = new { estimateMinMinutes = 5, estimateMaxMinutes = 30 } });
+        Assert.True(McpJson.Payload(claimed.RootElement).GetProperty("claimed").GetBoolean());
+        Assert.Contains("ReadKnowledge", McpJson.Payload(claimed.RootElement).GetProperty("bundle").GetProperty("unavailable").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Work_nobody_linked_brings_the_items_it_names_with_what_reviewers_were_told_in_readable_text()
+    {
+        var seed = await SeedAsync(planning: true, execution: true);
+        using var planner = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var executor = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        const string title = "কেক অর্ডার: a baker's view";
+        var (_, items) = await SeedBuildableAsync(seed, [Example("vis", "Cakes online", "strategy.vision"), Example("req", title, "requirements.functional")], []);
+        var root = $"/tenants/{seed.Tenant.Id.Value}";
+
+        async Task<Guid> AskAsync(string text)
+        {
+            using var asked = await owner.PostAsJsonAsync($"{root}/knowledge/{items[title]}/questions", new { text }, JsonOptions);
+            using var body = await ReadOkAsync<JsonDocument>(asked, HttpStatusCode.Created);
+            return body.RootElement.GetProperty("id").GetGuid();
+        }
+        var answered = await AskAsync("Also on Sundays?");
+        await AskAsync("Who bakes it?");
+        using (await CallToolAsync(planner, McpUrl(seed), 2, new { name = "answer_knowledge_question", arguments = new { questionId = answered, answer = "No, the bakery is closed." } })) { }
+
+        string key;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            key = (await db.KnowledgeItems.SingleAsync(i => i.Id == new KnowledgeItemId(items[title]))).Key;
+            // REQ-1 is not named by REQ-12, and the second work item names nothing.
+            db.Add(WorkItem.Create(seed.Tenant.Id, seed.Project.Id, "W-NAMES", "Place an order", $"Governed basis: {key}.", null, null, null, WorkPriority.Normal, seed.Owner.Id));
+            db.Add(WorkItem.Create(seed.Tenant.Id, seed.Project.Id, "W-NOTHING", "Tidy up", $"Not about {key}2, nor about a cake.", null, null, null, WorkPriority.Normal, seed.Owner.Id));
+            await db.SaveChangesAsync();
+        }
+
+        using var read = await CallToolAsync(executor, McpUrl(seed), 3, new { name = "get_implementation_bundle", arguments = new { key = "W-NAMES" } });
+        var bundle = McpJson.Payload(read.RootElement);
+        Assert.Equal([title], Titles(bundle, "build"));
+        var answer = Assert.Single(Assert.Single(Section(bundle, "build")).GetProperty("answers").EnumerateArray());
+        Assert.Equal("Also on Sundays?", answer.GetProperty("question").GetString());
+        Assert.Equal("No, the bakery is closed.", answer.GetProperty("answer").GetString());
+        var warnings = bundle.GetProperty("warnings").EnumerateArray().Select(warning => warning.GetString()!).ToArray();
+        Assert.Contains(warnings, warning => warning.Contains("not linked to a design item", StringComparison.Ordinal));
+        Assert.Contains(warnings, warning => warning.Contains("Who bakes it?", StringComparison.Ordinal));
+
+        // The agent reads the text as it was written, and the long part once, not again beside the result.
+        var result = read.RootElement.GetProperty("result");
+        Assert.Contains(title, result.GetProperty("content")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.False(result.TryGetProperty("sections", out _));
+
+        using var nothing = await CallToolAsync(executor, McpUrl(seed), 4, new { name = "get_implementation_bundle", arguments = new { key = "W-NOTHING" } });
+        Assert.Empty(McpJson.Payload(nothing.RootElement).GetProperty("sections").EnumerateArray());
+        Assert.Contains("No design item", Assert.Single(McpJson.Payload(nothing.RootElement).GetProperty("warnings").EnumerateArray()).GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_bundle_says_what_is_not_settled_and_names_what_did_not_fit()
+    {
+        var seed = await SeedAsync(planning: true, execution: true);
+        using var executor = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        var tests = Enumerable.Range(1, 12).Select(n => Example($"tc{n}", $"Test {n:00}", "verification.test-case",
+            example => example.Replace("\"objective\":\"", $"\"objective\":\"{new string('x', 4000)} ", StringComparison.Ordinal))).ToArray();
+        var (workKey, _) = await SeedBuildableAsync(seed,
+            [
+                Example("req", "Order a custom cake", "requirements.functional"),
+                Example("rule", "Pay before baking", "domain.business-rule"),
+                Example("oq", "Full payment or a deposit?", "governance.open-question", _ =>
+                    """{"question":"Full payment or a deposit?","whyItMatters":"Checkout depends on it.","blocking":true,"status":"open"}"""),
+                .. tests,
+            ],
+            [
+                new { sourceRef = "req", targetRef = "oq", relationTypeCode = "depends_on" },
+                new { sourceRef = "req", targetRef = "rule", relationTypeCode = "conflicts_with" },
+                .. Enumerable.Range(1, 12).Select(n => new { sourceRef = $"tc{n}", targetRef = "req", relationTypeCode = "verifies" }),
+            ]);
+
+        using var read = await CallToolAsync(executor, McpUrl(seed), 2, new { name = "get_implementation_bundle", arguments = new { key = workKey } });
+        var bundle = McpJson.Payload(read.RootElement);
+
+        Assert.Equal(["Full payment or a deposit?", "Pay before baking"], Titles(bundle, "openPoints"));
+        var warnings = bundle.GetProperty("warnings").EnumerateArray().Select(warning => warning.GetString()!).ToArray();
+        Assert.Contains(warnings, warning => warning.Contains("work has to wait for it", StringComparison.Ordinal));
+        Assert.Contains(warnings, warning => warning.Contains("cannot both hold", StringComparison.Ordinal));
+        var given = Section(bundle, "checks");
+        var leftOut = bundle.GetProperty("leftOut").EnumerateArray().ToArray();
+        Assert.Equal(12, given.Length + leftOut.Length);
+        Assert.NotEmpty(leftOut);
+        Assert.InRange(bundle.GetRawText().Length, 20_000, 60_000);
+    }
+
     [Fact]
     public async Task A_reviewer_asks_the_designing_agent_a_question_and_reads_its_answer_before_deciding()
     {

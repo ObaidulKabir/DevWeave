@@ -24,6 +24,14 @@ public sealed record ProjectRelations(
     bool Truncated,
     IReadOnlyList<RelationProposalView> OwnProposals);
 
+/// <summary>
+/// What one reader may read of a project. <see cref="Withheld"/> holds what the person asking may read but the limit they
+/// asked about leaves out; it is empty for an agent.
+/// </summary>
+internal sealed record ReadableProject(
+    IReadOnlyDictionary<KnowledgeItemId, KnowledgeItem> Items,
+    IReadOnlySet<KnowledgeItemId> Withheld);
+
 public sealed partial class PlanDesignService
 {
     public const int MaxRelationsListed = 300;
@@ -57,6 +65,25 @@ public sealed partial class PlanDesignService
         var own = (await plans.ListRelationProposalsAsync(tenant, project, ct))
             .Where(proposal => proposal.ProposedBy == actor && Wanted(proposal.SourceItemId, proposal.TargetItemId, proposal.RelationTypeCode));
         return new ProjectRelations(found.Take(MaxRelationsListed).ToArray(), found.Length > MaxRelationsListed, View(own, visible, all));
+    }
+
+    /// <summary>
+    /// The items the caller may read, up to <paramref name="limit"/> when one is given. A person uses the limit to see what
+    /// an agent with that limit sees.
+    /// </summary>
+    internal async Task<ReadableProject> ReadableAsync(TenantId tenant, ProjectId project, PrincipalId actor, Classification? limit,
+        CancellationToken ct)
+    {
+        var (principal, ceiling) = await AuthorizeAsync(tenant, project, actor, write: false, review: false, ct);
+        if (principal.Type == PrincipalType.Human && await RoleInAsync(tenant, project, actor, ct) is { } role)
+            ceiling = ClassificationAccess.CeilingFor(role);
+        var own = await VisibleItemsAsync(tenant, project, ceiling, ct);
+        if (limit is null || limit >= ceiling)
+            return new ReadableProject(own, new HashSet<KnowledgeItemId>());
+        var limited = await VisibleItemsAsync(tenant, project, limit.Value, ct);
+        return new ReadableProject(limited, principal.Type == PrincipalType.Human
+            ? own.Keys.Where(id => !limited.ContainsKey(id)).ToHashSet()
+            : new HashSet<KnowledgeItemId>());
     }
 
     /// <summary>Every proposed relation between items the person may read, decided or not.</summary>

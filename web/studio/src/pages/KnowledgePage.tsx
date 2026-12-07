@@ -4,6 +4,7 @@ import { AgentPushCallout } from '../components/AgentPushCallout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ContentEditor } from '../components/ContentEditor';
 import { ContentView } from '../components/ContentView';
+import { AgentBundle } from '../components/AgentBundle';
 import { KnowledgeContext } from '../components/KnowledgeContext';
 import { KnowledgeQuestions } from '../components/KnowledgeQuestions';
 import { EmptyState, Panel, Row } from '../components/Panel';
@@ -746,7 +747,10 @@ export function KnowledgePage() {
                 </div>
               </section>
 
-              <KnowledgeContext item={selected} />
+              <div>
+                <KnowledgeContext item={selected} />
+                <AgentBundle key={selected.id} knowledgeItemId={selected.id} />
+              </div>
 
               {current ? (
                 <section className="panel rounded-2xl p-5" aria-labelledby="decision-title">

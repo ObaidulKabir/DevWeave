@@ -76,6 +76,16 @@ public sealed class TransitionWorkItem
             item => [item.Release(actorId, reason, expectedVersion, mayReleaseAny: isPerson)]);
     }
 
+    /// <summary>
+    /// A reviewer returns work that was reported finished, stuck or failed, so that any agent can take it again. What was
+    /// checked or approved no longer counts.
+    /// </summary>
+    public Task<WorkItemChange> SendBackAsync(TenantId tenantId, ProjectId projectId,
+        WorkItemId itemId, PrincipalId actorId, string reason, int expectedVersion,
+        CancellationToken ct = default) =>
+        ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: true, ct,
+            item => item.SendBack(actorId, reason, expectedVersion));
+
     public Task<WorkItemChange> VerifyAsync(TenantId tenantId, ProjectId projectId,
         WorkItemId itemId, PrincipalId actorId, string reason, int expectedVersion,
         CancellationToken ct = default) =>

@@ -47,7 +47,7 @@ export function usePrincipalLabels(): (id?: string | null) => string {
       if (id === principalId) return 'You';
       if (assistantId && id === assistantId) return 'DevWeave assistant';
       const agent = agents.find((entry) => entry.id === id);
-      if (agent) return `${agent.email.split('@')[0]} (agent)`;
+      if (agent) return `${agent.alias?.trim() || agent.email.split('@')[0]} (agent)`;
       const member = members.find((entry) => entry.principalId === id);
       if (member) return `A project ${member.role.toLowerCase()}`;
       return shortId(id);

@@ -103,6 +103,25 @@ public sealed class WorkItemTests
     }
 
     [Fact]
+    public void A_reviewer_sends_finished_work_back_to_the_pool_and_what_was_checked_no_longer_counts()
+    {
+        var reviewer = PrincipalId.New();
+        var item = Create();
+        Assert.Throws<InvalidOperationException>(() => item.SendBack(reviewer, "nothing to send back", item.Version));
+        item.Report(ReportedExecutionState.Completed, PrincipalId.New(), "done", item.Version);
+        item.Verify(PrincipalId.New(), "checked", item.Version);
+
+        var changes = item.SendBack(reviewer, "Sundays are missing", item.Version);
+
+        Assert.Equal(ReportedExecutionState.NotStarted, item.ReportedState);
+        Assert.Equal(WorkVerificationState.Unverified, item.VerificationState);
+        Assert.Equal(WorkApprovalState.Pending, item.ApprovalState);
+        Assert.Null(item.ReportedBy);
+        Assert.Equal("Sundays are missing", changes[^1].Reason);
+        Assert.All(changes, change => Assert.Equal(reviewer, change.ActorId));
+    }
+
+    [Fact]
     public void LFC_005_changed_execution_invalidates_verification_and_approval_with_audit_events()
     {
         var reporter = PrincipalId.New();

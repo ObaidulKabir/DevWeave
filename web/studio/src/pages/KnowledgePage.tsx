@@ -9,11 +9,12 @@ import { KnowledgeContext } from '../components/KnowledgeContext';
 import { KnowledgeQuestions } from '../components/KnowledgeQuestions';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { RevisionDiff } from '../components/RevisionDiff';
-import { StateBadge } from '../components/StateBadge';
+import { StateBadge, StateSentence } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
 import { useSchemaDocument, useTemplates } from '../lib/catalogue';
-import { diffContent, sameContent } from '../lib/content';
+import { describeItem } from '../lib/knowledgeStatus';
+import { diffContent, knowledgeTypeLabel, sameContent } from '../lib/content';
 import { formatWhen } from '../lib/format';
 import { buildForm } from '../lib/schemaForm';
 import { latestPerType, type SchemaChoice } from '../lib/useActiveSchemas';
@@ -87,6 +88,8 @@ export function KnowledgePage() {
     [selectedSchema, templates, selected?.typeId],
   );
   const chosenTemplate = templates.find((template) => template.typeId === form.typeId) ?? null;
+  const selectedTemplate = templates.find((template) => template.typeId === selected?.typeId) ?? null;
+  const typeName = (typeId: string) => templates.find((template) => template.typeId === typeId)?.name ?? knowledgeTypeLabel(typeId);
   const typeGroups = useMemo(() => {
     const groups = new Map<string, { value: string; label: string }[]>();
     for (const schema of schemas) {
@@ -508,7 +511,7 @@ export function KnowledgePage() {
                       {item.description ? (
                         <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--muted)]">{item.description}</p>
                       ) : null}
-                      <p className="mt-0.5 text-[11px] text-[var(--muted)]">{item.typeId}</p>
+                      <p className="mt-0.5 text-[11px] text-[var(--muted)]" title={item.typeId}>{typeName(item.typeId)}</p>
                       {questionCounts.get(item.id)?.open || questionCounts.get(item.id)?.answered ? (
                         <p className="mt-1 text-[11px] font-semibold">
                           {questionCounts.get(item.id)?.open ? (
@@ -613,24 +616,27 @@ export function KnowledgePage() {
               <section className="panel rounded-2xl p-5" aria-labelledby="item-title">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="font-mono text-xs text-[var(--muted)]">{selected.key} · {selected.typeId} v{selected.schemaVersion}</p>
+                    <p className="text-xs text-[var(--muted)]" title={`${selected.typeId} v${selected.schemaVersion}`}>
+                      <span className="font-mono">{selected.key}</span> · {typeName(selected.typeId)}
+                    </p>
                     <h3 id="item-title" className="font-display mt-1 text-xl font-bold leading-snug">{selected.title}</h3>
                   </div>
                   <button type="button" className="btn btn-ghost" onClick={startEdit} disabled={!live || busy}>Edit this item</button>
                 </div>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <StateBadge label="status" value={selected.state} />
-                  <StateBadge label="review" value={selected.reviewState} />
-                  <StateBadge label="verify" value={selected.verificationState} />
+                <div className="mt-2 text-sm">
+                  <StateSentence {...describeItem(selected)} />
                 </div>
-                <section className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3" aria-labelledby="item-details-title">
-                  <h4 id="item-details-title" className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Details</h4>
-                  {selected.description?.trim() ? (
+                {selected.description?.trim() ? (
+                  <section className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3" aria-labelledby="item-details-title">
+                    <h4 id="item-details-title" className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">In short</h4>
                     <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">{selected.description}</p>
-                  ) : (
-                    <p className="mt-2 text-sm italic text-[var(--muted)]">No details yet. Add a description when creating the item so reviewers know the context without opening revision content.</p>
-                  )}
-                </section>
+                  </section>
+                ) : null}
+                {selectedTemplate ? (
+                  <p className="mt-3 text-xs leading-relaxed text-[var(--muted)]">
+                    <span className="font-semibold text-[var(--ink)]">What {/^[aeiou]/i.test(selectedTemplate.name) ? 'an' : 'a'} {selectedTemplate.name.toLowerCase()} is:</span> {selectedTemplate.useFor}
+                  </p>
+                ) : null}
 
                 {revisions.length > 0 ? (
                   <div className="mt-4 flex flex-wrap items-center gap-3 text-xs">

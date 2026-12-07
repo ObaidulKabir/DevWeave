@@ -17,3 +17,8 @@ export function StateBadge({ label, value }: { label?: string; value: string }) 
     </span>
   );
 }
+
+/** A state said in words, coloured by what it means for the reader. */
+export function StateSentence({ text, tone }: { text: string; tone: ReturnType<typeof toneForState> }) {
+  return <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-semibold ${TONE_CLASS[tone]}`}>{text}</span>;
+}

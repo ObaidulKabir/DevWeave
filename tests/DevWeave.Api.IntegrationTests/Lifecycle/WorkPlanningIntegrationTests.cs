@@ -94,6 +94,8 @@ public sealed class WorkPlanningIntegrationTests(IdentityTestFactory factory)
         var verifyBeforeReport = await verifierClient.PostAsJsonAsync(
             $"{route}/work-items/{item.Id}/verify", new ReviewWorkRequest("verify", item.Version), Json);
         Assert.Equal(HttpStatusCode.Conflict, verifyBeforeReport.StatusCode);
+        // A refusal says why, because a person reads it in Studio.
+        Assert.Contains("must be reported completed", await verifyBeforeReport.Content.ReadAsStringAsync(), StringComparison.Ordinal);
 
         var reportResponse = await reporterClient.PostAsJsonAsync(
             $"{route}/work-items/{item.Id}/report",
@@ -133,6 +135,22 @@ public sealed class WorkPlanningIntegrationTests(IdentityTestFactory factory)
         Assert.Equal(WorkApprovalState.Approved, approved.Item.ApprovalState);
         Assert.Equal(WorkVerificationState.Verified, approved.Item.VerificationState);
         Assert.Equal(4, approved.Item.Version);
+        Assert.Equal((reporter.Id.Value, verifier.Id.Value, owner.Id.Value), (approved.Item.ReportedBy, approved.Item.VerifiedBy, approved.Item.ApprovedBy));
+
+        // A reviewer sends the other piece of work back, and it is ready for anyone again.
+        var other = Assert.Single(listed, value => value.Key == "DW-2");
+        var otherReport = await reporterClient.PostAsJsonAsync($"{route}/work-items/{other.Id}/report",
+            new ReportWorkRequest(ReportedExecutionState.Completed, "tests written", other.Version), Json);
+        var otherDone = (await otherReport.Content.ReadFromJsonAsync<WorkItemChangeResponse>(Json))!.Item;
+        var memberSendBack = await reporterClient.PostAsJsonAsync($"{route}/work-items/{other.Id}/send-back",
+            new ReviewWorkRequest("again", otherDone.Version), Json);
+        Assert.Equal(HttpStatusCode.NotFound, memberSendBack.StatusCode);
+        var sentBack = await verifierClient.PostAsJsonAsync($"{route}/work-items/{other.Id}/send-back",
+            new ReviewWorkRequest("the refusal is not tested", otherDone.Version), Json);
+        Assert.Equal(HttpStatusCode.OK, sentBack.StatusCode);
+        var returned = (await sentBack.Content.ReadFromJsonAsync<WorkItemChangeResponse>(Json))!.Item;
+        Assert.Equal(ReportedExecutionState.NotStarted, returned.ReportedState);
+        Assert.Null(returned.ReportedBy);
 
         var transitions = await reporterClient.GetFromJsonAsync<WorkItemTransitionResponse[]>(
             $"{route}/work-items/{item.Id}/transitions", Json);

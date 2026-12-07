@@ -216,6 +216,11 @@ export interface WorkItem {
   version?: number;
   updatedAt?: string;
   claim?: WorkClaim;
+  priority?: string;
+  /** Who reported it last, who checked it, and who approved or refused it. */
+  reportedBy?: string | null;
+  verifiedBy?: string | null;
+  approvedBy?: string | null;
 }
 
 export interface Milestone {

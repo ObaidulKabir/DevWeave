@@ -951,8 +951,12 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
             promised = (await WorkByKeyAsync(seed))[key].EstimatedFinishBy;
             progress.Note = "Harder than expected.";
             progress.RequestMoreTime(120);
-            await Task.Delay(600, ct); // several heartbeats at 100 ms
-            moved = (await WorkByKeyAsync(seed))[key].EstimatedFinishBy;
+            // Until a heartbeat has arrived. How long that takes depends on how busy the machine is, so only give up after long enough.
+            for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < TimeSpan.FromSeconds(60) && (moved is null || moved == promised);)
+            {
+                await Task.Delay(100, ct);
+                moved = (await WorkByKeyAsync(seed))[key].EstimatedFinishBy;
+            }
             return DevWeave.AgentClient.WorkOutcome.Completed("Done, late.");
         }), heartbeat: TimeSpan.FromMilliseconds(100));
 

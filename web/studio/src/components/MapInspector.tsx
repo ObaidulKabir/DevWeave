@@ -4,6 +4,7 @@ import { apiFetch } from '../lib/api';
 import { describeEdge, relationWords, useRelationPhrases, useRelationTypes } from '../lib/catalogue';
 import { humanizeKey, knowledgeTypeLabel } from '../lib/content';
 import { describeDetails } from '../lib/relations';
+import { describeWork } from '../lib/workStatus';
 import type { KnowledgeItem, KnowledgeRevision, Relationship, WorkItem } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { ContentView } from './ContentView';
@@ -262,19 +263,17 @@ function WorkReading({
   work: WorkItem;
   onSelect: (selection: MapSelection) => void;
 }) {
-  const { knowledge, outline } = useWorkspace();
+  const { knowledge, outline, workItems } = useWorkspace();
+  const status = describeWork(work, { items: workItems, nameOf: () => 'An agent' });
   const linked = outline.links
     .filter((link) => link.workItemId === work.id)
     .map((link) => knowledge.find((item) => item.id === link.knowledgeItemId))
     .filter((item): item is KnowledgeItem => Boolean(item));
   return (
     <div className="mt-4 space-y-3 text-sm">
-      <div className="flex flex-wrap gap-2">
-        <StateBadge label="planned" value={work.plannedState} />
-        <StateBadge label="reported" value={work.reportedState} />
-        <StateBadge label="verified" value={work.verificationState} />
-        <StateBadge label="approved" value={work.approvalState} />
-      </div>
+      <p>
+        <strong>{status.short}.</strong> {status.explain}
+      </p>
       <section className="rounded-xl border border-[var(--line)] border-l-4 border-l-amber-600 bg-white px-4 py-3">
         <h4 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Description</h4>
         <p className="mt-2 whitespace-pre-wrap leading-relaxed">
@@ -292,7 +291,7 @@ function WorkReading({
         </section>
       ) : null}
       <p className="text-xs text-[var(--muted)]">
-        <Link className="font-semibold text-[var(--signal)] hover:underline" to="/work">Open the Work page</Link>
+        <Link className="font-semibold text-[var(--signal)] hover:underline" to={`/work?item=${work.id}`}>Open it on the Work page</Link>
       </p>
     </div>
   );

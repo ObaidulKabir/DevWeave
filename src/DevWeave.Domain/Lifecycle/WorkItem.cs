@@ -278,6 +278,18 @@ public sealed class WorkItem
         return Changed(WorkItemTransitionDimension.Reported, previous, ReportedState, actor, reason);
     }
 
+    /// <summary>
+    /// Returns work that was reported finished, stuck or failed to the pool. Reopening it and letting it go belong together:
+    /// the reviewer who sends it back is not the one who builds it.
+    /// </summary>
+    public IReadOnlyList<WorkItemTransition> SendBack(PrincipalId actor, string reason, int expectedVersion)
+    {
+        if (ReportedState is ReportedExecutionState.NotStarted or ReportedExecutionState.InProgress)
+            throw new InvalidOperationException("Only work that was reported finished, stuck or failed can be sent back.");
+        var reopened = Report(ReportedExecutionState.InProgress, actor, reason, expectedVersion);
+        return [.. reopened, Release(actor, reason, Version, mayReleaseAny: true)];
+    }
+
     public WorkItemTransition Verify(PrincipalId actor, string reason, int expectedVersion)
     {
         EnsureVersion(expectedVersion);

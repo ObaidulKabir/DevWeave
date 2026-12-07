@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../../lib/api';
 import { useTemplates } from '../../lib/catalogue';
-import { knowledgeTypeLabel } from '../../lib/content';
 import { formatWhen } from '../../lib/format';
 import type { KnowledgeItem, KnowledgeRevision, WorkItem } from '../../lib/types';
 import { criteriaOf, gistOf } from '../../lib/workBasis';
 import { waitingFor, workHistory, workSteps, type WorkEvent, type WorkStatus, type WorkTransition } from '../../lib/workStatus';
 import { useWorkspace } from '../../workspace/WorkspaceContext';
 import { AgentBundle } from '../AgentBundle';
+import { KnowledgeKindMark } from '../KnowledgeKindMark';
 
 const TONE: Record<WorkStatus['tone'], string> = {
   attention: 'border-amber-300 bg-amber-50 text-amber-950',
@@ -211,9 +211,10 @@ function Basis({ basis, revisionId }: { basis: KnowledgeItem; revisionId: string
   const changed = Boolean(basis.currentRevisionId) && basis.currentRevisionId !== revisionId;
   return (
     <li className="rounded-xl border border-[var(--line)] bg-white px-4 py-3">
-      <Link className="text-sm font-semibold text-[var(--signal)] hover:underline" to={`/knowledge?item=${basis.id}`}>{basis.title}</Link>{' '}
-      <span className="text-xs text-[var(--muted)]">
-        {templates.find((template) => template.typeId === basis.typeId)?.name ?? knowledgeTypeLabel(basis.typeId)}, {basis.key}
+      <Link className="text-sm font-semibold text-[var(--signal)] hover:underline" to={`/knowledge?item=${basis.id}`}>{basis.title}</Link>
+      <span className="mt-1 flex flex-wrap items-center gap-2">
+        <KnowledgeKindMark typeId={basis.typeId} templates={templates} />
+        <span className="font-mono text-xs text-[var(--muted)]">{basis.key}</span>
       </span>
       {gist ? <p className="mt-1 text-sm leading-relaxed">{gist}</p> : null}
       {criteria.length > 0 ? (

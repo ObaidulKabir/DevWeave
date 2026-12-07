@@ -6,6 +6,7 @@ import { ContentEditor } from '../components/ContentEditor';
 import { ContentView } from '../components/ContentView';
 import { AgentBundle } from '../components/AgentBundle';
 import { KnowledgeContext } from '../components/KnowledgeContext';
+import { KnowledgeKindMark } from '../components/KnowledgeKindMark';
 import { KnowledgeQuestions } from '../components/KnowledgeQuestions';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { RevisionDiff } from '../components/RevisionDiff';
@@ -13,6 +14,7 @@ import { StateBadge, StateSentence } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
 import { useSchemaDocument, useTemplates } from '../lib/catalogue';
+import { categoryRank, knowledgeKind } from '../lib/knowledgeKind';
 import { describeItem } from '../lib/knowledgeStatus';
 import { diffContent, knowledgeTypeLabel, sameContent } from '../lib/content';
 import { formatWhen } from '../lib/format';
@@ -118,6 +120,14 @@ export function KnowledgePage() {
     [knowledge],
   );
   const visible = knowledge.filter((item) => matchesFilter(item, filter));
+  const visibleGroups = useMemo(() => {
+    const buckets = new Map<string, KnowledgeItem[]>();
+    for (const item of visible) {
+      const category = knowledgeKind(item.typeId, templates).category;
+      buckets.set(category, [...(buckets.get(category) ?? []), item]);
+    }
+    return [...buckets.entries()].sort(([left], [right]) => categoryRank(left) - categoryRank(right));
+  }, [visible, templates]);
 
   function select(id: string | null) {
     const next = new URLSearchParams(params);
@@ -449,7 +459,7 @@ export function KnowledgePage() {
               <Row
                 key={`${hit.itemId}-${hit.revisionId}`}
                 title={hit.title}
-                subtitle={`${hit.typeId} · ${hit.lifecycle}/${hit.review}/${hit.verification}`}
+                subtitle={`${knowledgeKind(hit.typeId, templates).category} · ${typeName(hit.typeId)} · ${hit.lifecycle}/${hit.review}/${hit.verification}`}
                 onClick={() => {
                   setFilter('all');
                   select(hit.itemId);
@@ -494,39 +504,55 @@ export function KnowledgePage() {
                 }
               />
             ) : (
-              <ul className="max-h-[28rem] divide-y divide-[var(--line)] overflow-auto">
-                {visible.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      aria-current={selected?.id === item.id ? 'true' : undefined}
-                      onClick={() => select(item.id)}
-                      className={`block w-full px-4 py-3 text-left hover:bg-white/80 ${selected?.id === item.id ? 'bg-teal-50/70 shadow-[inset_3px_0_0_var(--signal)]' : ''}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] text-[var(--muted)]">{item.key} · rev {item.currentRevisionNumber}</span>
-                        <StateBadge value={item.state} />
-                      </div>
-                      <p className="mt-1 text-sm font-semibold leading-snug">{item.title}</p>
-                      {item.description ? (
-                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--muted)]">{item.description}</p>
-                      ) : null}
-                      <p className="mt-0.5 text-[11px] text-[var(--muted)]" title={item.typeId}>{typeName(item.typeId)}</p>
-                      {questionCounts.get(item.id)?.open || questionCounts.get(item.id)?.answered ? (
-                        <p className="mt-1 text-[11px] font-semibold">
-                          {questionCounts.get(item.id)?.open ? (
-                            <span className="text-amber-800">{questionCounts.get(item.id)?.open} {questionCounts.get(item.id)?.open === 1 ? 'question' : 'questions'} waiting for the agent</span>
-                          ) : null}
-                          {questionCounts.get(item.id)?.open && questionCounts.get(item.id)?.answered ? <span className="text-[var(--muted)]"> · </span> : null}
-                          {questionCounts.get(item.id)?.answered ? (
-                            <span className="text-teal-800">{questionCounts.get(item.id)?.answered} answered</span>
-                          ) : null}
-                        </p>
-                      ) : null}
-                    </button>
-                  </li>
+              <div className="max-h-[36rem] overflow-auto">
+                {visibleGroups.map(([category, items]) => (
+                  <section key={category} aria-label={category}>
+                    <h4 className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--line)] bg-[var(--paper)] px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink)]">
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: knowledgeKind(items[0].typeId, templates).accent }} aria-hidden="true" />
+                      {category}
+                      <span className="font-normal normal-case tracking-normal text-[var(--muted)]">{items.length}</span>
+                    </h4>
+                    <ul className="divide-y divide-[var(--line)]">
+                      {items.map((item) => {
+                        const kind = knowledgeKind(item.typeId, templates);
+                        return (
+                          <li key={item.id}>
+                            <button
+                              type="button"
+                              aria-current={selected?.id === item.id ? 'true' : undefined}
+                              onClick={() => select(item.id)}
+                              className={`block w-full border-l-4 px-4 py-3 text-left hover:bg-white/80 ${kind.band} ${selected?.id === item.id ? 'bg-teal-50/70' : ''}`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-[11px] text-[var(--muted)]">{item.key} · rev {item.currentRevisionNumber}</span>
+                                <StateBadge value={item.state} />
+                              </div>
+                              <p className="mt-1 text-sm font-semibold leading-snug">{item.title}</p>
+                              {item.description ? (
+                                <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--muted)]">{item.description}</p>
+                              ) : null}
+                              <p className="mt-1.5">
+                                <KnowledgeKindMark typeId={item.typeId} templates={templates} />
+                              </p>
+                              {questionCounts.get(item.id)?.open || questionCounts.get(item.id)?.answered ? (
+                                <p className="mt-1 text-[11px] font-semibold">
+                                  {questionCounts.get(item.id)?.open ? (
+                                    <span className="text-amber-800">{questionCounts.get(item.id)?.open} {questionCounts.get(item.id)?.open === 1 ? 'question' : 'questions'} waiting for the agent</span>
+                                  ) : null}
+                                  {questionCounts.get(item.id)?.open && questionCounts.get(item.id)?.answered ? <span className="text-[var(--muted)]"> · </span> : null}
+                                  {questionCounts.get(item.id)?.answered ? (
+                                    <span className="text-teal-800">{questionCounts.get(item.id)?.answered} answered</span>
+                                  ) : null}
+                                </p>
+                              ) : null}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
                 ))}
-              </ul>
+              </div>
             )}
           </section>
 
@@ -616,9 +642,10 @@ export function KnowledgePage() {
               <section className="panel rounded-2xl p-5" aria-labelledby="item-title">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs text-[var(--muted)]" title={`${selected.typeId} v${selected.schemaVersion}`}>
-                      <span className="font-mono">{selected.key}</span> · {typeName(selected.typeId)}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2" title={`${selected.typeId} v${selected.schemaVersion}`}>
+                      <span className="font-mono text-xs text-[var(--muted)]">{selected.key}</span>
+                      <KnowledgeKindMark typeId={selected.typeId} templates={templates} />
+                    </div>
                     <h3 id="item-title" className="font-display mt-1 text-xl font-bold leading-snug">{selected.title}</h3>
                   </div>
                   <button type="button" className="btn btn-ghost" onClick={startEdit} disabled={!live || busy}>Edit this item</button>

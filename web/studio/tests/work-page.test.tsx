@@ -7,6 +7,7 @@ import type { WorkItem } from '../src/lib/types';
 import { criteriaOf, gistOf } from '../src/lib/workBasis';
 import { describeWork, durationWords, whenWords, workHistory, type WorkTransition } from '../src/lib/workStatus';
 import { ApprovalSettingsPanel } from '../src/components/ApprovalSettingsPanel';
+import { WorkProposalsPanel } from '../src/components/WorkProposalsPanel';
 import { WorkPage } from '../src/pages/WorkPage';
 
 const apiFetch = vi.hoisted(() => vi.fn());
@@ -213,5 +214,77 @@ describe('the Work page', () => {
     fireEvent.click(screen.getByRole('button', { name: /No milestone/ }));
     expect(within(screen.getByRole('navigation', { name: 'Work' })).queryByText('List orders')).toBeNull();
     expect(within(screen.getByRole('article')).getByRole('heading', { name: 'Place an order' })).toBeTruthy();
+  });
+});
+
+describe('work an agent proposed', () => {
+  const refresh = vi.fn(async () => undefined);
+  const proposal = {
+    id: 'p1', knowledgeItemId: 'k1', revisionId: 'r1', key: 'W-9', title: 'Save a favourite',
+    description: 'A customer can save a cake.', dependsOnWorkItemIds: ['w1'] as string[], status: 'Proposed', proposedBy: 'bot',
+  };
+
+  function open(over: Record<string, unknown> = {}, proposals: unknown = [proposal]) {
+    workspace.current = {
+      tenantId: 't1', project: { id: 'proj', name: 'Cakes' }, live: true, busy: false, refresh, workItems: [work()],
+      knowledge: [{ id: 'k1', key: 'K-02', title: 'Place order', currentRevisionId: 'r1', reviewState: 'Reviewed' }],
+      run: async (action: () => Promise<unknown>) => action(),
+      ...over,
+    };
+    apiFetch.mockImplementation((path: string, init?: { method?: string }) => {
+      if (!init?.method && String(path).endsWith('/work-proposals')) return Promise.resolve(proposals);
+      return Promise.resolve({ workItemId: 'new-work' });
+    });
+    render(<WorkProposalsPanel />);
+  }
+
+  beforeEach(() => {
+    refresh.mockClear();
+    apiFetch.mockReset();
+  });
+  afterEach(cleanup);
+
+  it('creates the work a person accepts and rejects the one they refuse', async () => {
+    open();
+    expect(await screen.findByRole('heading', { name: 'Work proposed by agents (1)' })).toBeTruthy();
+    expect(screen.getByText(/Delivers K-02 · Place order · waits for W-01/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Small enough' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create work item' }));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/proj/plan/work-proposals/p1/decide', {
+      method: 'POST', body: JSON.stringify({ accept: true, note: 'Small enough' }),
+    });
+
+    cleanup();
+    refresh.mockClear();
+    open({}, [{ ...proposal, id: 'p2', key: 'W-10', title: 'Show the menu', dependsOnWorkItemIds: [] }]);
+    expect(await screen.findByText(/no dependencies, claimable immediately/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Too big' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/proj/plan/work-proposals/p2/decide', {
+      method: 'POST', body: JSON.stringify({ accept: false, note: 'Too big' }),
+    }));
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('lets a revised requirement be rejected only', async () => {
+    open({ knowledge: [{ id: 'k1', key: 'K-02', title: 'Place order', currentRevisionId: 'r2', reviewState: 'Reviewed' }] });
+    expect(await screen.findByText(/can only be rejected/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Create work item' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith(
+      '/tenants/t1/projects/proj/plan/work-proposals/p1/decide',
+      { method: 'POST', body: JSON.stringify({ accept: false, note: null }) },
+    ));
+  });
+
+  it('says when the proposals could not be loaded', async () => {
+    workspace.current = {
+      tenantId: 't1', project: { id: 'proj', name: 'Cakes' }, live: true, busy: false, refresh,
+      workItems: [], knowledge: [], run: async (action: () => Promise<unknown>) => action(),
+    };
+    apiFetch.mockRejectedValue(new Error('offline'));
+    render(<WorkProposalsPanel />);
+    expect(await screen.findByRole('alert')).toBeTruthy();
   });
 });

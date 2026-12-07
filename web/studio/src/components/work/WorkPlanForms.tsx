@@ -1,5 +1,7 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { apiFetch } from '../../lib/api';
+import { useTemplates } from '../../lib/catalogue';
+import { knowledgeKind } from '../../lib/knowledgeKind';
 import type { Milestone, WorkItem } from '../../lib/types';
 import { useWorkspace } from '../../workspace/WorkspaceContext';
 import { DesignChangeGate } from '../DesignChangeGate';
@@ -19,10 +21,12 @@ export function WorkPlanForms({ onCreated }: { onCreated: (id: string) => void }
   );
 }
 
-function WorkForm({ onCreated }: { onCreated: (id: string) => void }) {
+export function WorkForm({ onCreated, initialMilestoneId = '' }: { onCreated: (id: string) => void; initialMilestoneId?: string }) {
   const { tenantId, project, live, busy, run, milestones, workItems, knowledge, outline, refresh } = useWorkspace();
+  const templates = useTemplates();
   const [form, setForm] = useState({ key: '', title: '', description: '' });
-  const [milestoneId, setMilestoneId] = useState('');
+  const [milestoneId, setMilestoneId] = useState(initialMilestoneId);
+  useEffect(() => setMilestoneId(initialMilestoneId), [initialMilestoneId]);
   const [dependencyId, setDependencyId] = useState('');
   const [basisId, setBasisId] = useState('');
   // Only a reviewed item that is part of the outline can back work: the same rule the link to its revision enforces.
@@ -30,8 +34,8 @@ function WorkForm({ onCreated }: { onCreated: (id: string) => void }) {
     () =>
       knowledge
         .filter((item) => item.currentRevisionId && item.reviewState === 'Reviewed' && outline.nodes.some((node) => node.itemId === item.id))
-        .map((item) => ({ id: item.id, label: `${item.key} · ${item.title}` })),
-    [knowledge, outline.nodes],
+        .map((item) => ({ id: item.id, label: `${item.key} · ${knowledgeKind(item.typeId, templates).category} · ${item.title}` })),
+    [knowledge, outline.nodes, templates],
   );
   const basis = knowledge.find((item) => item.id === basisId);
 
@@ -123,7 +127,7 @@ function WorkForm({ onCreated }: { onCreated: (id: string) => void }) {
   );
 }
 
-function MilestoneForm() {
+export function MilestoneForm({ onCreated }: { onCreated?: (milestone: Milestone) => void }) {
   const { tenantId, project, live, busy, run, setMilestones } = useWorkspace();
   const [form, setForm] = useState({ key: '', title: '' });
 
@@ -136,6 +140,7 @@ function MilestoneForm() {
     if (!created) return;
     setMilestones((current) => [created, ...current]);
     setForm({ key: '', title: '' });
+    onCreated?.(created);
   }
 
   return (

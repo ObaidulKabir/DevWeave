@@ -184,8 +184,10 @@ describe('foundation surfaces', () => {
   it('shows relation endpoint rules', () => {
     renderPage(<RelationsPage />);
     expect(screen.getAllByText('satisfies').length).toBeGreaterThan(0);
-    expect(screen.getByText('Checkout decision')).toBeTruthy();
-    expect(screen.getByText('Checkout requirement')).toBeTruthy();
+    expect(screen.getAllByText('Checkout decision').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Checkout requirement').length).toBeGreaterThan(0);
+    expect(screen.getByRole('region', { name: 'Knowledge relation board' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Fullscreen' })).toBeTruthy();
   });
 
   it('shows that a newer revision makes an evidence pin stale', () => {

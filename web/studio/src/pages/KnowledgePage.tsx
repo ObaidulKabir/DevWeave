@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -6,6 +6,7 @@ import { ContentEditor } from '../components/ContentEditor';
 import { ContentView } from '../components/ContentView';
 import { AgentBundle } from '../components/AgentBundle';
 import { KnowledgeContext } from '../components/KnowledgeContext';
+import { KnowledgeRelationBoard } from '../components/KnowledgeRelationBoard';
 import { KnowledgeKindMark } from '../components/KnowledgeKindMark';
 import { KnowledgeQuestions } from '../components/KnowledgeQuestions';
 import { EmptyState, Panel, Row } from '../components/Panel';
@@ -65,6 +66,7 @@ export function KnowledgePage() {
   const [editorContent, setEditorContent] = useState('');
   const [editorReason, setEditorReason] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
+  const editorPanel = useRef<HTMLFormElement>(null);
   const [confirmApprove, setConfirmApprove] = useState(false);
   const [confirmReject, setConfirmReject] = useState(false);
   const [reviewComment, setReviewComment] = useState('');
@@ -395,6 +397,12 @@ export function KnowledgePage() {
     setEditorOpen(true);
   }
 
+  // The editor used to open at the bottom of the page, below the fold, so the button looked as if it did nothing.
+  useEffect(() => {
+    if (!editorOpen) return;
+    editorPanel.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [editorOpen, selected?.id]);
+
   async function runSearch(event: FormEvent) {
     event.preventDefault();
     if (!tenantId || !project || !search.trim()) return;
@@ -451,6 +459,13 @@ export function KnowledgePage() {
       </details>
 
       <AgentPushCallout pendingPlanImports={pendingPlanImports} channelMessageCount={postedMessages} />
+
+      <KnowledgeRelationBoard
+        onOpen={(id) => {
+          setFilter('all');
+          select(id);
+        }}
+      />
 
       {hits.length > 0 ? (
         <Panel title="Search results" subtitle="Only results you are allowed to see.">
@@ -694,6 +709,27 @@ export function KnowledgePage() {
                 ) : null}
               </section>
 
+              {editorOpen ? (
+                <form ref={editorPanel} onSubmit={saveRevision} className="panel scroll-mt-6 space-y-4 rounded-2xl p-5" aria-labelledby="editor-title">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 id="editor-title" className="font-display text-base font-bold">New revision of {selected.key}</h3>
+                      <p className="mt-1 text-xs text-[var(--muted)]">Saving keeps the old revision and sends this one back for review.</p>
+                    </div>
+                    <button type="button" className="text-xs font-semibold text-[var(--muted)] hover:underline" onClick={() => setEditorOpen(false)}>Cancel</button>
+                  </div>
+                  <ContentEditor typeId={selected.typeId} schemaVersion={selected.schemaVersion} value={editorContent} onChange={setEditorContent} />
+                  <label className="block space-y-1 text-xs font-semibold" htmlFor="revision-reason">
+                    <span>What changed and why</span>
+                    <input id="revision-reason" required className="field font-normal" placeholder="e.g. Clarified the empty-title rule" value={editorReason} onChange={(e) => setEditorReason(e.target.value)} />
+                  </label>
+                  <button className="btn btn-primary" disabled={!live || busy || !editorReason.trim() || !editorContent.trim() || unchanged}>
+                    Save revision
+                  </button>
+                  {unchanged ? <p className="text-xs text-[var(--muted)]">No changes yet.</p> : null}
+                </form>
+              ) : null}
+
               <section className="panel overflow-hidden rounded-2xl">
                 <div className="flex gap-1 border-b border-[var(--line)] px-3 pt-2" role="tablist" aria-label="Revision views">
                   {([
@@ -843,27 +879,6 @@ export function KnowledgePage() {
               ) : null}
             </>
           )}
-
-          {selected && editorOpen ? (
-            <form onSubmit={saveRevision} className="panel space-y-4 rounded-2xl p-5" aria-labelledby="editor-title">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 id="editor-title" className="font-display text-base font-bold">New revision of {selected.key}</h3>
-                  <p className="mt-1 text-xs text-[var(--muted)]">Saving keeps the old revision and sends this one back for review.</p>
-                </div>
-                <button type="button" className="text-xs font-semibold text-[var(--muted)] hover:underline" onClick={() => setEditorOpen(false)}>Cancel</button>
-              </div>
-              <ContentEditor typeId={selected.typeId} schemaVersion={selected.schemaVersion} value={editorContent} onChange={setEditorContent} />
-              <label className="block space-y-1 text-xs font-semibold" htmlFor="revision-reason">
-                <span>What changed and why</span>
-                <input id="revision-reason" required className="field font-normal" placeholder="e.g. Clarified the empty-title rule" value={editorReason} onChange={(e) => setEditorReason(e.target.value)} />
-              </label>
-              <button className="btn btn-primary" disabled={!live || busy || !editorReason.trim() || !editorContent.trim() || unchanged}>
-                Save revision
-              </button>
-              {unchanged ? <p className="text-xs text-[var(--muted)]">No changes yet.</p> : null}
-            </form>
-          ) : null}
         </div>
       </div>
 

@@ -35,6 +35,10 @@ public sealed record MilestoneTransitionResponse(
     int Version,
     DateTimeOffset RecordedAt);
 
+public sealed record PlaceWorkItemRequest(Guid? MilestoneId, string Reason, int ExpectedVersion);
+
+public sealed record WorkDependencyRequest(Guid DependsOnId);
+
 public sealed record CreateWorkItemRequest(
     string Key,
     string Title,

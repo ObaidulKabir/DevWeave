@@ -93,9 +93,8 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     env:
-      # ghcr.io/<owner>/<repository>/<service>. The workflow token can write a package under this
-      # repository's name. A sibling name such as devweave-workers is a different package, and the
-      # push is denied unless that package was already connected to the repository.
+      # One package, named for this repository. The workflow token can create that package and
+      # add tags to it. A second package, including ghcr.io/obaidulkabir/devweave/api, is refused.
       REGISTRY: ghcr.io/obaidulkabir/devweave
     steps:
       - uses: actions/checkout@v5
@@ -122,8 +121,8 @@ jobs:
         run: |
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           for service in api workers studio; do
-            docker tag "devweave-$service" "$REGISTRY/$service:$DEVWEAVE_VERSION"
-            docker push "$REGISTRY/$service:$DEVWEAVE_VERSION"
+            docker tag "devweave-$service" "$REGISTRY:$service-$DEVWEAVE_VERSION"
+            docker push "$REGISTRY:$service-$DEVWEAVE_VERSION"
           done
 
   # ─── Deploy to Production ────────────────────────────────────────

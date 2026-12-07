@@ -2,7 +2,9 @@ using System.Security.Claims;
 using DevWeave.Api.Security;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Lifecycle;
+using DevWeave.Application.SourceControl;
 using DevWeave.Contracts.Lifecycle.V1;
+using DevWeave.Contracts.SourceControl.V1;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Projects;
@@ -118,7 +120,7 @@ public static class WorkPlanningEndpoints
     }
 
     private static async Task<IResult> ListWorkItemsAsync(Guid tenantId, Guid projectId,
-        HttpContext http, ListWorkItems useCase, CancellationToken ct)
+        HttpContext http, ListWorkItems useCase, PullRequestReader pullRequests, CancellationToken ct)
     {
         if (!TryActor(http.User, tenantId, out var actor))
             return Results.NotFound();
@@ -126,8 +128,9 @@ public static class WorkPlanningEndpoints
         {
             var items = await useCase.ExecuteAsync(new TenantId(tenantId), new ProjectId(projectId), actor, ct);
             var policy = http.RequestServices.GetRequiredService<WorkClaimPolicy>();
+            var onGitHub = await pullRequests.ReadAsync(new TenantId(tenantId), new ProjectId(projectId), ct);
             return Results.Ok(items.Select(detail => Map(detail.Item,
-                detail.DependsOn.Select(id => id.Value), policy)).ToArray());
+                detail.DependsOn.Select(id => id.Value), policy) with { PullRequests = onGitHub.For(detail.Item.Id).Select(Map).ToArray() }).ToArray());
         }
         catch (NotFoundException) { return Results.NotFound(); }
     }
@@ -251,6 +254,10 @@ public static class WorkPlanningEndpoints
                 claim.FinishFrom, claim.FinishBy, claim.ReclaimCount),
             item.ReportedBy?.Value, item.VerifiedBy?.Value, item.ApprovedBy?.Value);
     }
+
+    private static PullRequestResponse Map(PullRequestView view) =>
+        new(view.Repository, view.Number, view.Title, view.Url, view.Branch, view.State.ToString(), view.Tests.ToString(),
+            view.Failed.Select(check => new FailedTestResponse(check.Name, check.Url)).ToArray(), view.UpdatedAt);
 
     private static WorkItemTransitionResponse Map(WorkItemTransition transition) =>
         new(transition.Id.Value, transition.WorkItemId.Value, transition.Dimension, transition.FromState,

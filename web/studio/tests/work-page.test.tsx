@@ -121,7 +121,7 @@ describe('the Work page', () => {
   const refreshProjects = vi.fn(async () => []);
   function open(workItems: WorkItem[], at = '/work', soloApproval = false) {
     workspace.current = {
-      tenantId: 't1', project: { id: 'p1', name: 'Cakes', soloApproval }, refreshProjects, live: true, busy: false, refresh, workItems,
+      tenantId: 't1', project: { id: 'p1', name: 'Cakes', soloApproval }, refreshProjects, live: true, busy: false, refresh, workItems, setWorkItems: vi.fn(),
       run: async (action: () => Promise<unknown>) => action().catch(() => undefined),
       milestones: [{ id: 'm1', key: 'M1', title: 'First release', state: 'Planned' }],
       members: [{ id: 'x', principalId: 'me', role: 'Owner', status: 'Active' }, { id: 'y', principalId: 'ann', role: 'Admin', status: 'Active' }],

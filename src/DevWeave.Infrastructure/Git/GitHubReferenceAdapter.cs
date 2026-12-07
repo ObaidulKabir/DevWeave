@@ -12,6 +12,8 @@ public sealed partial class GitHubReferenceAdapter : IRepositoryReferenceAdapter
 {
     public string Provider => "github";
 
+    public string Normalize(string repositoryId) => NormalizeRepositoryId(repositoryId);
+
     public Task<RepositoryReference> ResolveAsync(
         string repositoryId,
         string targetBranch,

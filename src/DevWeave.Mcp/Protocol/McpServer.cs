@@ -5,6 +5,7 @@ using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Application.Knowledge;
 using DevWeave.Application.Lifecycle;
 using DevWeave.Application.Planning;
+using DevWeave.Application.SourceControl;
 using DevWeave.Application.Relations;
 using DevWeave.Application.Schema;
 using DevWeave.Application.Specifications;
@@ -42,6 +43,7 @@ public sealed class McpServer
     private readonly KnowledgeQuestionService _knowledgeQuestions;
     private readonly PlanImportService _planImport;
     private readonly ImplementationBundles _bundles;
+    private readonly PullRequestReader _pullRequests;
     private readonly ListWorkItems _listWorkItems;
     private readonly TransitionWorkItem _transitionWorkItem;
     private readonly ClaimNextReadyWorkItem _claimNextReadyWorkItem;
@@ -71,6 +73,7 @@ public sealed class McpServer
         KnowledgeQuestionService knowledgeQuestions,
         PlanImportService planImport,
         ImplementationBundles bundles,
+        PullRequestReader pullRequests,
         ListWorkItems listWorkItems,
         TransitionWorkItem transitionWorkItem,
         ClaimNextReadyWorkItem claimNextReadyWorkItem,
@@ -96,6 +99,7 @@ public sealed class McpServer
         _knowledgeQuestions = knowledgeQuestions;
         _planImport = planImport;
         _bundles = bundles;
+        _pullRequests = pullRequests;
         _listWorkItems = listWorkItems;
         _transitionWorkItem = transitionWorkItem;
         _claimNextReadyWorkItem = claimNextReadyWorkItem;
@@ -246,6 +250,8 @@ public sealed class McpServer
             "When you report Completed, a person checks the work in Studio and either finishes it or sends it back with a reason. " +
             "Work that was sent back is ready again for any agent: the first warning and history say what was wrong, so put that right " +
             "instead of starting over. Say in your report what you built and how you checked it, because that is what the person reads. " +
+            "If the bundle has a pullRequestRule, follow it: the project listens to GitHub, and the person sees the tests of a pull request " +
+            "only if it names the work. The answer to your report says which tests failed there. " +
             "C6 code — one execution agent, one live lease, one disjoint resourceScope, commit in git, never paste source here; " +
             "C7 test and C8 quality — run locally, claim in report_workthrough or report_work_item; you cannot verify or approve, " +
             "and neither can the person who built the work; " +
@@ -613,7 +619,7 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("get_project_metrics", "Read authorized project metrics, including closed-loop verification, traceability, and evidence-backed completion. Each dimension is separate. For an existing build, work.completion_estimate is reported-complete work items divided by all work items, and work.reported_completed_count is that numerator. closedloop.evidence_backed_completion counts only items a human has verified. Reported completion is an estimate and is not verification. Read-only. Requires ReadKnowledge.",
             new { }, Array.Empty<string>()),
-        NamedTool("list_work_items", "List this project's Work items with independent planned, reported, verification, and approval states. Use after Owner Plan import. A newly imported item is Planned / NotStarted / Unverified / Pending even when the git slice already exists; reportedState becomes Completed only after report_work_item done. ReadKnowledge. Verify and approve are not MCP tools — humans do those in Studio, one or two people depending on the project's settings. An item that goes from Completed back to NotStarted was sent back by a person; get_implementation_bundle says why.",
+        NamedTool("list_work_items", "List this project's Work items with independent planned, reported, verification, and approval states. Use after Owner Plan import. A newly imported item is Planned / NotStarted / Unverified / Pending even when the git slice already exists; reportedState becomes Completed only after report_work_item done. ReadKnowledge. Verify and approve are not MCP tools — humans do those in Studio, one or two people depending on the project's settings. An item that goes from Completed back to NotStarted was sent back by a person; get_implementation_bundle says why. If the project is connected to GitHub, pullRequests says which pull requests name the item, whether they are merged, and which of their tests failed.",
             new { }, Array.Empty<string>()),
         NamedTool("report_work_item", "Planning agent claim of Work item progress (reported state). Does not verify or approve. After an existing build is imported, call this once per work item: done when that slice already exists in git, InProgress when it is partial, and omit the call to leave NotStarted. Pass workItemId or key from list_work_items. state: NotStarted, InProgress, Blocked, Completed, Failed; aliases done=Completed and not-done=reopen or leave unfinished. There is no Done value. Legal jumps: NotStarted→InProgress|Blocked|Completed|Failed; InProgress/Blocked→Blocked|Completed|Failed|InProgress; Completed/Failed→InProgress only. Optional expectedVersion (defaults to current). Requires WriteKnowledge, or ExecuteWorkflow for work you hold. Then read work.completion_estimate. Humans still verify and approve in Studio. An agent with only ExecuteWorkflow may report the work it currently holds (claim_next_ready_work_item), not other work.",
             new
@@ -1311,7 +1317,8 @@ public sealed class McpServer
     private async Task<object> ListWorkItemsFromArgsAsync(AuthorizedScope scope, CancellationToken ct)
     {
         var items = await _listWorkItems.ExecuteAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, ct);
-        return new { workItems = items.Select(MapWorkItem).ToArray() };
+        var onGitHub = await _pullRequests.ReadAsync(scope.TenantId, scope.ProjectId!, ct);
+        return new { workItems = items.Select(details => MapWorkItem(details.Item, details.DependsOn, onGitHub.For(details.Item.Id))).ToArray() };
     }
 
     private async Task<object> ReportWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
@@ -1335,7 +1342,10 @@ public sealed class McpServer
 
         var change = await _transitionWorkItem.ReportAsync(
             scope.TenantId, scope.ProjectId!, details.Item.Id, target.Value, scope.ActorId, reason, expectedVersion, ct);
-        return MapWorkChange(change);
+        if (target.Value != ReportedExecutionState.Completed)
+            return MapWorkChange(change);
+        var onGitHub = await _pullRequests.ReadAsync(scope.TenantId, scope.ProjectId!, ct);
+        return MapWorkChange(change.Item, change.DependsOn, change.Transitions, onGitHub.For(change.Item.Id), PullRequestAdvice.AfterFinishing(change.Item, onGitHub));
     }
 
     private async Task<object> ListKnowledgeQuestionsFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
@@ -1637,9 +1647,7 @@ public sealed class McpServer
         raw.Trim().Replace("-", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal)
             .Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant();
 
-    private object MapWorkItem(WorkItemDetails details) => MapWorkItem(details.Item, details.DependsOn);
-
-    private object MapWorkItem(WorkItem item, IReadOnlyList<WorkItemId> dependsOn) => new
+    private object MapWorkItem(WorkItem item, IReadOnlyList<WorkItemId> dependsOn, IReadOnlyList<PullRequestView>? pullRequests = null) => new
     {
         claim = ClaimView(item),
         id = item.Id.Value,
@@ -1656,6 +1664,7 @@ public sealed class McpServer
         approvalState = item.ApprovalState.ToString(),
         version = item.Version,
         dependsOn = dependsOn.Select(d => d.Value).ToArray(),
+        pullRequests = pullRequests is { Count: > 0 } ? pullRequests.Select(PullRequestAdvice.ForAgent).ToArray() : null,
         createdAt = item.CreatedAt,
         updatedAt = item.UpdatedAt,
     };
@@ -1664,9 +1673,10 @@ public sealed class McpServer
         MapWorkChange(change.Item, change.DependsOn, change.Transitions);
 
     private object MapWorkChange(WorkItem item, IReadOnlyList<WorkItemId> dependsOn,
-        IReadOnlyList<WorkItemTransition> transitions) => new
+        IReadOnlyList<WorkItemTransition> transitions, IReadOnlyList<PullRequestView>? pullRequests = null, string? note = null) => new
     {
-        item = MapWorkItem(item, dependsOn),
+        item = MapWorkItem(item, dependsOn, pullRequests),
+        note,
         transitions = transitions.Select(t => new
         {
             id = t.Id.Value,

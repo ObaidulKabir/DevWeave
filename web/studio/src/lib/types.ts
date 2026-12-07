@@ -223,6 +223,30 @@ export interface WorkItem {
   reportedBy?: string | null;
   verifiedBy?: string | null;
   approvedBy?: string | null;
+  /** What GitHub says about it, the one that matters most first. */
+  pullRequests?: PullRequest[];
+}
+
+/** A pull request that names a piece of work, with the tests of its newest commit. */
+export interface PullRequest {
+  repository: string;
+  number: number;
+  title: string;
+  url: string;
+  branch: string;
+  state: 'Open' | 'Draft' | 'Merged' | 'Closed';
+  tests: 'None' | 'Running' | 'Passed' | 'Failed';
+  failed: { name: string; url?: string | null }[];
+  updatedAt: string;
+}
+
+/** A GitHub repository that writes to a project. Path is where, after the server's own address. */
+export interface ConnectedRepository {
+  id: string;
+  repository: string;
+  path: string;
+  connectedAt: string;
+  lastHeardAt?: string | null;
 }
 
 export interface Milestone {

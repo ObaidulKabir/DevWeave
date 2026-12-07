@@ -6,7 +6,9 @@ import { WorkDetail } from '../components/work/WorkDetail';
 import { WorkPlanForms } from '../components/work/WorkPlanForms';
 import { WorkProposalsPanel } from '../components/WorkProposalsPanel';
 import { channelMessageCount } from '../lib/coordination';
+import { describeGitHub } from '../lib/pullRequests';
 import type { WorkItem } from '../lib/types';
+import { useFreshWork } from '../lib/useFreshWork';
 import { usePrincipalLabels } from '../lib/usePrincipalLabels';
 import { describeWork, WORK_GROUPS, type WorkGroup, type WorkStatus } from '../lib/workStatus';
 import { useWorkspace } from '../workspace/WorkspaceContext';
@@ -43,6 +45,7 @@ export function WorkPage() {
   const soloApproval = project?.soloApproval === true;
   const { principalId } = useAuth();
   const nameOf = usePrincipalLabels();
+  const gitHubConnected = useFreshWork();
   const [params, setParams] = useSearchParams();
   const [milestoneId, setMilestoneId] = useState('');
   const detail = useRef<HTMLDivElement>(null);
@@ -84,7 +87,7 @@ export function WorkPage() {
         <summary className="cursor-pointer text-sm font-semibold">How this works</summary>
         <ol className="mt-2 max-w-3xl list-decimal space-y-1 pl-5 text-sm leading-relaxed text-[var(--muted)]">
           <li>Agents take work that is ready by themselves, the most important first, and say how long they need.</li>
-          <li>When an agent says it is finished, a person checks it against what the design asks for.</li>
+          <li>When an agent says it is finished, a person checks it against what the design asks for{gitHubConnected ? ', and against what GitHub says about its tests' : ''}.</li>
           {soloApproval ? (
             <li>In this project the same person may then approve it. Whoever built it can do neither.</li>
           ) : (
@@ -138,7 +141,7 @@ export function WorkPage() {
           <WorkPlanForms onCreated={open} />
         </div>
         <div ref={detail} className="scroll-mt-4">
-          {selected ? <WorkDetail key={selected.item.id} item={selected.item} status={selected.status} nameOf={nameOf} onOpen={open} /> : null}
+          {selected ? <WorkDetail key={selected.item.id} item={selected.item} status={selected.status} nameOf={nameOf} onOpen={open} gitHubConnected={gitHubConnected} /> : null}
         </div>
       </div>
     </div>
@@ -192,6 +195,7 @@ function Rows({ entries, selected, onOpen }: { entries: Entry[]; selected: Entry
     <ul className="pb-2">
       {entries.map((entry) => {
         const on = entry.item.id === selected?.item.id;
+        const gitHub = entry.status.group === 'cancelled' ? null : describeGitHub(entry.item.pullRequests ?? []);
         return (
           <li key={entry.item.id}>
             <button
@@ -203,7 +207,10 @@ function Rows({ entries, selected, onOpen }: { entries: Entry[]; selected: Entry
               <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${DOT[entry.status.tone]}`} />
               <span className="min-w-0">
                 <span className="block text-sm font-semibold">{entry.item.title}</span>
-                <span className="block text-xs text-[var(--muted)]">{entry.status.short}</span>
+                <span className="block text-xs text-[var(--muted)]">
+                  {entry.status.short}
+                  {gitHub?.short ? <span className={gitHub.tone === 'attention' ? 'font-semibold text-amber-800' : undefined}> · {gitHub.short}</span> : null}
+                </span>
               </span>
             </button>
           </li>

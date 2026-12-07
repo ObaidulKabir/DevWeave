@@ -51,7 +51,7 @@ export function ApprovalSettingsPanel() {
           {choice(true, 'One person may do both', 'Whoever checks the work may approve it as well. The history still says who did what. Whoever built it can do neither.')}
           {alone && project?.soloApproval !== true ? (
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              Nobody else in this workspace can approve work yet, so nothing can be finished. Add another Owner or Admin, or let one person do both.
+              Nobody else in this workspace can approve work yet, so nothing can be finished. Choose “One person may do both” to finish it yourself.
             </p>
           ) : null}
         </fieldset>

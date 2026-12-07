@@ -55,7 +55,7 @@ describe('where a piece of work stands, in words', () => {
     const mine = { ...built, verificationState: 'Verified', verifiedBy: 'me' };
     expect(say(mine)).toMatchObject({ next: null });
     expect(say(mine).explain).toBe('You checked it, so someone else has to approve it.');
-    expect(say(mine, { otherReviewers: 0 }).explain).toContain('add another Owner or Admin');
+    expect(say(mine, { otherReviewers: 0 }).explain).toContain('Nobody else in this workspace can do that yet');
     expect(say({ ...built, reportedBy: 'me' }).explain).toContain('You reported it finished');
   });
 

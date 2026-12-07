@@ -136,7 +136,7 @@ function describeFinished(item: WorkItem, { nameOf, me, otherReviewers: others, 
       explain: `${item.approvedBy ? nameOf(item.approvedBy) : 'A reviewer'} did not accept it. The history says why. Send it back so an agent can do it again.`,
     };
   }
-  const nobodyElse = others === 0 ? ' Nobody else in this workspace can do that yet: add another Owner or Admin.' : '';
+  const nobodyElse = others === 0 ? ' Nobody else in this workspace can do that yet.' : '';
   if (item.verificationState === 'Verified') {
     const checker = nameOf(item.verifiedBy);
     if (me && me === item.verifiedBy && me !== item.reportedBy && soloApproval) {

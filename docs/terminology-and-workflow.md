@@ -100,7 +100,7 @@ flowchart TD
 | 6 | Decide to lock | Owner | Plan versions | Read the lock preview | The lock is refused while any outline item is unapproved |
 | 7 | Lock a slice | Owner | Plan versions | Lock baseline | Owner or Admin only. Suspends campaigns on the old version |
 | 8 | Build | Execution agents | Work, Coordination | `claim_next_ready_work_item` (comes with its bundle), `heartbeat_work_item`, `report_work_item`; campaign leases and change sets | A claim is exclusive. Overruns escalate to take-over or to a person |
-| 9 | Verify | Owner, then a second reviewer | Work, Evidence | Under "Needs a person": check finished work or send it back, then someone else approves it | An agent's Completed is only a claim, and whoever built or checked the work cannot approve it |
+| 9 | Verify | Owner, then a second reviewer | Work, Evidence | Under "Needs a person": check finished work or send it back, then someone else approves it | An agent's Completed is only a claim, and whoever built or checked the work cannot approve it. An Owner can let one person check and approve in a project's settings |
 | 10 | Change | Owner and agents | Knowledge, Plan versions | New revision, approve, impact analysis, new lock, rebase decisions | Work on the old version stays stopped until the Owner decides |
 
 ### A claim, in detail

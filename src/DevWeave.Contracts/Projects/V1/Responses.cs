@@ -16,7 +16,8 @@ public sealed record ProjectResponse(
     DateTimeOffset? ArchivedAt,
     DateTimeOffset? RestoredAt,
     DateTimeOffset? DeletedAt,
-    bool IsDeleted);
+    bool IsDeleted,
+    bool SoloApproval = false);
 
 public sealed record ProjectReferenceResponse(
     Guid Id,

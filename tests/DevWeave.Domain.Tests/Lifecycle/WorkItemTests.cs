@@ -103,6 +103,23 @@ public sealed class WorkItemTests
     }
 
     [Fact]
+    public void Where_the_project_allows_it_the_one_who_checked_may_approve_but_the_one_who_built_it_never()
+    {
+        var builder = PrincipalId.New();
+        var reviewer = PrincipalId.New();
+        var item = Create();
+        item.Report(ReportedExecutionState.Completed, builder, "done", item.Version);
+        item.Verify(reviewer, "checked", item.Version);
+
+        Assert.Contains("settings", Assert.Throws<InvalidOperationException>(() => item.Approve(reviewer, "fine", item.Version)).Message);
+        Assert.Throws<InvalidOperationException>(() => item.Approve(builder, "fine", item.Version, verifierMayApprove: true));
+
+        item.Approve(reviewer, "fine", item.Version, verifierMayApprove: true);
+        Assert.Equal(WorkApprovalState.Approved, item.ApprovalState);
+        Assert.Equal(item.VerifiedBy, item.ApprovedBy);
+    }
+
+    [Fact]
     public void A_reviewer_sends_finished_work_back_to_the_pool_and_what_was_checked_no_longer_counts()
     {
         var reviewer = PrincipalId.New();

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DevWeave.Application.Abstractions;
+using DevWeave.Application.Lifecycle;
 using DevWeave.Application.Specifications;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Knowledge;
@@ -33,7 +34,7 @@ public sealed record BundleEntry(
 /// <summary>
 /// Everything recorded about what a piece of work has to build, in one answer. <see cref="LeftOut"/> names what did not
 /// fit; <see cref="Withheld"/> counts what the reader asked about may not see, and is only ever more than zero for a person
-/// looking at what an agent receives.
+/// looking at what an agent receives. <see cref="History"/> is what happened to the work before, as the reader would say it.
 /// </summary>
 public sealed record ImplementationBundle(
     WorkItem? Work,
@@ -41,7 +42,11 @@ public sealed record ImplementationBundle(
     IReadOnlyList<KnowledgeItem> LeftOut,
     IReadOnlyList<string> Technology,
     IReadOnlyList<string> Warnings,
-    int Withheld);
+    int Withheld,
+    IReadOnlyList<BundleEvent> History);
+
+/// <summary>Something that happened to the work: who did it ("You", "A person" or "Another agent"), what, and what they wrote.</summary>
+public sealed record BundleEvent(string Who, string What, string? Reason, DateTimeOffset At);
 
 /// <summary>
 /// Puts together what an agent needs to build a work item without asking: the design item the work is linked to, at the
@@ -55,6 +60,7 @@ public sealed class ImplementationBundles(
     IRelationshipRepository relationships,
     IWorkPlanningRepository work,
     IKnowledgeQuestionRepository questions,
+    IPrincipalRepository principals,
     SpecificationService specifications,
     IContentInspector inspector)
 {
@@ -64,6 +70,7 @@ public sealed class ImplementationBundles(
     public const int MaxItemChars = 5_000;
     public const int MaxMentions = 60;
     private const int MaxAnswers = 10;
+    private const int MaxHistory = 20;
 
     public async Task<ImplementationBundle> ForWorkAsync(TenantId tenant, ProjectId project, PrincipalId actor, WorkItemId workItemId,
         Classification? limit = null, CancellationToken ct = default)
@@ -71,6 +78,7 @@ public sealed class ImplementationBundles(
         var readable = await planning.ReadableAsync(tenant, project, actor, limit, ct);
         var item = await work.GetWorkItemAsync(tenant, project, workItemId, ct)
             ?? throw new NotFoundException("Work item was not found in this project.");
+        var (history, earlier) = await HistoryAsync(tenant, project, actor, workItemId, ct);
         var links = (await plans.ListLinksAsync(tenant, project, ct)).Where(link => link.WorkItemId == workItemId).ToArray();
         var pinned = links.Where(link => readable.Items.ContainsKey(link.KnowledgeItemId))
             .GroupBy(link => link.KnowledgeItemId)
@@ -82,11 +90,11 @@ public sealed class ImplementationBundles(
             .OrderBy(candidate => candidate.Key, StringComparer.Ordinal)
             .ToArray();
         if (pinned.Count > 0)
-            return await BuildAsync(tenant, project, actor, item, pinned, named, [], readable, ct);
+            return await BuildAsync(tenant, project, actor, item, pinned, named, earlier, history, readable, ct);
         var subjects = named.ToDictionary(candidate => candidate.Id, candidate => candidate.CurrentRevisionId);
-        return await BuildAsync(tenant, project, actor, item, subjects, [], named.Length == 0 ? [] :
-            [$"This work is not linked to a design item you can read. {string.Join(", ", named.Select(candidate => candidate.Key))} is here because the work names it, " +
-             "so this is the newest version, and nobody approved the work for it. Ask a person if it is not what you expect."], readable, ct);
+        return await BuildAsync(tenant, project, actor, item, subjects, [], named.Length == 0 ? earlier :
+            [.. earlier, $"This work is not linked to a design item you can read. {string.Join(", ", named.Select(candidate => candidate.Key))} is here because the work names it, " +
+             "so this is the newest version, and nobody approved the work for it. Ask a person if it is not what you expect."], history, readable, ct);
     }
 
     public async Task<ImplementationBundle> ForItemAsync(TenantId tenant, ProjectId project, PrincipalId actor, KnowledgeItemId itemId,
@@ -96,12 +104,12 @@ public sealed class ImplementationBundles(
         if (!readable.Items.TryGetValue(itemId, out var item))
             throw new NotFoundException("Knowledge item was not found in this project.");
         var subject = new Dictionary<KnowledgeItemId, KnowledgeRevisionId?> { [itemId] = item.CurrentRevisionId };
-        return await BuildAsync(tenant, project, actor, null, subject, [], [], readable, ct);
+        return await BuildAsync(tenant, project, actor, null, subject, [], [], [], readable, ct);
     }
 
     private async Task<ImplementationBundle> BuildAsync(TenantId tenant, ProjectId project, PrincipalId actor, WorkItem? workItem,
         Dictionary<KnowledgeItemId, KnowledgeRevisionId?> subjects, IReadOnlyList<KnowledgeItem> named, IEnumerable<string> notes,
-        ReadableProject readable, CancellationToken ct)
+        IReadOnlyList<BundleEvent> history, ReadableProject readable, CancellationToken ct)
     {
         var edges = (await relationships.ListByProjectAsync(tenant, project, ct)).Where(edge => edge.Status == RelationshipStatus.Active).ToArray();
         var parents = (await plans.ListNodesAsync(tenant, project, ct)).ToDictionary(node => node.ItemId, node => node.ParentItemId);
@@ -176,7 +184,36 @@ public sealed class ImplementationBundles(
             leftOut,
             await TechnologyAsync(tenant, project, actor, ct),
             warnings,
-            withheld);
+            withheld,
+            history);
+    }
+
+    /// <summary>
+    /// What happened to the work before, and what that means for whoever has it now. Work that was sent back or left
+    /// unfinished is not new: something probably exists, and somebody said what was wrong with it.
+    /// </summary>
+    private async Task<(IReadOnlyList<BundleEvent> Told, IReadOnlyList<string> Warnings)> HistoryAsync(TenantId tenant, ProjectId project,
+        PrincipalId reader, WorkItemId workItemId, CancellationToken ct)
+    {
+        var events = WorkHistory.Tell(await work.ListTransitionsAsync(tenant, project, workItemId, ct));
+        var people = new HashSet<PrincipalId>();
+        foreach (var actor in events.Select(entry => entry.Actor).Distinct())
+        {
+            if ((await principals.GetByIdAsync(tenant, actor, ct))?.Type == PrincipalType.Human)
+                people.Add(actor);
+        }
+        string Who(PrincipalId actor) => actor == reader ? "You" : people.Contains(actor) ? "A person" : "Another agent";
+
+        var warnings = new List<string>();
+        var sinceFinished = events.Reverse().TakeWhile(entry => entry.Kind != WorkEventKind.Finished).Reverse().ToArray();
+        if (sinceFinished.LastOrDefault(entry => entry.Kind == WorkEventKind.SentBack) is { } sentBack)
+            warnings.Add($"This work was done before, and {(sentBack.Actor == reader ? "you" : "a person")} sent it back: \"{sentBack.Reason}\" " +
+                         "Put that right. Do not start over: look in the repository for what is there.");
+        else if (sinceFinished.LastOrDefault(entry => entry.Actor != reader &&
+                     entry.Kind is WorkEventKind.GivenBack or WorkEventKind.Stuck or WorkEventKind.Failed or WorkEventKind.Started or WorkEventKind.Progress) is { } left)
+            warnings.Add($"Somebody worked on this before and did not finish it. The last thing written: \"{left.Reason ?? "nothing"}\" " +
+                         "Read history, and look in the repository for what is there.");
+        return (events.TakeLast(MaxHistory).Select(entry => new BundleEvent(Who(entry.Actor), entry.What, entry.Reason, entry.At)).ToArray(), warnings);
     }
 
     /// <summary>

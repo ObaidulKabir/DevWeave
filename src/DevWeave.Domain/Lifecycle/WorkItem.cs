@@ -307,14 +307,18 @@ public sealed class WorkItem
         return Changed(WorkItemTransitionDimension.Verification, previous, VerificationState, actor, reason);
     }
 
-    public WorkItemTransition Approve(PrincipalId actor, string reason, int expectedVersion)
+    /// <param name="verifierMayApprove">The project allows whoever checked the work to approve it too. Whoever built it never may.</param>
+    public WorkItemTransition Approve(PrincipalId actor, string reason, int expectedVersion, bool verifierMayApprove = false)
     {
         EnsureVersion(expectedVersion);
         EnsureReason(reason);
         if (VerificationState != WorkVerificationState.Verified)
             throw new InvalidOperationException("Work item must be verified before approval.");
-        if (actor == VerifiedBy || actor == ReportedBy)
-            throw new InvalidOperationException("The reporter and verifier cannot approve the same work item.");
+        if (actor == ReportedBy)
+            throw new InvalidOperationException("Whoever built the work cannot approve it.");
+        if (actor == VerifiedBy && !verifierMayApprove)
+            throw new InvalidOperationException(
+                "Whoever checked the work cannot approve it as well. An Owner can allow that in the project's settings.");
         if (ApprovalState != WorkApprovalState.Pending)
             throw new InvalidOperationException($"Work item approval cannot transition from '{ApprovalState}' to Approved.");
 

@@ -152,6 +152,38 @@ public sealed class WorkPlanningIntegrationTests(IdentityTestFactory factory)
         Assert.Equal(ReportedExecutionState.NotStarted, returned.ReportedState);
         Assert.Null(returned.ReportedBy);
 
+        // Alone in a project, an Owner may let the person who checked the work approve it. Nobody else may decide that.
+        async Task<WorkItemResponse> SendAsync(HttpClient who, string action, object body)
+        {
+            using var response = await who.PostAsJsonAsync($"{route}/work-items/{other.Id}/{action}", body, Json);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<WorkItemChangeResponse>(Json))!.Item;
+        }
+        var again = await SendAsync(reporterClient, "report", new ReportWorkRequest(ReportedExecutionState.Completed, "refusal tested", returned.Version));
+        var checkedByOwner = await SendAsync(ownerClient, "verify", new ReviewWorkRequest("read the tests", again.Version));
+        Task<HttpResponseMessage> ApproveAsync() => ownerClient.PostAsJsonAsync($"{route}/work-items/{other.Id}/approve", new ReviewWorkRequest("fine", checkedByOwner.Version), Json);
+        using (var refused = await ApproveAsync())
+        {
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            Assert.Contains("project's settings", await refused.Content.ReadFromJsonAsync<Dictionary<string, string>>(Json) is { } why ? why["error"] : "", StringComparison.Ordinal);
+        }
+        foreach (var notAnOwner in new[] { verifierClient, reporterClient, viewerClient })
+            Assert.Equal(HttpStatusCode.NotFound, (await notAnOwner.PutAsJsonAsync($"{route}/solo-approval", new { allowed = true }, Json)).StatusCode);
+        using (var allowed = await ownerClient.PutAsJsonAsync($"{route}/solo-approval", new { allowed = true }, Json))
+        {
+            Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+            using var body = JsonDocument.Parse(await allowed.Content.ReadAsStringAsync());
+            Assert.True(body.RootElement.GetProperty("soloApproval").GetBoolean());
+        }
+        using (var approvedAlone = await ApproveAsync())
+            Assert.Equal(HttpStatusCode.OK, approvedAlone.StatusCode);
+        using (var auditScope = factory.Services.CreateScope())
+        {
+            var recorded = await auditScope.ServiceProvider.GetRequiredService<DevWeaveDbContext>().AuditLogs
+                .SingleAsync(record => record.Action == "project.solo-approval.changed" && record.ResourceId == project.Id.Value.ToString());
+            Assert.Equal(owner.Id, recorded.ActorId);
+        }
+
         var transitions = await reporterClient.GetFromJsonAsync<WorkItemTransitionResponse[]>(
             $"{route}/work-items/{item.Id}/transitions", Json);
         Assert.NotNull(transitions);

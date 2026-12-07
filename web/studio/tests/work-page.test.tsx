@@ -6,6 +6,7 @@ import { describeItem } from '../src/lib/knowledgeStatus';
 import type { WorkItem } from '../src/lib/types';
 import { criteriaOf, gistOf } from '../src/lib/workBasis';
 import { describeWork, durationWords, whenWords, workHistory, type WorkTransition } from '../src/lib/workStatus';
+import { ApprovalSettingsPanel } from '../src/components/ApprovalSettingsPanel';
 import { WorkPage } from '../src/pages/WorkPage';
 
 const apiFetch = vi.hoisted(() => vi.fn());
@@ -58,6 +59,15 @@ describe('where a piece of work stands, in words', () => {
     expect(say({ ...built, reportedBy: 'me' }).explain).toContain('You reported it finished');
   });
 
+  it('lets the person who checked it approve it where the project allows that, but never the one who built it', () => {
+    const mine = { ...built, verificationState: 'Verified', verifiedBy: 'me' };
+    expect(say(mine)).toMatchObject({ next: null, needsSecondPerson: true });
+    expect(say(mine, { soloApproval: true })).toMatchObject({ next: 'approve' });
+    expect(say({ ...mine, reportedBy: 'me' }, { soloApproval: true })).toMatchObject({ next: null, needsSecondPerson: false });
+    expect(say({ ...mine, approvalState: 'Approved', approvedBy: 'me' }).explain).toBe('Builder (agent) built it. You checked and approved it.');
+    expect(say({ ...mine, verifiedBy: 'ann', approvalState: 'Approved', approvedBy: 'me' }).explain).toBe('Builder (agent) built it. Ann checked it and you approved it.');
+  });
+
   it('says times the way people do', () => {
     const now = new Date('2026-12-07T10:00:00');
     expect(whenWords('2026-12-08T09:00:00', now)).toMatch(/^tomorrow at /);
@@ -108,9 +118,10 @@ describe('where a piece of work stands, in words', () => {
 
 describe('the Work page', () => {
   const refresh = vi.fn(async () => undefined);
-  function open(workItems: WorkItem[], at = '/work') {
+  const refreshProjects = vi.fn(async () => []);
+  function open(workItems: WorkItem[], at = '/work', soloApproval = false) {
     workspace.current = {
-      tenantId: 't1', project: { id: 'p1' }, live: true, busy: false, refresh, workItems,
+      tenantId: 't1', project: { id: 'p1', name: 'Cakes', soloApproval }, refreshProjects, live: true, busy: false, refresh, workItems,
       run: async (action: () => Promise<unknown>) => action().catch(() => undefined),
       milestones: [{ id: 'm1', key: 'M1', title: 'First release', state: 'Planned' }],
       members: [{ id: 'x', principalId: 'me', role: 'Owner', status: 'Active' }, { id: 'y', principalId: 'ann', role: 'Admin', status: 'Active' }],
@@ -164,6 +175,35 @@ describe('the Work page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send it back' }));
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
     expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/p1/work-items/w1/send-back', { method: 'POST', body: JSON.stringify({ reason: 'Sundays are missing', expectedVersion: 3 }) });
+  });
+
+  it('makes checking and approving one decision for somebody who may do both', async () => {
+    apiFetch.mockImplementation((path: string) => Promise.resolve(
+      path.endsWith('/verify') ? { item: { ...built, version: 4 } } : path.endsWith('/approve') ? { item: { ...built, version: 5 } } : [],
+    ));
+    open([built], '/work', true);
+    fireEvent.change(screen.getByLabelText(/What did you look at/), { target: { value: 'Ordered twice' } });
+    fireEvent.click(screen.getByRole('button', { name: 'It is right, approve it' }));
+
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    const sent = apiFetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([path, init]) => [path.split('/').pop(), JSON.parse(init.body)]);
+    expect(sent).toEqual([
+      ['verify', { reason: 'Ordered twice', expectedVersion: 3 }],
+      ['approve', { reason: 'Ordered twice', expectedVersion: 4 }],
+    ]);
+  });
+
+  it('shows the way out to somebody who works alone, and lets an Owner take it', async () => {
+    open([{ ...built, verificationState: 'Verified', verifiedBy: 'me' }]);
+    expect(screen.getByRole('link', { name: 'let one person do both' }).getAttribute('href')).toBe('/settings#approval');
+    cleanup();
+
+    (workspace.current.members as unknown[]).pop();
+    render(<MemoryRouter initialEntries={['/settings#approval']}><ApprovalSettingsPanel /></MemoryRouter>);
+    expect(screen.getByText(/nothing can be finished/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /One person may do both/ }));
+    await waitFor(() => expect(refreshProjects).toHaveBeenCalled());
+    expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/p1/solo-approval', { method: 'PUT', body: JSON.stringify({ allowed: true }) });
   });
 
   it('opens the work a link asks for, and shows one milestone at a time', () => {

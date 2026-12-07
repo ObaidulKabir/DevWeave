@@ -1597,6 +1597,55 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
     }
 
     [Fact]
+    public async Task An_agent_that_takes_work_a_person_sent_back_reads_why()
+    {
+        var seed = await SeedAsync(planning: true, execution: true);
+        using var executor = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        using var planner = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var url = McpUrl(seed);
+        await SeedBuildableAsync(seed, [Example("req", "Order a custom cake", "requirements.functional")], []);
+        async Task<JsonElement> ClaimAsync(HttpClient who, int id)
+        {
+            using var claimed = await CallToolAsync(who, url, id, new { name = "claim_next_ready_work_item", arguments = new { estimateMinMinutes = 5, estimateMaxMinutes = 30 } });
+            return McpJson.Payload(claimed.RootElement).Clone();
+        }
+
+        // The first time there is nothing to tell but the claim itself, and the types are explained once each.
+        var first = await ClaimAsync(executor, 2);
+        Assert.Empty(first.GetProperty("bundle").GetProperty("warnings").EnumerateArray());
+        Assert.Equal("You", Assert.Single(first.GetProperty("bundle").GetProperty("history").EnumerateArray()).GetProperty("who").GetString());
+        Assert.Equal(KnowledgeTemplates.Find("requirements.functional")!.UseFor,
+            first.GetProperty("bundle").GetProperty("types").GetProperty("Functional requirement").GetString());
+
+        var workId = first.GetProperty("workItem").GetProperty("id").GetGuid();
+        using (await CallToolAsync(executor, url, 3, new { name = "report_work_item", arguments = new { workItemId = workId, state = "Completed", reason = "Ordering works; 12 tests pass." } })) { }
+        var route = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/work-items";
+        async Task<int> VersionAsync()
+        {
+            using var listed = await owner.GetAsync(route);
+            using var items = await ReadOkAsync<JsonDocument>(listed, HttpStatusCode.OK);
+            return Assert.Single(items.RootElement.EnumerateArray()).GetProperty("version").GetInt32();
+        }
+        using (var sentBack = await owner.PostAsJsonAsync($"{route}/{workId}/send-back", new { reason = "Sundays can be chosen.", expectedVersion = await VersionAsync() }, JsonOptions))
+            Assert.Equal(HttpStatusCode.OK, sentBack.StatusCode);
+
+        // Another agent takes it. The reason is the first thing it reads, and it learns that something exists already.
+        var second = (await ClaimAsync(planner, 4)).GetProperty("bundle");
+        var warning = Assert.Single(second.GetProperty("warnings").EnumerateArray()).GetString()!;
+        Assert.Contains("a person sent it back: \"Sundays can be chosen.\"", warning, StringComparison.Ordinal);
+        Assert.Equal(["Another agent started on it", "Another agent reported it finished", "A person sent it back", "You started on it"],
+            second.GetProperty("history").EnumerateArray().Select(entry => $"{entry.GetProperty("who").GetString()} {entry.GetProperty("what").GetString()}"));
+
+        // Left unfinished is not the same as sent back, but the next one should know about it too.
+        using (await CallToolAsync(planner, url, 5, new { name = "report_work_item", arguments = new { workItemId = workId, state = "Completed", reason = "Sundays are closed now." } })) { }
+        using (var again = await owner.PostAsJsonAsync($"{route}/{workId}/verify", new { reason = "Tried a Sunday.", expectedVersion = await VersionAsync() }, JsonOptions))
+            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        using var read = await CallToolAsync(executor, url, 6, new { name = "get_implementation_bundle", arguments = new { workItemId = workId } });
+        Assert.Empty(McpJson.Payload(read.RootElement).GetProperty("warnings").EnumerateArray());
+    }
+
+    [Fact]
     public async Task A_bundle_leaves_out_what_the_agent_may_not_read_and_a_person_sees_that_it_does()
     {
         var seed = await SeedAsync(planning: true, execution: true);

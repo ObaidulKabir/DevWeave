@@ -1,5 +1,6 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { ApprovalSettingsPanel } from '../components/ApprovalSettingsPanel';
 import { AssistantSettingsPanel } from '../components/AssistantSettingsPanel';
 import { Panel } from '../components/Panel';
 import { useWorkspace } from '../workspace/WorkspaceContext';
@@ -60,6 +61,8 @@ export function SettingsPage() {
           </button>
         </div>
       </Panel>
+
+      <ApprovalSettingsPanel />
 
       <AssistantSettingsPanel />
 

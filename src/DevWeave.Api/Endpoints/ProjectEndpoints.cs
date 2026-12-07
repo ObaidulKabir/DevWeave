@@ -31,6 +31,7 @@ public static class ProjectEndpoints
         group.MapGet("/projects/{projectId:guid}", GetProjectAsync);
         group.MapPatch("/projects/{projectId:guid}/archive", ArchiveProjectAsync);
         group.MapPatch("/projects/{projectId:guid}/restore", RestoreProjectAsync);
+        group.MapPut("/projects/{projectId:guid}/solo-approval", SetSoloApprovalAsync);
         group.MapDelete("/projects/{projectId:guid}", DeleteProjectAsync);
         group.MapPost("/projects/{projectId:guid}/references", AddProjectReferenceAsync);
         group.MapPost("/projects/{projectId:guid}/members", GrantProjectMembershipAsync);
@@ -117,6 +118,20 @@ public static class ProjectEndpoints
         return project is null
             ? Results.NotFound()
             : Results.Ok(Map(project));
+    }
+
+    private static async Task<IResult> SetSoloApprovalAsync(Guid tenantId, Guid projectId, SetSoloApprovalRequest request,
+        SetSoloApproval useCase, HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            return Results.Ok(Map(await useCase.ExecuteAsync(
+                new TenantId(tenantId), new ProjectId(projectId), AuthenticatedPrincipal.GetId(http), request.Allowed, ct)));
+        }
+        catch (NotFoundException)
+        {
+            return Results.NotFound();
+        }
     }
 
     private static async Task<IResult> ArchiveProjectAsync(Guid tenantId, Guid projectId, ArchiveProject useCase, CancellationToken ct)
@@ -379,7 +394,8 @@ public static class ProjectEndpoints
             project.ArchivedAt,
             project.RestoredAt,
             project.DeletedAt,
-            project.IsDeleted);
+            project.IsDeleted,
+            project.AllowsSoloApproval);
 
     private static ProjectReferenceResponse Map(ProjectReference reference) =>
         new(

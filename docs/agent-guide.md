@@ -63,7 +63,7 @@ collections:
 | `list_schemas` | `{ "schemas": [ { typeId, schemaVersion, isLatest, isCanonical, storageKind, exampleContent, template, contentSchema } ], "knowledgeTypes": [ { typeId, name, category, useFor, latestSchemaVersion, hasTemplate } ] }` — prefer canonical ids such as `requirements.functional` / `requirements.nonfunctional`; legacy `plan.*` remains valid. A type with a template has `template` (its resource URI) and no `contentSchema`: read the schema with `get_template`. A type without one carries its `contentSchema` here |
 | `list_relation_types` | `{ "relationTypes": [ { "code", "name", "phrase", "inversePhrase", "meaning", "group", "allowedSourceTypeIds", "allowedTargetTypeIds", "withinFamily", "details", ... } ] }` |
 | `list_relations` | `{ "relations": [ { "id", "reads", "relationTypeCode", "sourceItemId", "sourceKey", "targetItemId", "targetKey", "rationale", "details" } ], "truncated", "yourProposals": [ { "status", "decisionNote", ... } ] }` |
-| `get_implementation_bundle` | `{ "workItem", "warnings": [], "sections": [ { "section", "title", "items": [ { "id", "key", "title", "type", "revisionNumber", "approved", "connections", "content" } ] } ], "technology": [], "leftOut": [] }` |
+| `get_implementation_bundle` | `{ "workItem", "warnings": [], "history": [ { "who", "what", "reason", "at" } ], "types": {}, "sections": [ { "section", "title", "items": [ { "id", "key", "title", "type", "revisionNumber", "approved", "connections", "content" } ] } ], "technology": [], "leftOut": [] }` |
 | `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl" } ] }` |
 | `list_work_items` | `{ "workItems": [ { "id", "key", "plannedState", "reportedState", "verificationState", "approvalState", "version", ... } ] }` |
 | `list_work_packages` | `{ "workPackages": [ ... ] }` |
@@ -299,12 +299,14 @@ Work is only claimable when a person has accepted it: planning agents grow the b
 
 1. `claim_next_ready_work_item` with `estimateMinMinutes` and `estimateMaxMinutes`. The upper bound is your deadline. You get the next item whose dependencies are all `Completed`, claimed to you alone; if another agent raced you, you are handed the next one. `claimed=false` means nothing is ready: wait and ask again.
 2. Read `bundle` in the answer before you start. It is what the design says about this work:
-   - `warnings` first. They say when the design changed after the work was approved, when two items conflict or one was replaced, and which open question is not yours to answer. If a question is blocking, `release_work_item` and tell a person instead of guessing.
+   - `warnings` first. They say when a person sent the work back and why, when an agent left it unfinished, when the design changed after the work was approved, when two items conflict or one was replaced, and which open question is not yours to answer. If a question is blocking, `release_work_item` and tell a person instead of guessing.
    - `sections`, in the order you need them: `build` (the approved revision to build), `openPoints`, `checks` (its tests), `requirements`, `parts`, `rules`, `contracts`, `data`, `behaviour`, `access`, `operation`, `terms` and `purpose`. Build what is under `build`; the rest is what it touches and must respect. `connections` say how each item came to be there: a relation, its place in the plan, or the work naming it. `answers` on an item are what a reviewer asked about it and was told.
+   - `history`: what happened to this work before, oldest first, and what people and agents wrote. If it was sent back, put right what the person said and look in the repository for what is already there. Do not start over.
+   - `types`: what each kind of design item is, such as a domain event or a state machine.
    - `technology`: the choices that bind the project. `resolve_spec` explains one.
    - Content stops at about 40,000 characters. `leftOut` names what did not fit. Read one of those, or anything else you want to know more about, with `get_implementation_bundle` and `knowledgeItemId`, as often as you need while you work. Read the work's own bundle again after a pause, and when you take work over.
 3. Do the work (C6 for code changes). While you work, send `heartbeat_work_item` with a note well within your upper bound. To work past the bound, send `remainingMaxMinutes` before you reach it; a note alone does not move the deadline.
-4. Finish with `report_work_item` `Completed` (or `Failed` with the reason). Give it back with `release_work_item` when you cannot or will not do it. A crash or a stop request is a release, not a failure.
+4. Finish with `report_work_item` `Completed` (or `Failed` with the reason). Say what you built and how you checked it: a person reads that beside the acceptance criteria, then finishes the work or sends it back with a reason. Work that was sent back is ready again, for you or another agent. Give it back with `release_work_item` when you cannot or will not do it. A crash or a stop request is a release, not a failure.
 5. If a heartbeat is refused with `conflict`, the claim was taken over after you overran. Stop, and do not report or release it.
 
 A reference implementation of exactly this loop is in `src/DevWeave.AgentClient` (no other DevWeave references, so an agent host can reference it or copy the two files):
@@ -349,7 +351,7 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 2. If the result matches, `report_workthrough` `Succeeded` and, from a planning agent, `report_work_item` `Completed` with the reason.
 3. If it does not, `Blocked` / Work item `Blocked` or `Failed`, and name the gap.
 
-**Human gate:** Studio Work **verify** and **approve**. Reported `Completed` does not change verification or approval.
+**Human gate:** in Studio, under Work, a person checks finished work and approves it or sends it back. Normally one person checks and another approves; an Owner can let one person do both. Reported `Completed` does not change verification or approval.
 
 **Do not:** mark your own work verified. Do not treat another agent's conflicting report as deleted; leave both for the Owner.
 

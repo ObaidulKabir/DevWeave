@@ -28,6 +28,8 @@ export interface WorkStatus {
   /** One or two full sentences for the page: who did what, and what happens next. */
   explain: string;
   next: WorkStep;
+  /** True when only the two-person rule is in the way, which an Owner can change. */
+  needsSecondPerson?: boolean;
 }
 
 export interface WorkContext {
@@ -38,6 +40,8 @@ export interface WorkContext {
   me?: string | null;
   /** Other people who may check and approve. Null when that is not known. */
   otherReviewers?: number | null;
+  /** The project lets whoever checked the work approve it too. */
+  soloApproval?: boolean;
   now?: Date;
 }
 
@@ -71,14 +75,14 @@ export function waitingFor(item: WorkItem, items: WorkItem[]): WorkItem[] {
 }
 
 export function describeWork(item: WorkItem, context: WorkContext): WorkStatus {
-  const { items, nameOf, me, otherReviewers, now = new Date() } = context;
+  const { items, nameOf, now = new Date() } = context;
   if (item.plannedState === 'Cancelled') {
     return { group: 'cancelled', tone: 'calm', short: 'Cancelled', explain: 'This is no longer part of the plan. No agent picks it up.', next: null };
   }
 
   switch (item.reportedState) {
     case 'Completed':
-      return describeFinished(item, nameOf, me, otherReviewers);
+      return describeFinished(item, context);
     case 'Failed':
       return {
         group: 'person', tone: 'attention', short: 'Could not be finished', next: 'sendBack',
@@ -115,11 +119,16 @@ export function describeWork(item: WorkItem, context: WorkContext): WorkStatus {
   };
 }
 
-function describeFinished(item: WorkItem, nameOf: WorkContext['nameOf'], me: string | null | undefined, others: number | null | undefined): WorkStatus {
+function describeFinished(item: WorkItem, { nameOf, me, otherReviewers: others, soloApproval }: WorkContext): WorkStatus {
   const builder = nameOf(item.reportedBy);
   if (item.approvalState === 'Approved') {
-    const approver = item.approvedBy ? ` ${nameOf(item.approvedBy)} approved it.` : '';
-    return { group: 'done', tone: 'good', short: 'Done', explain: `${builder} built it, and it was checked.${approver}`, next: null };
+    const checker = nameOf(item.verifiedBy);
+    const decided = !item.approvedBy || !item.verifiedBy
+      ? 'It was checked and approved.'
+      : item.approvedBy === item.verifiedBy
+        ? `${checker} checked and approved it.`
+        : `${checker} checked it and ${nameOf(item.approvedBy) === 'You' ? 'you' : nameOf(item.approvedBy)} approved it.`;
+    return { group: 'done', tone: 'good', short: 'Done', explain: `${builder} built it. ${decided}`, next: null };
   }
   if (item.approvalState === 'Rejected') {
     return {
@@ -130,10 +139,13 @@ function describeFinished(item: WorkItem, nameOf: WorkContext['nameOf'], me: str
   const nobodyElse = others === 0 ? ' Nobody else in this workspace can do that yet: add another Owner or Admin.' : '';
   if (item.verificationState === 'Verified') {
     const checker = nameOf(item.verifiedBy);
+    if (me && me === item.verifiedBy && me !== item.reportedBy && soloApproval) {
+      return { group: 'person', tone: 'attention', short: 'Checked, needs approval', explain: 'You checked it. Approve it if you are sure.', next: 'approve' };
+    }
     // The person who built or checked it may not approve it as well.
     if (me && (me === item.verifiedBy || me === item.reportedBy)) {
       return {
-        group: 'person', tone: 'attention', short: 'Checked, waits for someone else’s approval', next: null,
+        group: 'person', tone: 'attention', short: 'Checked, waits for someone else’s approval', next: null, needsSecondPerson: me === item.verifiedBy && me !== item.reportedBy,
         explain: `${me === item.verifiedBy ? 'You checked it' : 'You built it'}, so someone else has to approve it.${nobodyElse}`,
       };
     }

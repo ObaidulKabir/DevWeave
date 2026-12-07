@@ -25,6 +25,12 @@ public sealed class Project
     public DateTimeOffset? DeletedAt { get; private set; }
     public bool IsDeleted { get; private set; }
 
+    /// <summary>
+    /// Whether the person who checked a piece of work may approve it as well. Off unless an Owner turns it on, because a second
+    /// pair of eyes is worth having wherever there is one.
+    /// </summary>
+    public bool AllowsSoloApproval { get; private set; }
+
     private Project(
         ProjectId id,
         TenantId tenantId,
@@ -71,6 +77,12 @@ public sealed class Project
             lifecycleProfileId,
             createdBy,
             DateTimeOffset.UtcNow);
+    }
+
+    public void SetSoloApproval(bool allowed)
+    {
+        AllowsSoloApproval = allowed;
+        UpdatedAt = DateTimeOffset.UtcNow;
     }
 
     public void Activate() => TransitionTo(ProjectStatus.Active);

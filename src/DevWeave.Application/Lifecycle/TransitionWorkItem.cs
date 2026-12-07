@@ -13,14 +13,16 @@ public sealed class TransitionWorkItem
     private readonly IWorkPlanningRepository _work;
     private readonly IPrincipalRepository _principals;
     private readonly IProjectMembershipRepository _memberships;
+    private readonly IProjectRepository _projects;
     private readonly IUnitOfWork _unitOfWork;
 
     public TransitionWorkItem(IWorkPlanningRepository work, IPrincipalRepository principals,
-        IProjectMembershipRepository memberships, IUnitOfWork unitOfWork)
+        IProjectMembershipRepository memberships, IProjectRepository projects, IUnitOfWork unitOfWork)
     {
         _work = work;
         _principals = principals;
         _memberships = memberships;
+        _projects = projects;
         _unitOfWork = unitOfWork;
     }
 
@@ -92,11 +94,15 @@ public sealed class TransitionWorkItem
         ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: true, ct,
             item => [item.Verify(actorId, reason, expectedVersion)]);
 
-    public Task<WorkItemChange> ApproveAsync(TenantId tenantId, ProjectId projectId,
+    public async Task<WorkItemChange> ApproveAsync(TenantId tenantId, ProjectId projectId,
         WorkItemId itemId, PrincipalId actorId, string reason, int expectedVersion,
-        CancellationToken ct = default) =>
-        ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: true, ct,
-            item => [item.Approve(actorId, reason, expectedVersion)]);
+        CancellationToken ct = default)
+    {
+        var project = await _projects.GetByIdAsync(tenantId, projectId, ct)
+            ?? throw new NotFoundException($"Project '{projectId}' was not found within tenant '{tenantId}'.");
+        return await ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: true, ct,
+            item => [item.Approve(actorId, reason, expectedVersion, project.AllowsSoloApproval)]);
+    }
 
     public Task<WorkItemChange> RejectApprovalAsync(TenantId tenantId, ProjectId projectId,
         WorkItemId itemId, PrincipalId actorId, string reason, int expectedVersion,

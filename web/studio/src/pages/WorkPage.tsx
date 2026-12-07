@@ -39,7 +39,8 @@ interface Entry {
  * explains one of them and offers the decision it waits for.
  */
 export function WorkPage() {
-  const { live, milestones, workItems, members, channels } = useWorkspace();
+  const { live, project, milestones, workItems, members, channels } = useWorkspace();
+  const soloApproval = project?.soloApproval === true;
   const { principalId } = useAuth();
   const nameOf = usePrincipalLabels();
   const [params, setParams] = useSearchParams();
@@ -51,8 +52,8 @@ export function WorkPage() {
     ? null
     : members.filter((member) => member.status === 'Active' && ['Owner', 'Admin'].includes(member.role) && member.principalId !== principalId).length;
   const entries: Entry[] = useMemo(
-    () => workItems.map((item) => ({ item, status: describeWork(item, { items: workItems, nameOf, me: principalId, otherReviewers }) })),
-    [workItems, nameOf, principalId, otherReviewers],
+    () => workItems.map((item) => ({ item, status: describeWork(item, { items: workItems, nameOf, me: principalId, otherReviewers, soloApproval }) })),
+    [workItems, nameOf, principalId, otherReviewers, soloApproval],
   );
   const shown = milestoneId ? entries.filter(({ item }) => (milestoneId === 'none' ? !item.milestoneId : item.milestoneId === milestoneId)) : entries;
   const groups = WORK_GROUPS.map((group) => ({ ...group, entries: shown.filter(({ status }) => status.group === group.group).sort(inOrder) })).filter((group) => group.entries.length > 0);
@@ -84,7 +85,11 @@ export function WorkPage() {
         <ol className="mt-2 max-w-3xl list-decimal space-y-1 pl-5 text-sm leading-relaxed text-[var(--muted)]">
           <li>Agents take work that is ready by themselves, the most important first, and say how long they need.</li>
           <li>When an agent says it is finished, a person checks it against what the design asks for.</li>
-          <li>Another person then approves it. Whoever built or checked it cannot approve it as well.</li>
+          {soloApproval ? (
+            <li>In this project the same person may then approve it. Whoever built it can do neither.</li>
+          ) : (
+            <li>Another person then approves it. Whoever built or checked it cannot approve it as well.</li>
+          )}
           <li>Work that waits for other work becomes ready as soon as that is finished.</li>
         </ol>
       </details>

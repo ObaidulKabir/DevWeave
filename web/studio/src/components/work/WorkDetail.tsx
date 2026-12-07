@@ -62,6 +62,22 @@ export function WorkDetail({
     [base, item.id, item.version, run, refresh, onOpen],
   );
 
+  // For somebody who may do both, checking and approving are one decision. Both are recorded.
+  const finish = useCallback(
+    async (reason: string) => {
+      onOpen(item.id);
+      const send = (action: string, expectedVersion: number) =>
+        apiFetch<{ item: WorkItem }>(`${base}/${action}`, { method: 'POST', body: JSON.stringify({ reason, expectedVersion }) });
+      const done = await run(async () => {
+        const checked = await send('verify', item.version ?? 1);
+        return send('approve', checked.item.version ?? 1);
+      });
+      await refresh();
+      return done !== undefined;
+    },
+    [base, item.id, item.version, run, refresh, onOpen],
+  );
+
   const links = outline.links.filter((link) => link.workItemId === item.id);
   const milestone = milestones.find((entry) => entry.id === item.milestoneId);
   const waits = waitingFor(item, workItems);
@@ -86,7 +102,13 @@ export function WorkDetail({
       <section className={`mt-4 rounded-xl border px-4 py-3 ${TONE[status.tone]}`} aria-labelledby="work-status">
         <h4 id="work-status" className="text-sm font-semibold">{status.short}</h4>
         <p className="mt-1 text-sm leading-relaxed">{status.explain}</p>
-        <NextStep item={item} status={status} act={act} />
+        <NextStep item={item} status={status} act={act} finish={project?.soloApproval ? finish : null} />
+        {status.needsSecondPerson ? (
+          <p className="mt-2 text-sm">
+            Do you work alone? An Owner can{' '}
+            <Link className="font-semibold underline" to="/settings#approval">let one person do both</Link>.
+          </p>
+        ) : null}
       </section>
 
       <ol className="mt-4 grid grid-cols-3 gap-2" aria-label="How far it is">
@@ -220,16 +242,16 @@ function Basis({ basis, revisionId }: { basis: KnowledgeItem; revisionId: string
 type Act = (action: string, body: Record<string, unknown>, method?: string) => Promise<boolean>;
 
 /** The one decision this work waits for, where the reader already is. */
-function NextStep({ item, status, act }: { item: WorkItem; status: WorkStatus; act: Act }) {
+function NextStep({ item, status, act, finish }: { item: WorkItem; status: WorkStatus; act: Act; finish: ((reason: string) => Promise<boolean>) | null }) {
   switch (status.next) {
     case 'check':
       return (
         <Decide
           key={`${item.id}-check`}
           label="What did you look at, and what did you find?"
-          hint="Compare it with “It is right when” below. Your words stay in the history."
+          hint={`Compare it with “It is right when” below. Your words stay in the history.${finish ? ' If it is right, this also approves it.' : ''}`}
           choices={[
-            { text: 'It is right', primary: true, go: (reason) => act('verify', { reason }) },
+            { text: finish ? 'It is right, approve it' : 'It is right', primary: true, go: finish ?? ((reason) => act('verify', { reason })) },
             { text: 'Send it back', go: (reason) => act('send-back', { reason }) },
           ]}
         />

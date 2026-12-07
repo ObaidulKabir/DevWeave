@@ -42,6 +42,7 @@ public static class DependencyInjection
         services.AddScoped<GetProject>();
         services.AddScoped<ListProjectsForTenant>();
         services.AddScoped<ArchiveProject>();
+        services.AddScoped<SetSoloApproval>();
         services.AddScoped<RestoreProject>();
         services.AddScoped<DeleteProject>();
         services.AddScoped<AddProjectReference>();

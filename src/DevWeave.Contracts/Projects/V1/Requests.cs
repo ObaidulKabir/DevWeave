@@ -17,3 +17,6 @@ public sealed record AddProjectReferenceRequest(
 public sealed record GrantProjectMembershipRequest(
     Guid PrincipalId,
     ProjectRole Role);
+
+/// <summary>Whether the person who checked a piece of work may approve it as well.</summary>
+public sealed record SetSoloApprovalRequest(bool Allowed);

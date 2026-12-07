@@ -67,6 +67,9 @@ internal sealed class ProjectConfiguration : IEntityTypeConfiguration<Project>
         builder.Property(p => p.IsDeleted)
             .IsRequired();
 
+        builder.Property(p => p.AllowsSoloApproval)
+            .IsRequired();
+
         // Key is unique per tenant (PRJ-002) and immutable after creation.
         builder.HasIndex(p => new { p.TenantId, p.Key })
             .IsUnique();

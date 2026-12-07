@@ -6,6 +6,8 @@ export interface Project {
   status?: string;
   updatedAt?: string | null;
   createdAt?: string;
+  /** The person who checked a piece of work may approve it too. */
+  soloApproval?: boolean;
 }
 
 export interface KnowledgeItem {

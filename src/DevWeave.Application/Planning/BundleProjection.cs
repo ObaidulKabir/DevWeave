@@ -11,7 +11,7 @@ public static class BundleProjection
 {
     private const string Note =
         "Build what is under build. The other sections are what it touches and what it must respect, not extra work. " +
-        "connections say how an item came to be here. answers are what a reviewer asked about it and was told. An item without content is only named. To read one of those, or one under leftOut, " +
+        "connections say how an item came to be here. answers are what a reviewer asked about it and was told. types says what each kind of item is. An item without content is only named. To read one of those, or one under leftOut, " +
         "call get_implementation_bundle with its id as knowledgeItemId.";
 
     private const int MaxAnswerChars = 1_000;
@@ -30,12 +30,16 @@ public static class BundleProjection
     {
         workItem = bundle.Work is null ? null : new { id = bundle.Work.Id.Value, bundle.Work.Key, bundle.Work.Title, bundle.Work.Description },
         bundle.Warnings,
+        history = bundle.History.Count == 0 ? null : bundle.History.Select(entry => new { entry.Who, entry.What, entry.Reason, entry.At }).ToArray(),
         sections = bundle.Entries.GroupBy(entry => entry.Section).Select(group => new
         {
             section = char.ToLowerInvariant(group.Key.ToString()[0]) + group.Key.ToString()[1..],
             title = TitleOf(group.Key),
             items = group.Select(Entry).ToArray(),
         }).ToArray(),
+        // What each kind of item is, once, so nobody has to know the catalogue to read the content.
+        types = bundle.Entries.Select(entry => KnowledgeTemplates.Find(entry.Item.TypeId)).OfType<KnowledgeTemplate>().DistinctBy(template => template.TypeId)
+            .ToDictionary(template => template.Name, template => template.UseFor),
         bundle.Technology,
         leftOut = bundle.LeftOut.Select(item => new { id = item.Id.Value, item.Key, item.Title, item.TypeId }).ToArray(),
         withheld = bundle.Withheld == 0 ? (int?)null : bundle.Withheld,

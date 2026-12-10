@@ -20,8 +20,21 @@ public static class PullRequestAdvice
         failedTests = view.Failed.Count == 0 ? null : view.Failed.Select(check => check.Name).Distinct().Take(MaxNames).ToArray(),
     };
 
-    public static string Rule(WorkItem work) =>
-        $"Put {WorkReferences.Mark(work.Key)} in the branch name or in the title of your pull request. People then see its tests, and whether it is merged, next to this work.";
+    /// <summary>Where to write the work's key. Titles only count where the project lets DevWeave read them.</summary>
+    public static string Rule(WorkItem work, bool readsTitles)
+    {
+        const string then = "People then see its tests, and whether it is merged, next to this work.";
+        var mark = WorkReferences.Mark(work.Key);
+        // Git does not allow brackets in a branch name, so a key that is only letters can only be named in a title.
+        if (mark != work.Key)
+            return readsTitles
+                ? $"Put {mark} in the title of your pull request. A branch name cannot hold the brackets. {then}"
+                : $"This work's key is only letters, so only the title of a pull request can name it, as {mark}, and this project does not let DevWeave read titles. " +
+                  "People do not see the tests of your pull request next to this work.";
+        return readsTitles
+            ? $"Put {mark} in the branch name or in the title of your pull request. {then}"
+            : $"Put {mark} in the branch name of your pull request, for example feature/{mark}-checkout. This project does not let DevWeave read titles. {then}";
+    }
 
     /// <summary>For whoever has the work now.</summary>
     public static IReadOnlyList<string> Warnings(WorkItem work, IReadOnlyList<PullRequestView> pullRequests)
@@ -45,10 +58,12 @@ public static class PullRequestAdvice
     {
         var pullRequests = project.For(work.Id);
         if (pullRequests.Count == 0)
-            return project.Connected
-                ? $"DevWeave knows no pull request that names {WorkReferences.Mark(work.Key)} in its branch or title, so the person who checks this sees no tests. " +
-                  "If you just opened one that does, GitHub may need a minute. Otherwise put it in the title."
-                : null;
+            return !project.Connected ? null
+                : project.ReadsTitles
+                    ? $"DevWeave knows no pull request that names {WorkReferences.Mark(work.Key)} in its branch name or title, so the person who checks this sees no tests. " +
+                      "If you just opened one that does, GitHub may need a minute. Otherwise put it in the title."
+                    : $"DevWeave knows no pull request that names {WorkReferences.Mark(work.Key)} in its branch name, so the person who checks this sees no tests. " +
+                      $"If you just opened one that does, GitHub may need a minute. {Rule(work, readsTitles: false)}";
         if (pullRequests.FirstOrDefault(view => view is { IsOpen: true, Tests: TestState.Failed }) is { } failed)
             return $"These tests of {Name(failed)} failed on GitHub: {FailedNames(failed)}. The person who checks this sees that too. " +
                    "Report the work InProgress again, put it right, and report Completed when they pass.";

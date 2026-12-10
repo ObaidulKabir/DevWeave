@@ -1,4 +1,5 @@
 using DevWeave.Domain.Identity;
+using DevWeave.Domain.Integrations;
 using DevWeave.Domain.Projects;
 
 namespace DevWeave.Domain.SourceControl;
@@ -25,8 +26,46 @@ public sealed class RepositoryConnection
     public DateTimeOffset ConnectedAt { get; private set; }
     /// <summary>When GitHub last sent a message that was signed with the present secret.</summary>
     public DateTimeOffset? LastHeardAt { get; private set; }
+    /// <summary>Its entry in the workspace's integration registry, where every connection to a provider is listed.</summary>
+    public IntegrationId? IntegrationId { get; private set; }
+    /// <summary>
+    /// Whether DevWeave may keep pull request titles and find work by them. People write anything in a title, so it is off until
+    /// an Owner or Admin allows it. Without it, only the branch name names work.
+    /// </summary>
+    public bool PullRequestTitles { get; private set; }
 
     public bool IsConnected => ProtectedSecret is not null;
+
+    /// <summary>How the integration registry names the provider of every GitHub connection.</summary>
+    public const string Provider = "github";
+
+    /// <summary>What a message may tell DevWeave and DevWeave keeps, in the names GitHub uses. The title only when it is allowed.</summary>
+    public static IReadOnlyList<string> MetadataFields(bool pullRequestTitles) =>
+    [
+        "pull_request.number",
+        "pull_request.state",
+        "pull_request.head.ref",
+        "pull_request.head.sha",
+        "pull_request.updated_at",
+        "check_run.name",
+        "check_run.status",
+        "check_run.conclusion",
+        "check_run.html_url",
+        "status.context",
+        "status.state",
+        "status.target_url",
+        .. pullRequestTitles ? new[] { "pull_request.title" } : [],
+    ];
+
+    /// <summary>The scope of its registry entry: which project hears about which repository.</summary>
+    public string IntegrationScope => ScopeOf(ProjectId, Repository);
+
+    public static string ScopeOf(ProjectId projectId, string repository) => $"project:{projectId.Value}/repo:{repository}";
+
+    /// <summary>Where the registry entry's credential is: the encrypted secret on this connection, not in a vault.</summary>
+    public string CredentialReference => $"repository-connection:{Id.Value}";
+
+    public IReadOnlyList<string> AllowedMetadataFields => MetadataFields(PullRequestTitles);
 
     private RepositoryConnection() { }
 
@@ -50,6 +89,10 @@ public sealed class RepositoryConnection
 
     /// <summary>Stops listening. What GitHub said before stays.</summary>
     public void Disconnect() => ProtectedSecret = null;
+
+    public void ListedAs(IntegrationId integrationId) => IntegrationId = integrationId;
+
+    public void AllowData(bool pullRequestTitles) => PullRequestTitles = pullRequestTitles;
 
     public void Heard(DateTimeOffset at) => LastHeardAt = at;
 }

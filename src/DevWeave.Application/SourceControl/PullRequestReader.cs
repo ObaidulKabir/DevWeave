@@ -30,8 +30,11 @@ public sealed record PullRequestView(
     public bool IsOpen => State is PullRequestState.Open or PullRequestState.Draft;
 }
 
-/// <summary>What GitHub says about a project's work. <see cref="Connected"/> tells "nothing yet" from "nobody asked GitHub".</summary>
-public sealed record ProjectPullRequests(bool Connected, ILookup<Guid, PullRequestView> ByWork)
+/// <summary>
+/// What GitHub says about a project's work. <see cref="Connected"/> tells "nothing yet" from "nobody asked GitHub".
+/// <see cref="ReadsTitles"/> says whether a connected repository lets a pull request's title name work.
+/// </summary>
+public sealed record ProjectPullRequests(bool Connected, bool ReadsTitles, ILookup<Guid, PullRequestView> ByWork)
 {
     public IReadOnlyList<PullRequestView> For(WorkItemId work) => ByWork[work.Value].ToArray();
 }
@@ -43,7 +46,7 @@ public sealed class PullRequestReader(ISourceControlRepository sourceControl)
     {
         var connections = (await sourceControl.ListConnectionsAsync(tenantId, projectId, ct)).ToDictionary(connection => connection.Id);
         if (connections.Count == 0)
-            return new ProjectPullRequests(false, Array.Empty<PullRequestView>().ToLookup(_ => Guid.Empty));
+            return new ProjectPullRequests(false, false, Array.Empty<PullRequestView>().ToLookup(_ => Guid.Empty));
 
         var pullRequests = await sourceControl.ListWithWorkAsync(tenantId, projectId, ct);
         var checks = (await sourceControl.ListChecksAsync(tenantId, projectId, pullRequests.Select(pullRequest => pullRequest.HeadSha).Distinct().ToArray(), ct))
@@ -54,7 +57,9 @@ public sealed class PullRequestReader(ISourceControlRepository sourceControl)
             .ThenByDescending(pullRequest => pullRequest.UpdatedAt)
             .SelectMany(pullRequest => pullRequest.WorkItemIds.Select(work => (Work: work,
                 View: View(connections[pullRequest.ConnectionId].Repository, pullRequest, checks[(pullRequest.ConnectionId, pullRequest.HeadSha)].ToArray()))));
-        return new ProjectPullRequests(connections.Values.Any(connection => connection.IsConnected), views.ToLookup(entry => entry.Work, entry => entry.View));
+        return new ProjectPullRequests(connections.Values.Any(connection => connection.IsConnected),
+            connections.Values.Any(connection => connection is { IsConnected: true, PullRequestTitles: true }),
+            views.ToLookup(entry => entry.Work, entry => entry.View));
     }
 
     private static PullRequestView View(string repository, PullRequest pullRequest, IReadOnlyList<CommitCheck> checks)

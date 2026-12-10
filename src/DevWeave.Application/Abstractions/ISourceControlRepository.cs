@@ -15,6 +15,8 @@ public interface ISourceControlRepository
 
     Task<PullRequest?> GetPullRequestAsync(RepositoryConnection connection, int number, CancellationToken ct = default);
     void Add(PullRequest pullRequest);
+    /// <summary>Empties the titles of the repository's pull requests, at once, when DevWeave may no longer keep them.</summary>
+    Task ForgetTitlesAsync(RepositoryConnection connection, CancellationToken ct = default);
     /// <summary>The pull requests that name work, newest first.</summary>
     Task<IReadOnlyList<PullRequest>> ListWithWorkAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct = default);
 

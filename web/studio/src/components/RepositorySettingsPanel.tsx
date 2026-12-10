@@ -57,6 +57,11 @@ export function RepositorySettingsPanel() {
     await load();
   }
 
+  async function allowTitles(id: string, pullRequestTitles: boolean) {
+    await run(() => apiFetch(`${base}/${id}/allowed-data`, { method: 'PUT', body: JSON.stringify({ pullRequestTitles }) }));
+    await load();
+  }
+
   async function disconnect(id: string) {
     setAsking(null);
     await run(() => apiFetch(`${base}/${id}`, { method: 'DELETE' }));
@@ -108,6 +113,15 @@ export function RepositorySettingsPanel() {
                     : 'The present secret stops working at once. Until you have pasted the new one at GitHub, nothing new arrives.'}
                 </p>
               ) : null}
+              <label className="mt-3 flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-1" checked={entry.pullRequestTitles === true} disabled={!ready || busy} onChange={(event) => void allowTitles(entry.id, event.target.checked)} />
+                <span>
+                  <span className="font-semibold">Read pull request titles</span>
+                  <span className="block text-[var(--muted)]">
+                    DevWeave then keeps each title and finds work by it too. Otherwise only the branch name counts, and no title is kept.
+                  </span>
+                </span>
+              </label>
               {fresh?.id === entry.id && !entry.lastHeardAt ? <Steps repository={entry} secret={fresh.secret} /> : null}
             </section>
           ))}
@@ -123,8 +137,11 @@ export function RepositorySettingsPanel() {
           <details className="text-sm text-[var(--muted)]">
             <summary className="cursor-pointer font-semibold text-[var(--ink)]">How a pull request finds its work</summary>
             <p className="mt-1 leading-relaxed">
-              Its branch name or its title has to contain the work&rsquo;s key, for example <span className="font-mono">feature/W-12-checkout</span>. Agents are told so when
-              they take work. Pull requests from forks are not shown, because anybody can open one.
+              Its branch name has to contain the work&rsquo;s key, for example <span className="font-mono">feature/W-12-checkout</span>. Where titles are read, the title
+              counts too. Agents are told so when they take work. Pull requests from forks are not shown, because anybody can open one.
+            </p>
+            <p className="mt-1 leading-relaxed">
+              Branch names and titles pass the same content policy as everything else DevWeave takes in. One with a secret or code in it is not kept, and finds no work.
             </p>
           </details>
         </div>

@@ -117,6 +117,7 @@ Rule: no M/MVP row may be marked pass without a named test or approved waiver wi
 | (email verification) | No business mailbox yet; registration activates Owner immediately | Product | Until mailbox provisioned |
 | EXP-004 | JSON-LD export deferred (FUT) | Product | 2027-06-01 |
 | TEN-007 live host | On 2026-11-26 `https://dev-weave.prospectbdsoftware.com` returned `pilotEnabled: true`, `oidcAuthority: null`, and HTTP 400 from `POST /auth/pilot/bootstrap`. The pilot route is still mapped. In-tree OIDC behavior stays. This waiver closes the MVP checklist item and is not a passed identity-provider smoke | Product | 2026-12-11 |
+| Source-control webhook secrets | Each GitHub webhook secret is stored AES-GCM-encrypted in Postgres (`repository_connections.ProtectedSecret`) with a key derived from `Auth:SigningKey`, instead of a vault credential reference. Its integration registry entry points at the connection (`repository-connection:{id}`), not at a vault. See `docs/ops/github.md` | Product | 2027-03-10 |
 
 ## Counts
 

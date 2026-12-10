@@ -18,6 +18,7 @@ public static class RepositoryEndpoints
         group.MapGet("", ListAsync).RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapPost("", ConnectAsync).RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapDelete("/{repositoryId:guid}", DisconnectAsync).RequireAuthorization(ApiAuthorizationPolicies.Human);
+        group.MapPut("/{repositoryId:guid}/allowed-data", AllowDataAsync).RequireAuthorization(ApiAuthorizationPolicies.Human);
         // GitHub has no DevWeave account. The signature on each message is what lets it in.
         group.MapPost("/{repositoryId:guid}/github", ReceiveAsync).AllowAnonymous();
         return endpoints;
@@ -53,6 +54,18 @@ public static class RepositoryEndpoints
         {
             await repositories.DisconnectAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(repositoryId), ct);
             return Results.NoContent();
+        }
+        catch (NotFoundException) { return Results.NotFound(); }
+    }
+
+    private static async Task<IResult> AllowDataAsync(Guid tenantId, Guid projectId, Guid repositoryId, AllowedRepositoryDataRequest request,
+        HttpContext http, ManageRepositories repositories, CancellationToken ct)
+    {
+        try
+        {
+            var connection = await repositories.AllowDataAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(repositoryId),
+                request.PullRequestTitles, ct);
+            return Results.Ok(Map(connection));
         }
         catch (NotFoundException) { return Results.NotFound(); }
     }
@@ -96,5 +109,5 @@ public static class RepositoryEndpoints
 
     private static RepositoryResponse Map(RepositoryConnection connection) => new(connection.Id.Value, connection.Repository,
         $"/tenants/{connection.TenantId.Value}/projects/{connection.ProjectId.Value}/repositories/{connection.Id.Value}/github",
-        connection.ConnectedAt, connection.LastHeardAt);
+        connection.ConnectedAt, connection.LastHeardAt, connection.PullRequestTitles);
 }

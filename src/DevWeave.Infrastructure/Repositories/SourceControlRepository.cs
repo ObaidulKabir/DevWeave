@@ -34,6 +34,11 @@ internal sealed class SourceControlRepository(DevWeaveDbContext db) : ISourceCon
 
     public void Add(PullRequest pullRequest) => db.PullRequests.Add(pullRequest);
 
+    public Task ForgetTitlesAsync(RepositoryConnection connection, CancellationToken ct = default) =>
+        db.PullRequests
+            .Where(pullRequest => pullRequest.TenantId == connection.TenantId && pullRequest.ConnectionId == connection.Id && pullRequest.Title != "")
+            .ExecuteUpdateAsync(set => set.SetProperty(pullRequest => pullRequest.Title, ""), ct);
+
     public async Task<IReadOnlyList<PullRequest>> ListWithWorkAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct = default) =>
         await db.PullRequests.AsNoTracking()
             .Where(pullRequest => pullRequest.TenantId == tenantId && pullRequest.ProjectId == projectId && pullRequest.WorkItemIds.Count > 0)

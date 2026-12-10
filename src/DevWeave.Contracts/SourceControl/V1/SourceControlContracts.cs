@@ -3,8 +3,15 @@ namespace DevWeave.Contracts.SourceControl.V1;
 /// <summary>The repository as owner/name, or its address on github.com.</summary>
 public sealed record ConnectRepositoryRequest(string Repository);
 
-/// <summary>A connected repository. Path is where GitHub sends its messages, after the server's own address.</summary>
-public sealed record RepositoryResponse(Guid Id, string Repository, string Path, DateTimeOffset ConnectedAt, DateTimeOffset? LastHeardAt);
+/// <summary>
+/// A connected repository. Path is where GitHub sends its messages, after the server's own address. PullRequestTitles says whether
+/// DevWeave may keep pull request titles and find work by them; without it only the branch name counts.
+/// </summary>
+public sealed record RepositoryResponse(Guid Id, string Repository, string Path, DateTimeOffset ConnectedAt, DateTimeOffset? LastHeardAt,
+    bool PullRequestTitles);
+
+/// <summary>What GitHub may tell DevWeave about pull requests besides numbers, states, branch names and tests.</summary>
+public sealed record AllowedRepositoryDataRequest(bool PullRequestTitles);
 
 /// <summary>A repository that was just connected, with the secret to paste into GitHub. It is not shown again.</summary>
 public sealed record ConnectedRepositoryResponse(RepositoryResponse Repository, string Secret);

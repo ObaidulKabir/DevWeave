@@ -46,7 +46,8 @@ export function WorkPage() {
   const soloApproval = project?.soloApproval === true;
   const { principalId } = useAuth();
   const nameOf = usePrincipalLabels();
-  const gitHubConnected = useFreshWork();
+  const gitHub = useFreshWork();
+  const gitHubConnected = gitHub.connected;
   const [params, setParams] = useSearchParams();
   const [milestoneId, setMilestoneId] = useState('');
   const detail = useRef<HTMLDivElement>(null);
@@ -144,7 +145,7 @@ export function WorkPage() {
           <WorkPlanForms onCreated={open} />
         </div>
         <div ref={detail} className="scroll-mt-4">
-          {selected ? <WorkDetail key={selected.item.id} item={selected.item} status={selected.status} nameOf={nameOf} onOpen={open} gitHubConnected={gitHubConnected} /> : null}
+          {selected ? <WorkDetail key={selected.item.id} item={selected.item} status={selected.status} nameOf={nameOf} onOpen={open} gitHubConnected={gitHubConnected} gitHubReadsTitles={gitHub.readsTitles} /> : null}
         </div>
       </div>
     </div>

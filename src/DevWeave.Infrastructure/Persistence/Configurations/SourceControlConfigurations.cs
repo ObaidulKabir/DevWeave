@@ -1,8 +1,10 @@
 using DevWeave.Domain.Identity;
+using DevWeave.Domain.Integrations;
 using DevWeave.Domain.Projects;
 using DevWeave.Domain.SourceControl;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace DevWeave.Infrastructure.Persistence.Configurations;
 
@@ -19,6 +21,15 @@ internal sealed class RepositoryConnectionConfiguration : IEntityTypeConfigurati
         builder.Property(connection => connection.ProtectedSecret).HasMaxLength(500);
         builder.Property(connection => connection.ConnectedBy).HasConversion(id => id.Value, value => new PrincipalId(value));
         builder.Ignore(connection => connection.IsConnected);
+        builder.Ignore(connection => connection.IntegrationScope);
+        builder.Ignore(connection => connection.CredentialReference);
+        builder.Ignore(connection => connection.AllowedMetadataFields);
+        builder.Property(connection => connection.IntegrationId)
+            .HasConversion(new ValueConverter<IntegrationId, Guid>(id => id.Value, value => new IntegrationId(value)));
+        builder.HasIndex(connection => connection.IntegrationId).IsUnique();
+        builder.HasOne<Integration>().WithMany()
+            .HasForeignKey(connection => connection.IntegrationId)
+            .OnDelete(DeleteBehavior.Restrict);
         builder.HasIndex(connection => new { connection.TenantId, connection.ProjectId, connection.Repository }).IsUnique();
         builder.HasAlternateKey(connection => new { connection.Id, connection.TenantId, connection.ProjectId });
         builder.HasOne<Project>().WithMany()

@@ -247,6 +247,8 @@ export interface ConnectedRepository {
   path: string;
   connectedAt: string;
   lastHeardAt?: string | null;
+  /** Whether DevWeave may keep pull request titles and find work by them. Off unless an Owner or Admin allows it. */
+  pullRequestTitles?: boolean;
 }
 
 export interface Milestone {

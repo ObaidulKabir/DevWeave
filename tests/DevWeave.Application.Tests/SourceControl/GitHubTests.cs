@@ -111,4 +111,17 @@ public sealed class GitHubTests
         Assert.Empty(PullRequestAdvice.Warnings(work, [View(PullRequestState.Open, TestState.Passed)]));
         Assert.Contains("failed", Assert.Single(PullRequestAdvice.Warnings(work, [View(PullRequestState.Open, TestState.Failed)])));
     }
+
+    [Fact]
+    public void An_agent_is_told_to_name_the_work_where_DevWeave_looks()
+    {
+        Assert.StartsWith("Put W-1 in the branch name or in the title", PullRequestAdvice.Rule(Work("W-1"), readsTitles: true));
+        var branchOnly = PullRequestAdvice.Rule(Work("W-1"), readsTitles: false);
+        Assert.StartsWith("Put W-1 in the branch name of your pull request", branchOnly);
+        Assert.DoesNotContain("in the title", branchOnly);
+
+        // Git allows no brackets in a branch name, so only a title can name a key that is only letters.
+        Assert.StartsWith("Put [login] in the title", PullRequestAdvice.Rule(Work("login"), readsTitles: true));
+        Assert.Contains("does not let DevWeave read titles", PullRequestAdvice.Rule(Work("login"), readsTitles: false));
+    }
 }

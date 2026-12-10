@@ -12,6 +12,16 @@ export interface GitHubNews {
 /** What to write in a branch name or title. A key that is only letters is an ordinary word too, so it goes in brackets. */
 export const workMark = (key: string) => (/^\p{L}+$/u.test(key) ? `[${key}]` : key);
 
+/**
+ * Where a pull request has to name a piece of work. Titles count only where the project lets DevWeave read them, and git allows
+ * no brackets in a branch name, so a key that is only letters can only be named in a title. Null when nothing can name it.
+ */
+export function whereToName(key: string, readsTitles: boolean): string | null {
+  const brackets = workMark(key) !== key;
+  if (brackets) return readsTitles ? 'its title' : null;
+  return readsTitles ? 'its branch name or its title' : 'its branch name';
+}
+
 const isOpen = (pullRequest: PullRequest) => pullRequest.state === 'Open' || pullRequest.state === 'Draft';
 
 /** The pull request that counts: one that needs something first, then an open one, then a merged one. They come in that order. */

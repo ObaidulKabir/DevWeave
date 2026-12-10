@@ -5,25 +5,31 @@ import type { ConnectedRepository, WorkItem } from './types';
 
 const POLL_MS = 20_000;
 
+/** Whether the project listens to GitHub, null while that is not known, and whether a pull request title may name work. */
+export interface GitHubListening {
+  connected: boolean | null;
+  readsTitles: boolean;
+}
+
 /**
  * Keeps the work up to date while somebody looks at it: agents and GitHub change it without anybody touching the page. Says
- * whether the project is connected to GitHub, or null while that is not known.
+ * whether the project is connected to GitHub.
  */
-export function useFreshWork(): boolean | null {
+export function useFreshWork(): GitHubListening {
   const { live, tenantId, project, workItems, setWorkItems } = useWorkspace();
   const projectId = project?.id;
   const shown = useRef(workItems);
   shown.current = workItems;
-  const [connected, setConnected] = useState<boolean | null>(null);
+  const [listening, setListening] = useState<GitHubListening>({ connected: null, readsTitles: false });
 
   useEffect(() => {
-    setConnected(null);
+    setListening({ connected: null, readsTitles: false });
     if (!live || !tenantId || !projectId) return;
     const base = `/tenants/${tenantId}/projects/${projectId}`;
     let gone = false;
     apiFetch<ConnectedRepository[]>(`${base}/repositories`)
       .then((list) => {
-        if (!gone && Array.isArray(list)) setConnected(list.length > 0);
+        if (!gone && Array.isArray(list)) setListening({ connected: list.length > 0, readsTitles: list.some((entry) => entry.pullRequestTitles === true) });
       })
       .catch(() => undefined);
 
@@ -45,5 +51,5 @@ export function useFreshWork(): boolean | null {
     };
   }, [live, tenantId, projectId, setWorkItems]);
 
-  return connected;
+  return listening;
 }

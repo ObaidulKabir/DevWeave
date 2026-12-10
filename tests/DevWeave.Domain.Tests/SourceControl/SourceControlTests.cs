@@ -1,4 +1,5 @@
 using DevWeave.Domain.Identity;
+using DevWeave.Domain.Integrations;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Projects;
 using DevWeave.Domain.SourceControl;
@@ -52,5 +53,26 @@ public sealed class SourceControlTests
         _connection.UseSecret("another", PrincipalId.New());
         Assert.True(_connection.IsConnected);
         Assert.Null(_connection.LastHeardAt); // Nobody knows yet whether GitHub has the new one.
+    }
+
+    [Fact]
+    public void A_connection_says_how_the_integration_registry_lists_it()
+    {
+        Assert.False(_connection.PullRequestTitles);
+        Assert.Equal($"project:{_connection.ProjectId.Value}/repo:acme/shop", _connection.IntegrationScope);
+        Assert.Equal($"repository-connection:{_connection.Id.Value}", _connection.CredentialReference);
+        Assert.DoesNotContain("pull_request.title", _connection.AllowedMetadataFields);
+        Assert.Contains("pull_request.head.sha", _connection.AllowedMetadataFields);
+
+        _connection.AllowData(pullRequestTitles: true);
+        Assert.Contains("pull_request.title", _connection.AllowedMetadataFields);
+
+        var integration = Integration.Connect(_connection.TenantId, RepositoryConnection.Provider, _connection.IntegrationScope,
+            _connection.CredentialReference, RepositoryConnection.MetadataFields(false));
+        integration.AllowMetadata(_connection.AllowedMetadataFields);
+        Assert.Equal(_connection.AllowedMetadataFields, integration.AllowedMetadataFields);
+        integration.Disconnect();
+        integration.Reconnect(_connection.CredentialReference);
+        Assert.Equal(IntegrationStatus.Connected, integration.Status);
     }
 }

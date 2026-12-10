@@ -91,7 +91,7 @@ public sealed class ImplementationBundles(
         ImplementationBundle WithGitHub(ImplementationBundle bundle) => bundle with
         {
             PullRequests = onGitHub.For(item.Id),
-            PullRequestRule = onGitHub.Connected ? PullRequestAdvice.Rule(item) : null,
+            PullRequestRule = onGitHub.Connected ? PullRequestAdvice.Rule(item, onGitHub.ReadsTitles) : null,
         };
         var links = (await plans.ListLinksAsync(tenant, project, ct)).Where(link => link.WorkItemId == workItemId).ToArray();
         var pinned = links.Where(link => readable.Items.ContainsKey(link.KnowledgeItemId))

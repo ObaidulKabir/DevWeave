@@ -23,7 +23,7 @@ export function GitHubPart({ pullRequests }: { pullRequests: PullRequest[] }) {
         <li key={entry.url} className="rounded-xl border border-[var(--line)] bg-white px-4 py-3 text-sm">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <a className="min-w-0 break-words font-semibold text-[var(--signal)] hover:underline" href={entry.url} target="_blank" rel="noreferrer">
-              #{entry.number} {entry.title}
+              #{entry.number}{entry.title ? ` ${entry.title}` : ''}
             </a>
             <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATE[entry.state]?.look ?? ''}`}>{STATE[entry.state]?.text ?? entry.state}</span>
           </div>
@@ -37,7 +37,8 @@ export function GitHubPart({ pullRequests }: { pullRequests: PullRequest[] }) {
             ))}
           </p>
           <p className="mt-1 break-words text-xs text-[var(--muted)]">
-            {entry.repository}, branch <span className="font-mono">{entry.branch}</span>, changed {whenWords(entry.updatedAt)}
+            {entry.repository}
+            {entry.branch ? <>, branch <span className="font-mono">{entry.branch}</span></> : null}, changed {whenWords(entry.updatedAt)}
           </p>
         </li>
       ))}

@@ -10,9 +10,11 @@ using DevWeave.Contracts.Lifecycle.V1;
 using DevWeave.Contracts.SourceControl.V1;
 using DevWeave.Domain.Agents;
 using DevWeave.Domain.Identity;
+using DevWeave.Domain.Integrations;
 using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.SourceControl;
 using DevWeave.Infrastructure.Persistence;
 using DevWeave.Infrastructure.Security;
 using DevWeave.Mcp.Protocol;
@@ -59,6 +61,8 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
         var connected = (await connecting.Content.ReadFromJsonAsync<ConnectedRepositoryResponse>(Json))!;
         Assert.Equal("Acme/Shop", connected.Repository.Repository);
         var gitHub = new GitHub(_server.CreateClient(), connected.Repository.Path, connected.Secret, "acme/shop");
+        // Titles are read here too. Where they are not, only the branch name names work (see below).
+        await AllowTitlesAsync(owner, seed, connected.Repository.Id, true);
 
         // The secret is in that one answer. Afterwards it is encrypted, also in the database.
         var listed = await owner.GetStringAsync(seed.Repositories);
@@ -201,6 +205,132 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
     }
 
     [Fact]
+    public async Task Every_repository_is_an_entry_in_the_integration_registry()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        var connected = await ConnectAsync(owner, seed, "acme/shop");
+        var id = connected.Repository.Id;
+        string[] fields =
+        [
+            "pull_request.number", "pull_request.state", "pull_request.head.ref", "pull_request.head.sha", "pull_request.updated_at",
+            "check_run.name", "check_run.status", "check_run.conclusion", "check_run.html_url", "status.context", "status.state", "status.target_url",
+        ];
+
+        var first = await EntryAsync(id);
+        Assert.Equal(("github", $"project:{seed.Project.Id.Value}/repo:acme/shop", $"repository-connection:{id}", IntegrationStatus.Connected),
+            (first.Provider, first.Scope, first.CredentialRef, first.Status));
+        Assert.Equal(fields, first.AllowedMetadataFields);
+        Assert.False(connected.Repository.PullRequestTitles);
+
+        // Allowing titles lists the title among what GitHub may tell DevWeave.
+        await AllowTitlesAsync(owner, seed, id, true);
+        Assert.Equal([.. fields, "pull_request.title"], (await EntryAsync(id)).AllowedMetadataFields);
+
+        // Disconnecting the repository disconnects its entry. Setting it up again connects the same entry again and rotates its credential.
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"{seed.Repositories}/{id}")).StatusCode);
+        var disconnected = await EntryAsync(id);
+        Assert.Equal((first.Id, IntegrationStatus.Disconnected), (disconnected.Id, disconnected.Status));
+        await ConnectAsync(owner, seed, "acme/shop");
+        var again = await EntryAsync(id);
+        Assert.Equal((first.Id, IntegrationStatus.Connected, $"repository-connection:{id}"), (again.Id, again.Status, again.CredentialRef));
+        Assert.True(again.UpdatedAt > disconnected.UpdatedAt);
+        await InDatabaseAsync(async db => Assert.Equal(1, await db.Integrations.CountAsync(row => row.TenantId == seed.Tenant.Id)));
+
+        // A second repository has an entry of its own.
+        var other = await ConnectAsync(owner, seed, "acme/admin");
+        Assert.NotEqual(first.Id, (await EntryAsync(other.Repository.Id)).Id);
+    }
+
+    [Fact]
+    public async Task Titles_are_kept_and_read_only_where_an_owner_or_admin_allows_it()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var member = Person(seed, seed.Member);
+        using var agent = Agent(seed);
+        await CreateWorkAsync(owner, seed, "W-1");
+        await CreateWorkAsync(owner, seed, "W-2");
+        var connected = await ConnectAsync(owner, seed, "acme/shop");
+        var gitHub = new GitHub(_server.CreateClient(), connected.Repository.Path, connected.Secret, "acme/shop");
+
+        // Off from the start: the title names no work and is not kept. The branch name still counts.
+        var (status, says) = await gitHub.AnswerAsync("pull_request", Pull(7, "fix", "W-1: order", at: 1));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("does not let DevWeave read pull request titles", says);
+        Assert.Empty((await WorkAsync(owner, seed, "W-1")).PullRequests!);
+        await gitHub.SendAsync("pull_request", Pull(8, "feature/w-2-pay", "Pay for the cake", at: 1));
+        var shown = Assert.Single((await WorkAsync(owner, seed, "W-2")).PullRequests!);
+        Assert.Equal((8, "", "feature/w-2-pay"), (shown.Number, shown.Title, shown.Branch));
+        Assert.Equal(["", ""], await TitlesAsync(seed));
+
+        // Only Owners and Admins of the project change it, people only, and it is in the audit log.
+        var path = $"{seed.Repositories}/{connected.Repository.Id}/allowed-data";
+        Assert.Equal(HttpStatusCode.NotFound, (await member.PutAsJsonAsync(path, new AllowedRepositoryDataRequest(true))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await agent.PutAsJsonAsync(path, new AllowedRepositoryDataRequest(true))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.PutAsJsonAsync($"{seed.Repositories}/{Guid.NewGuid()}/allowed-data", new AllowedRepositoryDataRequest(true))).StatusCode);
+        var allowed = await AllowTitlesAsync(owner, seed, connected.Repository.Id, true);
+        Assert.True(allowed.PullRequestTitles);
+        Assert.True(Assert.Single((await owner.GetFromJsonAsync<RepositoryResponse[]>(seed.Repositories, Json))!).PullRequestTitles);
+        await InDatabaseAsync(async db => Assert.Contains(await db.AuditLogs.Where(row => row.TenantId == seed.Tenant.Id).ToListAsync(),
+            row => row.Action == "project.repository.allowed_data_changed" && row.ActorId == seed.Owner.Id && JsonDocument.Parse(row.MetadataJson!).RootElement.GetProperty("pullRequestTitles").GetBoolean()));
+
+        // Now the title names work and is kept.
+        await gitHub.SendAsync("pull_request", Pull(7, "fix", "W-1: order", at: 2));
+        Assert.Equal("W-1: order", Assert.Single((await WorkAsync(owner, seed, "W-1")).PullRequests!).Title);
+
+        // Turned off again, the titles that were kept are forgotten at once.
+        Assert.False((await AllowTitlesAsync(owner, seed, connected.Repository.Id, false)).PullRequestTitles);
+        Assert.Equal(["", ""], await TitlesAsync(seed));
+        Assert.DoesNotContain("pull_request.title", (await EntryAsync(connected.Repository.Id)).AllowedMetadataFields);
+    }
+
+    [Fact]
+    public async Task Branch_names_and_titles_pass_the_content_policy_before_anything_is_kept()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        await CreateWorkAsync(owner, seed, "W-1");
+        var connected = await ConnectAsync(owner, seed, "acme/shop");
+        var gitHub = new GitHub(_server.CreateClient(), connected.Repository.Path, connected.Secret, "acme/shop");
+        await AllowTitlesAsync(owner, seed, connected.Repository.Id, true);
+
+        // A title with a secret in it is not kept, and work is found by the branch name only.
+        var (status, says) = await gitHub.AnswerAsync("pull_request", Pull(1, "feature/w-1", "W-1 uses ghp_abcdefghijklmnop", at: 1));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("title did not pass DevWeave's content policy", says);
+        Assert.Contains("found by the branch name only", says);
+        var shown = Assert.Single((await WorkAsync(owner, seed, "W-1")).PullRequests!);
+        Assert.Equal((1, ""), (shown.Number, shown.Title));
+
+        // A title that is code is not kept either, and the work it names does not count.
+        (status, says) = await gitHub.AnswerAsync("pull_request", Pull(2, "fix", "W-1 diff --git a/shop b/shop", at: 1));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("title did not pass", says);
+        Assert.Contains("no work is named", says);
+
+        // A branch name with a secret in it: neither the branch name nor the title is kept, and no work is found, not even by the title.
+        (status, says) = await gitHub.AnswerAsync("pull_request", Pull(3, "w-1-AKIAABCDEFGHIJKLMNOP", "W-1: order", at: 1));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("branch name did not pass DevWeave's content policy", says);
+        Assert.Contains("no work is found", says);
+        Assert.Equal([1], (await WorkAsync(owner, seed, "W-1")).PullRequests!.Select(entry => entry.Number));
+
+        // A title that was kept before is forgotten when a later one does not pass.
+        await gitHub.SendAsync("pull_request", Pull(1, "feature/w-1", "W-1: order", at: 2));
+        Assert.Equal("W-1: order", Assert.Single((await WorkAsync(owner, seed, "W-1")).PullRequests!).Title);
+        await gitHub.SendAsync("pull_request", Pull(1, "feature/w-1", "password=hunter2 W-1", at: 3));
+        Assert.Equal("", Assert.Single((await WorkAsync(owner, seed, "W-1")).PullRequests!).Title);
+
+        await InDatabaseAsync(async db =>
+        {
+            var kept = await db.PullRequests.Where(row => row.ProjectId == seed.Project.Id).OrderBy(row => row.Number).ToListAsync();
+            Assert.Equal([(1, "", "feature/w-1"), (2, "", "fix"), (3, "", "")], kept.Select(row => (row.Number, row.Title, row.Branch)));
+            Assert.Empty(kept.Single(row => row.Number == 3).WorkItemIds);
+        });
+    }
+
+    [Fact]
     public async Task Agents_learn_how_to_be_found_and_what_GitHub_says_about_their_work()
     {
         var seed = await SeedAsync();
@@ -222,7 +352,9 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
         var gitHub = new GitHub(_server.CreateClient(), connected.Repository.Path, connected.Secret, "acme/shop");
 
         var claimed = await CallAsync("claim_next_ready_work_item", new { estimateMinMinutes = 5, estimateMaxMinutes = 30 });
-        Assert.Contains("Put W-1 in the branch name", claimed.GetProperty("bundle").GetProperty("pullRequestRule").GetString());
+        var rule = claimed.GetProperty("bundle").GetProperty("pullRequestRule").GetString();
+        Assert.Contains("Put W-1 in the branch name", rule);
+        Assert.Contains("does not let DevWeave read titles", rule);
         var nothing = await CallAsync("report_work_item", new { key = "W-1", state = "Completed", reason = "Built it." });
         Assert.Contains("no pull request that names W-1", nothing.GetProperty("note").GetString());
 
@@ -278,7 +410,11 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
     {
         private const string Right = "right";
 
-        public async Task<HttpStatusCode> SendAsync(string kind, object message, bool asForm = false, string? signature = Right)
+        public async Task<HttpStatusCode> SendAsync(string kind, object message, bool asForm = false, string? signature = Right) =>
+            (await AnswerAsync(kind, message, asForm, signature)).Status;
+
+        /// <summary>What GitHub shows under Recent Deliveries: the status and DevWeave's sentence.</summary>
+        public async Task<(HttpStatusCode Status, string Says)> AnswerAsync(string kind, object message, bool asForm = false, string? signature = Right)
         {
             var body = JsonSerializer.SerializeToNode(message)!.AsObject();
             body["repository"] = JsonSerializer.SerializeToNode(new { id = 1, full_name = Repository });
@@ -290,8 +426,39 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
                 request.Headers.Add("X-Hub-Signature-256", signature == Right
                     ? $"sha256={Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(Secret), bytes))}" : signature);
             using var response = await Client.SendAsync(request);
-            return response.StatusCode;
+            var says = response.Content.Headers.ContentType?.MediaType == "application/json"
+                ? (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("message").GetString() ?? ""
+                : "";
+            return (response.StatusCode, says);
         }
+    }
+
+    private static async Task<RepositoryResponse> AllowTitlesAsync(HttpClient client, Seed seed, Guid repositoryId, bool pullRequestTitles)
+    {
+        using var response = await client.PutAsJsonAsync($"{seed.Repositories}/{repositoryId}/allowed-data", new AllowedRepositoryDataRequest(pullRequestTitles));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<RepositoryResponse>(Json))!;
+    }
+
+    /// <summary>The registry entry of a connection, read the way the database has it.</summary>
+    private async Task<Integration> EntryAsync(Guid repositoryId)
+    {
+        Integration? entry = null;
+        await InDatabaseAsync(async db =>
+        {
+            var connection = await db.RepositoryConnections.AsNoTracking().SingleAsync(row => row.Id == new RepositoryConnectionId(repositoryId));
+            Assert.NotNull(connection.IntegrationId);
+            entry = await db.Integrations.AsNoTracking().SingleAsync(row => row.Id == connection.IntegrationId!.Value);
+        });
+        return entry!;
+    }
+
+    private async Task<string[]> TitlesAsync(Seed seed)
+    {
+        string[] titles = [];
+        await InDatabaseAsync(async db => titles = await db.PullRequests.Where(row => row.ProjectId == seed.Project.Id)
+            .OrderBy(row => row.Number).Select(row => row.Title).ToArrayAsync());
+        return titles;
     }
 
     private static async Task<ConnectedRepositoryResponse> ConnectAsync(HttpClient client, Seed seed, string repository)

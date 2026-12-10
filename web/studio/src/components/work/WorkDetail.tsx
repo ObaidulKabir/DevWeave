@@ -4,7 +4,7 @@ import { apiFetch } from '../../lib/api';
 import { useTemplates } from '../../lib/catalogue';
 import { formatWhen } from '../../lib/format';
 import type { KnowledgeItem, KnowledgeRevision, WorkItem } from '../../lib/types';
-import { describeGitHub, workMark } from '../../lib/pullRequests';
+import { describeGitHub, whereToName, workMark } from '../../lib/pullRequests';
 import { criteriaOf, gistOf } from '../../lib/workBasis';
 import { waitingFor, workHistory, workSteps, type WorkEvent, type WorkStatus, type WorkTransition } from '../../lib/workStatus';
 import { useWorkspace } from '../../workspace/WorkspaceContext';
@@ -26,6 +26,7 @@ export function WorkDetail({
   nameOf,
   onOpen,
   gitHubConnected,
+  gitHubReadsTitles = false,
 }: {
   item: WorkItem;
   status: WorkStatus;
@@ -33,6 +34,8 @@ export function WorkDetail({
   onOpen: (id: string) => void;
   /** Null while that is not known. */
   gitHubConnected: boolean | null;
+  /** Whether a pull request title may name work, besides its branch name. */
+  gitHubReadsTitles?: boolean;
 }) {
   const { tenantId, project, live, run, knowledge, milestones, outline, workItems, refresh } = useWorkspace();
   const base = `/tenants/${tenantId}/projects/${project?.id}/work-items/${item.id}`;
@@ -85,6 +88,7 @@ export function WorkDetail({
 
   const pullRequests = item.pullRequests ?? [];
   const gitHub = describeGitHub(pullRequests);
+  const nameIn = whereToName(item.key, gitHubReadsTitles);
   const finished = item.reportedState === 'Completed' && item.plannedState !== 'Cancelled';
   const links = outline.links.filter((link) => link.workItemId === item.id);
   const milestone = milestones.find((entry) => entry.id === item.milestoneId);
@@ -154,7 +158,14 @@ export function WorkDetail({
             <GitHubPart pullRequests={pullRequests} />
           ) : gitHubConnected ? (
             <p className="text-sm leading-relaxed text-[var(--muted)]">
-              No pull request yet. It shows up here when its branch name or its title contains <span className="font-mono">{workMark(item.key)}</span>.
+              {nameIn ? (
+                <>No pull request yet. It shows up here when {nameIn} contains <span className="font-mono">{workMark(item.key)}</span>.</>
+              ) : (
+                <>
+                  No pull request can show up here. Only a title can name a key that is only letters, and this project does not let DevWeave read titles.{' '}
+                  <Link className="font-semibold text-[var(--signal)] hover:underline" to="/settings#github">Change that in Settings</Link>.
+                </>
+              )}
             </p>
           ) : (
             <p className="text-sm leading-relaxed text-[var(--muted)]">

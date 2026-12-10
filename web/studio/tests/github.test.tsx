@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RepositorySettingsPanel } from '../src/components/RepositorySettingsPanel';
-import { describeGitHub, workMark } from '../src/lib/pullRequests';
+import { describeGitHub, whereToName, workMark } from '../src/lib/pullRequests';
 import type { ConnectedRepository, PullRequest, WorkItem } from '../src/lib/types';
 import { WorkPage } from '../src/pages/WorkPage';
 
@@ -38,6 +38,13 @@ describe('what GitHub knows, in words', () => {
 
   it('puts a key that is an ordinary word in brackets', () => {
     expect([workMark('W-12'), workMark('login'), workMark('ক')]).toEqual(['W-12', '[login]', '[ক]']);
+  });
+
+  it('names work only where DevWeave looks, and git allows no brackets in a branch name', () => {
+    expect(whereToName('W-1', false)).toBe('its branch name');
+    expect(whereToName('W-1', true)).toBe('its branch name or its title');
+    expect(whereToName('login', true)).toBe('its title');
+    expect(whereToName('login', false)).toBeNull();
   });
 });
 
@@ -79,7 +86,19 @@ describe('GitHub on the Work page', () => {
 
   it('says what to write when no pull request names the work, and offers to connect when nobody listens', async () => {
     open([item]);
-    expect(await screen.findByText(/No pull request yet/)).toBeTruthy();
+    // Titles are not read unless somebody allowed it, so only the branch name counts.
+    expect((await screen.findByText(/No pull request yet/)).textContent).toBe('No pull request yet. It shows up here when its branch name contains W-1.');
+    cleanup();
+
+    repositories = [{ ...repositories[0], pullRequestTitles: true }];
+    open([item]);
+    expect((await screen.findByText(/No pull request yet/)).textContent).toContain('when its branch name or its title contains W-1');
+    cleanup();
+
+    repositories = [{ ...repositories[0], pullRequestTitles: false }];
+    open([{ ...item, key: 'login' }]);
+    expect(await screen.findByText(/No pull request can show up here/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Change that in Settings' }).getAttribute('href')).toBe('/settings#github');
     cleanup();
 
     repositories = [];
@@ -90,6 +109,11 @@ describe('GitHub on the Work page', () => {
     open([{ ...item, reportedState: 'NotStarted', reportedBy: null }]);
     await act(async () => undefined);
     expect(screen.queryByText('On GitHub')).toBeNull();
+  });
+
+  it('shows a pull request whose title DevWeave may not keep by its number', () => {
+    open([{ ...item, pullRequests: [pull({ title: '' })] }]);
+    expect(within(screen.getByRole('article')).getByRole('link', { name: '#7' }).getAttribute('href')).toBe('https://github.com/acme/shop/pull/7');
   });
 
   it('keeps up while the page is open, but not over a newer answer', async () => {
@@ -128,6 +152,10 @@ describe('connecting a repository', () => {
         return Promise.resolve({ repository: repositories[0], secret: 's3cret' });
       }
       if (init?.method === 'DELETE') repositories = [];
+      if (init?.method === 'PUT') {
+        repositories = repositories.map((entry) => ({ ...entry, pullRequestTitles: JSON.parse(String(init.body)).pullRequestTitles }));
+        return Promise.resolve(repositories[0]);
+      }
       return Promise.resolve(repositories);
     });
   });
@@ -148,6 +176,22 @@ describe('connecting a repository', () => {
     await act(() => vi.advanceTimersByTimeAsync(5_000));
     expect(screen.getByRole('status').textContent).toMatch(/^It works\. GitHub last wrote today at /);
     expect(screen.queryByLabelText(/^Secret/)).toBeNull();
+  });
+
+  it('reads pull request titles only when somebody allows it', async () => {
+    repositories = [heard('2026-12-07T10:00:00Z')];
+    render(<MemoryRouter><RepositorySettingsPanel /></MemoryRouter>);
+    const titles = (await screen.findByRole('checkbox', { name: /Read pull request titles/ })) as HTMLInputElement;
+    expect(titles.checked).toBe(false);
+
+    fireEvent.click(titles);
+    await waitFor(() => expect((screen.getByRole('checkbox', { name: /Read pull request titles/ }) as HTMLInputElement).checked).toBe(true));
+    expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/p1/repositories/r1/allowed-data', { method: 'PUT', body: JSON.stringify({ pullRequestTitles: true }) });
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Read pull request titles/ }));
+    await waitFor(() => expect((screen.getByRole('checkbox', { name: /Read pull request titles/ }) as HTMLInputElement).checked).toBe(false));
+    expect(apiFetch).toHaveBeenLastCalledWith('/tenants/t1/projects/p1/repositories');
+    expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/p1/repositories/r1/allowed-data', { method: 'PUT', body: JSON.stringify({ pullRequestTitles: false }) });
   });
 
   it('asks before it stops something that works', async () => {

@@ -4985,6 +4985,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ConnectedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("IntegrationId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset?>("LastHeardAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -4995,6 +4998,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
+                    b.Property<bool>("PullRequestTitles")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Repository")
                         .IsRequired()
                         .HasMaxLength(255)
@@ -5004,6 +5010,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("IntegrationId")
+                        .IsUnique();
 
                     b.HasIndex("ProjectId", "TenantId");
 
@@ -6038,6 +6047,11 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("DevWeave.Domain.SourceControl.RepositoryConnection", b =>
                 {
+                    b.HasOne("DevWeave.Domain.Integrations.Integration", null)
+                        .WithMany()
+                        .HasForeignKey("IntegrationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("DevWeave.Domain.Projects.Project", null)
                         .WithMany()
                         .HasForeignKey("ProjectId", "TenantId")

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { apiFetch } from '../lib/api';
 import { relationWords, useRelationPhrases, useRelationTypes, useTemplates } from '../lib/catalogue';
 import { categoryRank, knowledgeKind } from '../lib/knowledgeKind';
@@ -23,8 +23,9 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
   const [note, setNote] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [lines, setLines] = useState<RoutedLine[]>([]);
-  const [hoverItem, setHoverItem] = useState<string | null>(null);
-  const [hoverEdge, setHoverEdge] = useState<string | null>(null);
+  const [pointedAt, pointAt] = useSettledHover();
+  const hoverItem = pointedAt?.kind === 'item' ? pointedAt.id : null;
+  const hoverEdge = pointedAt?.kind === 'edge' ? pointedAt.id : null;
   const [hoverGroup, setHoverGroup] = useState<string | null>(null);
   const [pinnedGroup, setPinnedGroup] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -33,6 +34,7 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
   const fitPasses = useRef(0);
   const canvasRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
 
   const active = relationships.filter((edge) => edge.status === 'Active');
   const source = knowledge.find((item) => item.id === sourceId) ?? null;
@@ -166,15 +168,16 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
     };
   }, [fullscreen]);
 
-  // Fullscreen: the room the graph has, and the board's own size, so it can be scaled to fit.
+  // Fullscreen: the room the graph has, and the board's own size, so it can be scaled to fit. The room is read from
+  // the frame around the scroller, which scrollbars coming and going cannot change, so fitting never feeds on itself.
   useLayoutEffect(() => {
-    const scroller = scrollerRef.current;
+    const viewport = viewportRef.current;
     const canvas = canvasRef.current;
-    if (!fullscreen || !scroller || !canvas) return;
+    if (!fullscreen || !viewport || !canvas) return;
     const measure = () => {
       const next = {
-        viewWidth: Math.max(0, scroller.clientWidth - FRAME_PAD * 2),
-        viewHeight: Math.max(0, scroller.clientHeight - FRAME_PAD * 2),
+        viewWidth: Math.max(0, viewport.clientWidth - FRAME_PAD * 2),
+        viewHeight: Math.max(0, viewport.clientHeight - FRAME_PAD * 2),
         boardWidth: canvas.offsetWidth,
         boardHeight: canvas.offsetHeight,
       };
@@ -187,7 +190,7 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
-    observer.observe(scroller);
+    observer.observe(viewport);
     observer.observe(canvas);
     return () => observer.disconnect();
   }, [fullscreen]);
@@ -210,6 +213,9 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
     fitPasses.current += 1;
     setZoom(next);
   }, [frame, fullscreen, fitting, zoom, narrowest]);
+
+  // Whether the scaled board is inside the frame; Fit hides the scrollbars only then (a huge board at the smallest zoom still scrolls).
+  const fitsView = Math.floor(frame.boardWidth * zoom) <= frame.viewWidth + 1 && Math.floor(frame.boardHeight * zoom) <= frame.viewHeight + 1;
 
   function zoomTo(value: number) {
     setFitting(false);
@@ -240,6 +246,9 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
   const lit = hovered
     ? new Set([...hovered.flatMap((edge) => [edge.sourceItemId, edge.targetItemId]), ...(hoverItem ? [hoverItem] : [])])
     : null;
+  // Pointing at a card or a line only brings its lines forward; fading the other cards is kept for a chosen colour,
+  // so moving the pointer across the board never flashes the whole of it.
+  const fadeOthers = !pointedAt && (hoverGroup !== null || pinnedGroup !== null);
   const edgeById = new Map(linked.map((edge) => [edge.id, edge]));
   const drawn = lines.filter((line) => edgeById.has(line.id));
   const ordered = [...drawn].sort((a, b) => Number(focus?.has(a.id) ?? false) - Number(focus?.has(b.id) ?? false));
@@ -511,8 +520,11 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
       {!live && knowledge.length === 0 ? (
         <p className={fullscreen ? 'p-5 text-sm text-[var(--muted)]' : 'mt-4 text-sm text-[var(--muted)]'}>Sign in to connect the knowledge items.</p>
       ) : (
-        <div className={fullscreen ? 'relative min-h-0 flex-1' : 'relative'}>
-        <div ref={scrollerRef} className={fullscreen ? 'absolute inset-0 overflow-auto' : 'mt-3 overflow-x-auto pb-2'}>
+        <div ref={viewportRef} className={fullscreen ? 'relative min-h-0 flex-1' : 'relative'}>
+        <div
+          ref={scrollerRef}
+          className={fullscreen ? `absolute inset-0 ${fitting && fitsView ? 'overflow-hidden' : 'overflow-auto'}` : 'mt-3 overflow-x-auto pb-2'}
+        >
           <div
             className={fullscreen ? 'relative' : 'contents'}
             style={fullscreen ? { width: Math.floor(frame.boardWidth * zoom) + FRAME_PAD * 2, height: Math.floor(frame.boardHeight * zoom) + FRAME_PAD * 2 } : undefined}
@@ -541,7 +553,7 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
                   <ul className="mt-2.5 space-y-2.5">
                     {column.items.map((item) => {
                       const reachable = !source || types.length === 0 || item.id === source.id || relationOptions(types, source, item, relationships).length > 0 || between(active, source.id, item.id).length > 0;
-                      const faded = source ? !reachable : lit ? !lit.has(item.id) : false;
+                      const faded = source ? !reachable : fadeOthers && lit ? !lit.has(item.id) : false;
                       const kind = knowledgeKind(item.typeId, templates);
                       const own = active.filter((edge) => edge.sourceItemId === item.id || edge.targetItemId === item.id);
                       const chosen = item.id === sourceId || item.id === targetId;
@@ -552,10 +564,10 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
                             data-knowledge-id={item.id}
                             aria-pressed={chosen}
                             onMouseDown={(event) => event.preventDefault()}
-                            onMouseEnter={() => setHoverItem(item.id)}
-                            onMouseLeave={() => setHoverItem(null)}
-                            onFocus={() => setHoverItem(item.id)}
-                            onBlur={() => setHoverItem(null)}
+                            onMouseEnter={() => pointAt({ kind: 'item', id: item.id })}
+                            onMouseLeave={() => pointAt(null)}
+                            onFocus={() => pointAt({ kind: 'item', id: item.id }, true)}
+                            onBlur={() => pointAt(null, true)}
                             className={`block w-full rounded-xl border bg-white px-3 py-2.5 text-left shadow-[0_1px_2px_rgba(11,19,32,0.06)] transition-[opacity,box-shadow,border-color] duration-150 hover:shadow-[0_4px_14px_rgba(11,19,32,0.10)] ${
                               item.id === sourceId
                                 ? 'border-[#0b5f59] ring-2 ring-[#0b5f59]/30'
@@ -615,7 +627,7 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
                   const colour = colourOf(edge);
                   const state = !focus ? 'rest' : focus.has(line.id) ? 'focus' : 'dim';
                   return (
-                    <g key={line.id} opacity={state === 'dim' ? 0.14 : 1} style={{ transition: 'opacity 150ms' }}>
+                    <g key={line.id} opacity={state === 'dim' ? 0.22 : 1} style={{ transition: 'opacity 150ms' }}>
                       <path d={line.d} fill="none" stroke="#ffffff" strokeWidth={state === 'focus' ? 7 : 6} strokeLinejoin="round" />
                       <path d={line.d} fill="none" stroke={colour} strokeWidth={state === 'focus' ? 2.75 : 2} strokeLinejoin="round" />
                       <circle cx={line.start.x} cy={line.start.y} r={3.25} fill="#ffffff" stroke={colour} strokeWidth={2} />
@@ -626,8 +638,8 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
                         stroke="transparent"
                         strokeWidth={14}
                         style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
-                        onMouseEnter={() => setHoverEdge(line.id)}
-                        onMouseLeave={() => setHoverEdge(null)}
+                        onMouseEnter={() => pointAt({ kind: 'edge', id: line.id })}
+                        onMouseLeave={() => pointAt(null)}
                         onClick={() => clickLine(edge)}
                       >
                         <title>{lineSentence(edge, knowledge, phrases)}</title>
@@ -676,6 +688,32 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
       )}
     </section>
   );
+}
+
+type PointedAt = { kind: 'item' | 'edge'; id: string } | null;
+
+/** How long the pointer rests on a card or line before its lines come forward, and how long they stay after it leaves. */
+const SETTLE_MS = 90;
+const LINGER_MS = 220;
+
+/**
+ * What the pointer is on, changed only once it settles: a card's lines come forward after a short rest, and stay
+ * while the pointer crosses a gap or a line on its way to the next card, so sweeping across the board does not flash.
+ * Keyboard focus passes `now` to change at once.
+ */
+function useSettledHover(): [PointedAt, (next: PointedAt, now?: boolean) => void] {
+  const [pointedAt, setPointedAt] = useState<PointedAt>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const point = useCallback((next: PointedAt, now = false) => {
+    window.clearTimeout(timer.current);
+    if (now) {
+      setPointedAt(next);
+      return;
+    }
+    timer.current = window.setTimeout(() => setPointedAt(next), next ? SETTLE_MS : LINGER_MS);
+  }, []);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return [pointedAt, point];
 }
 
 /** A column, with the gap on its left that the lines beside it run down. */

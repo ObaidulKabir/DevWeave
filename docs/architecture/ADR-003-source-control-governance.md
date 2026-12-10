@@ -52,7 +52,11 @@ Backlog B3 asks for the first real GitHub adapter with a protected integration q
    to a vault. Repository references (PRJ-005) stay. Neither is replaced.
 5. **One Studio page, Source control, holds every source-control view and action.** Other pages show at most a
    read-only status that links to it.
-6. **DevWeave handing out push access waits for R2.** In customer-managed execution the customer controls
+6. **The DevWeave GitHub App may not read code.** It gets Checks (write), Pull requests (read) and Metadata (read), and
+   never Contents. Decided by the project owner on 2026-12-11. So pushes keep coming through each repository's webhook,
+   and no control checks whether a branch contains the pinned commit, because GitHub answers that only to an app that
+   may read code.
+7. **DevWeave handing out push access waits for R2.** In customer-managed execution the customer controls
    repository permission (DEVW-ARCH-001 §13.2).
 
 ## Rejected alternatives

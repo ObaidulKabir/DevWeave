@@ -108,7 +108,7 @@ Server). So DevWeave has these ways to govern:
 | A | **Push to the lease's branch.** Each lease works on its own branch, `devweave/<work key>-<start of the lease's id>`, for example `devweave/W-12-1f3a9c2e` (MCO-BR-07). Not the fence: anybody can read a branch name, and the fence is what lets a holder renew | Flags agent pushes and pull requests from any other branch | GitHub branch rules let agents create and update only `devweave/**`. People keep full access | Rulesets. Agents' GitHub accounts must not be repository admins |
 | B | **Push only while holding a live lease** | Flags a push to a lease branch after its lease expired, was released or was stopped | No live lease, no token (control H) | Control H, so R2 |
 | C | **Stay inside the lease's scope.** Changed paths must sit inside the lease's `resourceScope` | Flags each push that changes paths outside it | The merge check fails until the out-of-scope changes are gone | Changed paths allowed, and control F |
-| D | **Start from the pinned commit.** The branch must contain the campaign's pinned commit | Flags a branch that does not | The merge check fails | Control F |
+| D | **Start from the pinned commit.** The branch must contain the campaign's pinned commit. **Left out** (decided 2026-12-11): GitHub answers this only to an app that may read code | — | — | — |
 | E | **Take change sets from GitHub** | DevWeave records a change set from every push and marks any agent-reported one that does not match. "Enforce" does not apply | — | Changed paths allowed |
 | F | **Merge only with DevWeave's check.** Set per campaign; the project's setting is the default (MCO-BR-08) | DevWeave posts the check as *neutral*, with its findings, so it never blocks | DevWeave posts pass or fail, and the owner makes the check required on the target branch. It passes only when the work is still on the current plan, its work report says Succeeded, its integration request was accepted by a person, and every Enforce control above holds | The DevWeave GitHub App, plus a ruleset requiring the check |
 | G | **A person reviews before merge.** Set per campaign, like F | Shows whether the target branch requires an approving review | DevWeave's check also waits for an approving review by a person, not an agent | Control F |
@@ -264,9 +264,8 @@ page. It shows the same records.
 
 - **No code.**
   - Push events carry changed paths. DevWeave keeps them only when the owner allows it.
-  - To check that a branch contains the pinned commit, DevWeave asks GitHub for the comparison status and counts
-    only, for example through the GraphQL comparison of two refs. This must be confirmed to return no diffs before
-    phase 2 is built.
+  - The GitHub App has no Contents permission, so it cannot read code even by mistake (decided 2026-12-11). DevWeave
+    therefore does not check whether a branch contains the pinned commit.
   - It never calls the compare, commit or pull-request-files REST APIs, which return diffs.
   - If a push is too large to list its paths, the scope is marked unknown and flagged; DevWeave does not fetch more.
 - **Content policy.**
@@ -340,8 +339,8 @@ Each phase's pull request names what it serves, as `docs/version-policy.md` requ
    - The DevWeave GitHub App and the `devweave/coordination` check (F, G), with campaign overrides.
    - Enforce for A and C, and the branch-rule re-check.
    - The app gets no Contents permission, because that lets an app read code ([setup](../ops/github-app.md)). GitHub then
-     sends it no push events, so pushes keep coming through each repository's webhook. D needs Contents and stays
-     unavailable, unless the owner decides otherwise (section 12).
+     sends it no push events, so pushes keep coming through each repository's webhook. D needs Contents, so it is left
+     out (section 12).
 4. **Push access through DevWeave** (R2, not before R1 is recorded closed):
    - Control H and Enforce for B.
    - The secret broker.
@@ -372,8 +371,9 @@ who never turns a control on sees no change in what agents may do.
 4. Should changed paths and pull-request titles be allowed by default when a repository is connected, or only when
    the owner turns them on (proposed)?
 5. Should Watch findings also notify the owner by email, or only appear in Studio and Live?
-6. May the GitHub App have the Contents permission, so that D (start from the pinned commit) works? It would let the app
-   read code, which DevWeave otherwise never can. Proposed: no, and leave D out.
+6. ~~May the GitHub App have the Contents permission, so that D (start from the pinned commit) works?~~ **Decided
+   2026-12-11 by the project owner: no.** It would let the app read code, which DevWeave otherwise never can. D is left
+   out, also of the presets in section 4.
 
 ## 13. What the DevWeave assistant can do here
 

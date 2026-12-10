@@ -21,8 +21,9 @@ Two things follow from leaving it out:
 - **Pushes keep coming through the webhook of each repository.** GitHub sends push events to an app only when the app may read
   Contents. The webhook that exists today needs no such permission, so it stays.
 - **"Start from the pinned commit" is not possible this way.** GitHub answers whether a branch contains a commit only to somebody who
-  may read Contents, and its answer contains the changes themselves. This control stays unavailable unless the owner decides
-  otherwise.
+  may read Contents, and its answer contains the changes themselves. DevWeave does not offer this control.
+
+This is a decision (ADR-003, 2026-12-11), not only a setting: do not add Contents to the app later to make something work.
 
 ## Register it
 

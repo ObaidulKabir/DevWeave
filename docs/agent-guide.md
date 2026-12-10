@@ -64,7 +64,7 @@ collections:
 | `list_relation_types` | `{ "relationTypes": [ { "code", "name", "phrase", "inversePhrase", "meaning", "group", "allowedSourceTypeIds", "allowedTargetTypeIds", "withinFamily", "details", ... } ] }` |
 | `list_relations` | `{ "relations": [ { "id", "reads", "relationTypeCode", "sourceItemId", "sourceKey", "targetItemId", "targetKey", "rationale", "details" } ], "truncated", "yourProposals": [ { "status", "decisionNote", ... } ] }` |
 | `get_implementation_bundle` | `{ "workItem", "warnings": [], "history": [ { "who", "what", "reason", "at" } ], "types": {}, "sections": [ { "section", "title", "items": [ { "id", "key", "title", "type", "revisionNumber", "approved", "connections", "content" } ] } ], "technology": [], "leftOut": [] }` |
-| `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl" } ] }` |
+| `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl", "isPrimary" } ] }` |
 | `list_work_items` | `{ "workItems": [ { "id", "key", "plannedState", "reportedState", "verificationState", "approvalState", "version", ... } ] }` |
 | `list_work_packages` | `{ "workPackages": [ ... ] }` |
 | `list_spec_topics` / `next_open_topics` | `{ "topics": [ ... ] }` |
@@ -159,7 +159,7 @@ a person approved it, tests passed, git merged, or production changed.
 
 1. `initialize` with protocol version `2026-07-28`, then `tools/list`. Another version is refused. Omitting the version accepts the advertised one. The list is your grant. A missing tool means you are the wrong agent for that case.
 2. Execution: `register_runtime`, then send `X-Runtime-Id` on every later call. Capability, provider, location, workspace, and billing stay on that runtime. They are not campaign fields, and registration does not provision a runner.
-3. `list_codebase_targets`. Clone or pull **that** provider, repository, and branch from the git host. If the list is empty, a planning agent must register the pointer before anyone codes.
+3. `list_codebase_targets`. Clone or pull **that** provider, repository, and branch from the git host. If a repository is listed more than once, take the one with `isPrimary`. If the list is empty, a planning agent must register the pointer before anyone codes.
 4. Planning: `read_plan_outline` and `get_effective_spec`. Execution: `get_plan_status`, then `list_channels` and `read_messages_after_cursor` so you catch up after a disconnect.
 5. `acknowledge_messages` through the sequence you have applied. Acknowledgement is only that cursor. Replay records read. Neither one records acceptance.
 
@@ -311,10 +311,11 @@ Work is only claimable when a person has accepted it: planning agents grow the b
    - `sections`, in the order you need them: `build` (the approved revision to build), `openPoints`, `checks` (its tests), `requirements`, `parts`, `rules`, `contracts`, `data`, `behaviour`, `access`, `operation`, `terms` and `purpose`. Build what is under `build`; the rest is what it touches and must respect. `connections` say how each item came to be there: a relation, its place in the plan, or the work naming it. `answers` on an item are what a reviewer asked about it and was told.
    - `history`: what happened to this work before, oldest first, and what people and agents wrote. If it was sent back, put right what the person said and look in the repository for what is already there. Do not start over.
    - `types`: what each kind of design item is, such as a domain event or a state machine.
+   - `pullRequestRule`, when the project listens to GitHub: what to put in the branch name of your pull request, or in its title where the project lets DevWeave read titles. Without it, the person who checks the work cannot see its tests. `pullRequests` are the ones that already name this work. If one is open, go on there instead of opening another.
    - `technology`: the choices that bind the project. `resolve_spec` explains one.
    - Content stops at about 40,000 characters. `leftOut` names what did not fit. Read one of those, or anything else you want to know more about, with `get_implementation_bundle` and `knowledgeItemId`, as often as you need while you work. Read the work's own bundle again after a pause, and when you take work over.
 3. Do the work (C6 for code changes). While you work, send `heartbeat_work_item` with a note well within your upper bound. To work past the bound, send `remainingMaxMinutes` before you reach it; a note alone does not move the deadline.
-4. Finish with `report_work_item` `Completed` (or `Failed` with the reason). Say what you built and how you checked it: a person reads that beside the acceptance criteria, then finishes the work or sends it back with a reason. Work that was sent back is ready again, for you or another agent. Give it back with `release_work_item` when you cannot or will not do it. A crash or a stop request is a release, not a failure.
+4. Finish with `report_work_item` `Completed` (or `Failed` with the reason). Say what you built and how you checked it: a person reads that beside the acceptance criteria, then finishes the work or sends it back with a reason. If the project listens to GitHub, `note` in the answer says when no pull request names the work, or which of its tests failed or still run. If tests failed, report `InProgress` again and put it right before a person has to send it back. Work that was sent back is ready again, for you or another agent. Give it back with `release_work_item` when you cannot or will not do it. A crash or a stop request is a release, not a failure.
 5. If a heartbeat is refused with `conflict`, the claim was taken over after you overran. Stop, and do not report or release it.
 
 A reference implementation of exactly this loop is in `src/DevWeave.AgentClient` (no other DevWeave references, so an agent host can reference it or copy the two files):
@@ -440,7 +441,7 @@ calling `POST .../coordination/integration-queue/{id}/decide` gets HTTP 403.
 | `read_plan_outline` | Read the outline, revision-pinned work links and your own proposals | none |
 | `propose_initial_plan` | Submit a plan bundle for Owner approval. Empty outline uses `requireEmptyProject: true`, including an existing git product. `false` still cannot add a second outline root. The bundle has no Done status | `idempotencyKey`, `knowledge`, `outline`, optional relations/work/`codebaseTargets`, `requireEmptyProject` |
 | `list_codebase_targets` | List registered git-host pointers (no source) | none |
-| `register_codebase_target` | Record a git identity (`owner/name` or clean remote URL + branch + SHA). Planning only. | `provider`, `repositoryId`, `targetBranch`, `baseCommitSha` |
+| `register_codebase_target` | Record a git identity (`owner/name` or clean remote URL + branch + SHA). Planning only. A pointer that an Owner or Admin retired is refused and is not listed; do not register it again. | `provider`, `repositoryId`, `targetBranch`, `baseCommitSha` |
 | `propose_plan_expansion` | Suggest a child item for human review | `parentItemId`, `key`, `title`, `typeId`, `rationale` |
 | `propose_work_item` | Suggest one claimable unit of work against an approved outline item; a person creates it. Dependencies you name plus ones inferred from `depends_on` relations | `knowledgeItemId`, `key`, `title`, `description`, optional `dependsOn` |
 | `list_relations` | Read the recorded relations, each as a sentence with its reason and details, and what became of the ones you proposed | optional `itemId`, `relationTypeCode` |
@@ -513,6 +514,8 @@ Errors are JSON-RPC errors with a stable `code` and a `data.kind`. React to the 
 - A new baseline suspends older campaigns first. Continuation of unaffected work requires an Owner rebase
   decision and a new package; DevWeave does not push that decision to your IDE. Re-verification of evidence
   pinned to an old requirement revision is not automatic.
+- What GitHub says about a pull request is shown to people and to you. It never changes the state of Work: a merged
+  pull request is not reported, checked or approved work. Pull requests from forks are not shown.
 - There is no MCP tool to merge git, verify Work, approve Work, resolve a semantic conflict, or deploy.
   Those stay on Studio or the API.
 - Coordination tools check your authentication and project; planning and specification tools also check

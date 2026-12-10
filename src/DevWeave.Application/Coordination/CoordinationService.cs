@@ -6,6 +6,7 @@ using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Application.Security;
 using DevWeave.Contracts.Planned.V1;
 using DevWeave.Application.Planning;
+using DevWeave.Application.SourceControl;
 using DevWeave.Application.Specifications;
 using DevWeave.Domain.Agents;
 using DevWeave.Domain.Lifecycle;
@@ -333,6 +334,9 @@ public sealed class CoordinationService :
             var target = await _repository.GetCodebaseTargetByIdAsync(scope.TenantId, new CodebaseTargetId(id), ct);
             if (target is null || target.ProjectId != scope.ProjectId)
                 throw new NotFoundException("Codebase target was not found within this project.");
+            if (target.IsRetired)
+                throw new ConflictException(
+                    $"The repository pointer {target.RepositoryId} at {target.BaseCommitSha} is retired. Choose another one, or ask an Owner or Admin to restore it.");
             if (string.IsNullOrWhiteSpace(target.BaseCommitSha))
                 throw new ArgumentException("A codebase target is missing its pinned commit.");
             targets.Add(target);
@@ -1098,6 +1102,9 @@ public sealed class CoordinationService :
 
         var existing = await _repository.FindCodebaseTargetAsync(
             scope.TenantId, scope.ProjectId, resolvedProvider, resolvedRepo, resolvedBranch, resolvedSha, ct);
+        if (existing is { IsRetired: true })
+            throw new ConflictException(
+                $"The repository pointer {resolvedRepo} at {resolvedSha} was retired by an Owner or Admin. They can restore it, or register a newer commit instead.");
         if (existing is not null)
             return existing.Id.Value;
 
@@ -1109,6 +1116,11 @@ public sealed class CoordinationService :
             resolvedBranch,
             resolvedSha);
 
+        // The first pointer of a repository is its primary one. Later ones wait until an Owner or Admin chooses them.
+        var known = await _repository.ListCodebaseTargetsByProjectAsync(scope.TenantId, scope.ProjectId, ct);
+        if (!known.Any(other => other.IsPrimary && other.IsSameRepositoryAs(resolvedProvider, resolvedRepo)))
+            target.MakePrimary();
+
         await _repository.AddCodebaseTargetAsync(target, ct);
         await _uow.SaveChangesAsync(ct);
         return target.Id.Value;
@@ -1116,26 +1128,15 @@ public sealed class CoordinationService :
 
     public async Task<IReadOnlyList<CodebaseTargetView>> ListAsync(AuthorizedScope scope, CancellationToken ct = default)
     {
+        return (await ListWithRetiredAsync(scope, ct)).Where(target => target.State != nameof(CodebaseTargetState.Retired)).ToArray();
+    }
+
+    public async Task<IReadOnlyList<CodebaseTargetView>> ListWithRetiredAsync(AuthorizedScope scope, CancellationToken ct = default)
+    {
         if (scope.ProjectId is null)
             throw new ArgumentException("Codebase targets require a project scope.");
         var targets = await _repository.ListCodebaseTargetsByProjectAsync(scope.TenantId, scope.ProjectId, ct);
-        return targets.Select(ToView).ToArray();
-    }
-
-    private static CodebaseTargetView ToView(CodebaseTarget target)
-    {
-        var browse = string.Equals(target.Provider, "github", StringComparison.OrdinalIgnoreCase)
-            ? $"https://github.com/{target.RepositoryId}"
-            : null;
-        return new CodebaseTargetView(
-            target.Id.Value,
-            target.Provider,
-            target.RepositoryId,
-            target.TargetBranch,
-            target.BaseCommitSha,
-            $"{target.Provider}:{target.RepositoryId}@{target.TargetBranch}#{target.BaseCommitSha}",
-            browse,
-            target.CreatedAt);
+        return targets.Select(RepositoryPointers.View).ToArray();
     }
 
     private static void RejectUnsafeRepositoryIdentity(string repositoryId, string targetBranch, string baseCommitSha)
@@ -1421,12 +1422,42 @@ public sealed class CoordinationService :
             item.Decide(true, "Accepted: the work package is still part of the current plan.", expectedFence);
         else
             item.Decide(false, refusal, expectedFence);
-        await _uow.SaveChangesAsync(ct);
+        return await SaveIntegrationStepAsync(scope, item, "integration.decided", ct);
+    }
 
-        return new Decision(
-            item.Status.ToString(),
-            item.Outcome!,
-            "1.0");
+    public async Task<Decision> RejectAsync(AuthorizedScope scope, Guid queueItemId, string reason, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ArgumentException("Say why it is rejected.");
+        var item = await RequireQueueItemAsync(scope, queueItemId, ct);
+        await RequireAllowedTextAsync(reason, ct);
+        item.Decide(false, $"Rejected: {reason.Trim()}", item.Fence ?? 0);
+        return await SaveIntegrationStepAsync(scope, item, "integration.rejected", ct);
+    }
+
+    private async Task<IntegrationQueueItem> RequireQueueItemAsync(AuthorizedScope scope, Guid queueItemId, CancellationToken ct)
+    {
+        var item = await _repository.GetQueueItemByIdAsync(scope.TenantId, new IntegrationQueueItemId(queueItemId), ct);
+        if (item is null || item.ProjectId != scope.ProjectId)
+            throw new NotFoundException("Queue item not found.");
+        return item;
+    }
+
+    /// <summary>Notes on an integration pass the same content policy as every other text that comes in: no secrets, no source code.</summary>
+    private async Task RequireAllowedTextAsync(string text, CancellationToken ct)
+    {
+        var inspection = await _inspector.InspectAsync(string.Empty, "text/plain", System.Text.Encoding.UTF8.GetBytes(text), ct);
+        if (inspection.Verdict != ContentVerdict.Allow)
+            throw new ArgumentException($"The content policy does not allow this note. {string.Join(" ", inspection.Reasons)}");
+    }
+
+    /// <summary>The item keeps only the note of its last step. The audit log keeps every one, with who recorded it.</summary>
+    private async Task<Decision> SaveIntegrationStepAsync(AuthorizedScope scope, IntegrationQueueItem item, string action, CancellationToken ct)
+    {
+        await _audit.AddAsync(AuditRecord.Record(scope.TenantId, scope.ActorId, action, "IntegrationQueueItem", item.Id.Value.ToString(),
+            JsonSerializer.Serialize(new { projectId = scope.ProjectId!.Value, status = item.Status.ToString(), outcome = item.Outcome })), ct);
+        await _uow.SaveChangesAsync(ct);
+        return new Decision(item.Status.ToString(), item.Outcome!, "1.0");
     }
 
     // --- IKillSwitchAuthority ---
@@ -1459,14 +1490,10 @@ public sealed class CoordinationService :
         if (!Enum.TryParse<IntegrationStatus>(stage, ignoreCase: true, out var parsed))
             throw new ArgumentException($"Unknown integration stage '{stage}'.");
 
-        var item = await _repository.GetQueueItemByIdAsync(scope.TenantId, new IntegrationQueueItemId(queueItemId), ct)
-            ?? throw new NotFoundException("Queue item not found.");
-        if (item.ProjectId != scope.ProjectId)
-            throw new NotFoundException("Queue item not found.");
-
-        item.RecordStage(parsed, note);
-        await _uow.SaveChangesAsync(ct);
-        return new Decision(item.Status.ToString(), item.Outcome!, "1.0");
+        var item = await RequireQueueItemAsync(scope, queueItemId, ct);
+        await RequireAllowedTextAsync(note ?? string.Empty, ct);
+        item.RecordStage(parsed, note!);
+        return await SaveIntegrationStepAsync(scope, item, "integration.stage_recorded", ct);
     }
 
     public async Task DeactivateAsync(AuthorizedScope scope, Guid killSwitchId, CancellationToken ct = default)

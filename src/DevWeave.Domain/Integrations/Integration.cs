@@ -52,6 +52,21 @@ public sealed class Integration
         UpdatedAt = DateTimeOffset.UtcNow;
     }
 
+    /// <summary>Connects it again with a new credential, after it was disconnected or suspended, or to replace the credential.</summary>
+    public void Reconnect(string credentialRef)
+    {
+        RotateCredential(credentialRef);
+        Status = IntegrationStatus.Connected;
+    }
+
+    /// <summary>Replaces the list of metadata fields the provider may send and DevWeave may keep.</summary>
+    public void AllowMetadata(IReadOnlyList<string> allowedMetadataFields)
+    {
+        ArgumentNullException.ThrowIfNull(allowedMetadataFields);
+        AllowedMetadataFields = allowedMetadataFields.ToArray();
+        UpdatedAt = DateTimeOffset.UtcNow;
+    }
+
     public void Disconnect()
     {
         Status = IntegrationStatus.Disconnected;

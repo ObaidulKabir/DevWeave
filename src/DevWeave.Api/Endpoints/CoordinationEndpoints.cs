@@ -2,8 +2,10 @@ using DevWeave.Api.Security;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Application.Planning;
+using DevWeave.Application.SourceControl;
 using DevWeave.Contracts.Planned.V1;
 using DevWeave.Domain.Agents;
+using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Projects;
 using Microsoft.AspNetCore.Mvc;
@@ -38,7 +40,15 @@ public static class CoordinationEndpoints
             .RequireAgentGrant(AgentGrantRequirement.SameAsTool("register_codebase_target"));
         group.MapGet("/codebase-targets", ListCodebaseTargetsAsync)
             .RequireAgentGrant(AgentGrantRequirement.SameAsTool("list_codebase_targets"));
+        // What an Owner or Admin does with the pointers; RepositoryPointers checks that they are one.
+        group.MapPost("/codebase-targets/{targetId:guid}/retire", RetireCodebaseTargetAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
+        group.MapPost("/codebase-targets/{targetId:guid}/restore", RestoreCodebaseTargetAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
+        group.MapPost("/codebase-targets/{targetId:guid}/primary", MakeCodebaseTargetPrimaryAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapPost("/change-sets", RecordChangeSetAsync);
+        group.MapGet("/change-sets", ListChangeSetsAsync);
 
         group.MapPost("/campaigns", CreateCampaignAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
@@ -87,6 +97,9 @@ public static class CoordinationEndpoints
         group.MapGet("/channels/{channelId:guid}/delivery", DeliveryAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Agent);
 
+        group.MapGet("/integration-queue", ListIntegrationQueueAsync);
+        group.MapPost("/integration-queue/{queueItemId:guid}/reject", RejectIntegrationAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapPost("/integration-queue", EnqueueIntegrationAsync);
         group.MapPost("/integration-queue/{queueItemId:guid}/stage", RecordIntegrationStageAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
@@ -192,6 +205,7 @@ public static class CoordinationEndpoints
             return Results.Created($"/tenants/{tenantId}/projects/{projectId}/coordination/codebase-targets/{id}", new { id });
         }
         catch (NotFoundException) { return Results.NotFound(); }
+        catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
         catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
     }
 
@@ -200,11 +214,40 @@ public static class CoordinationEndpoints
         Guid projectId,
         HttpContext http,
         ICodebaseRegistry registry,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool includeRetired = false)
     {
-        var targets = await registry.ListAsync(Scope(tenantId, projectId, http, "List codebase targets"), ct);
-        return Results.Ok(targets);
+        var scope = Scope(tenantId, projectId, http, "List codebase targets");
+        return Results.Ok(includeRetired ? await registry.ListWithRetiredAsync(scope, ct) : await registry.ListAsync(scope, ct));
     }
+
+    private static Task<IResult> RetireCodebaseTargetAsync(
+        Guid tenantId, Guid projectId, Guid targetId, RepositoryPointers pointers, HttpContext http, CancellationToken ct) =>
+        ChangePointerAsync(() => pointers.RetireAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(targetId), ct));
+
+    private static Task<IResult> RestoreCodebaseTargetAsync(
+        Guid tenantId, Guid projectId, Guid targetId, RepositoryPointers pointers, HttpContext http, CancellationToken ct) =>
+        ChangePointerAsync(() => pointers.RestoreAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(targetId), ct));
+
+    private static Task<IResult> MakeCodebaseTargetPrimaryAsync(
+        Guid tenantId, Guid projectId, Guid targetId, RepositoryPointers pointers, HttpContext http, CancellationToken ct) =>
+        ChangePointerAsync(() => pointers.MakePrimaryAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(targetId), ct));
+
+    private static async Task<IResult> ChangePointerAsync(Func<Task<CodebaseTargetView>> change)
+    {
+        try { return Results.Ok(await change()); }
+        catch (NotFoundException) { return Results.NotFound(); }
+        catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
+    }
+
+    private static async Task<IResult> ListChangeSetsAsync(
+        Guid tenantId, Guid projectId, SourceControlReader reader, CancellationToken ct, Guid? workPackageId = null) =>
+        Results.Ok(await reader.ListChangeSetsAsync(new(tenantId), new(projectId),
+            workPackageId is { } id ? new WorkPackageId(id) : null, ct));
+
+    private static async Task<IResult> ListIntegrationQueueAsync(
+        Guid tenantId, Guid projectId, SourceControlReader reader, CancellationToken ct) =>
+        Results.Ok(await reader.ListQueueAsync(new(tenantId), new(projectId), ct));
 
     private static async Task<IResult> RecordChangeSetAsync(
         Guid tenantId, Guid projectId, [FromBody] ChangeSetDraft draft,
@@ -765,6 +808,20 @@ public static class CoordinationEndpoints
         catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
     }
 
+    private static async Task<IResult> RejectIntegrationAsync(
+        Guid tenantId, Guid projectId, Guid queueItemId, [FromBody] RejectIntegrationRequest request,
+        IIntegrationQueue queue, HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            return Results.Ok(await queue.RejectAsync(
+                Scope(tenantId, projectId, http, "Reject integration"), queueItemId, request.Reason, ct));
+        }
+        catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+        catch (NotFoundException) { return Results.NotFound(); }
+        catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
+    }
+
     private static async Task<IResult> DecideIntegrationAsync(
         Guid tenantId, Guid projectId, Guid queueItemId, [FromBody] DecideIntegrationRequest request,
         IIntegrationQueue queue, HttpContext http, CancellationToken ct)
@@ -778,6 +835,7 @@ public static class CoordinationEndpoints
         }
         catch (NotFoundException) { return Results.NotFound(); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
+        catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
     }
 
     private static async Task<IResult> GetMcpDirectoryAsync(
@@ -810,6 +868,7 @@ public static class CoordinationEndpoints
     private sealed record ReleaseLeaseRequest(long ExpectedFence);
     private sealed record DecideIntegrationRequest(long ExpectedFence);
     private sealed record IntegrationStageRequest(string Stage, string Note);
+    private sealed record RejectIntegrationRequest(string Reason);
 }
 
 public sealed record PlanLockItemResponse(

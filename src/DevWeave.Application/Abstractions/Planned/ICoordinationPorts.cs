@@ -46,7 +46,9 @@ public interface ICodebaseRegistry
 {
     Task<Guid> RegisterAsync(AuthorizedScope scope, string provider, string repositoryId,
         string targetBranch, string baseCommitSha, CancellationToken ct = default);
+    /// <summary>The pointers a campaign can start from, the primary one of each repository first.</summary>
     Task<IReadOnlyList<CodebaseTargetView>> ListAsync(AuthorizedScope scope, CancellationToken ct = default);
+    Task<IReadOnlyList<CodebaseTargetView>> ListWithRetiredAsync(AuthorizedScope scope, CancellationToken ct = default);
     Task<Guid> RecordChangeSetAsync(AuthorizedScope scope, ChangeSetDraft draft,
         CancellationToken ct = default);
 }
@@ -101,6 +103,8 @@ public interface IIntegrationQueue
         CancellationToken ct = default);
     Task<Decision> DecideAsync(AuthorizedScope scope, Guid queueItemId, long expectedFence,
         CancellationToken ct = default);
+    /// <summary>A person says no, and why. <see cref="DecideAsync"/> only asks whether the work is still on the current plan.</summary>
+    Task<Decision> RejectAsync(AuthorizedScope scope, Guid queueItemId, string reason, CancellationToken ct = default);
     Task<Decision> RecordStageAsync(AuthorizedScope scope, Guid queueItemId, string stage, string note,
         CancellationToken ct = default);
 }

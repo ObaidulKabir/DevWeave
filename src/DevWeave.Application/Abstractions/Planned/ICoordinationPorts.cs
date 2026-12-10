@@ -240,7 +240,21 @@ public sealed record WorkPackageStatusView(
     Guid? ContextSnapshotId = null,
     IReadOnlyList<Guid>? SnapshotRevisionIds = null,
     Guid? ContinuationWorkPackageId = null,
-    IReadOnlyList<ApprovedRevisionDrift>? RevisionDrift = null);
+    IReadOnlyList<ApprovedRevisionDrift>? RevisionDrift = null,
+    IReadOnlyList<WorkIntegrationView>? Integrations = null);
+
+/// <summary>
+/// What became of an integration that was asked for with one of the package's change sets. Outcome is the note of its last step:
+/// for a rejected one, the reason. Read-only for agents; a decision stays with people.
+/// </summary>
+public sealed record WorkIntegrationView(
+    Guid QueueItemId,
+    Guid ChangeSetId,
+    string? CommitSha,
+    string Status,
+    string? Outcome,
+    DateTimeOffset RequestedAt,
+    DateTimeOffset? DecidedAt);
 
 public sealed record WorkthroughView(
     Guid Id,

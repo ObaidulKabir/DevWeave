@@ -90,6 +90,9 @@ public interface ICoordinationRepository : IWorkPackageImpactSource
     Task AddQueueItemAsync(IntegrationQueueItem item, CancellationToken ct = default);
     Task<IntegrationQueueItem?> GetQueueItemByIdAsync(TenantId tenantId, IntegrationQueueItemId id, CancellationToken ct = default);
     Task<List<IntegrationQueueItem>> ListQueueItemsByProjectAsync(TenantId tenantId, ProjectId projectId, int limit, CancellationToken ct = default);
+    /// <summary>The newest integrations asked for with a change set of this work package.</summary>
+    Task<List<IntegrationQueueItem>> ListQueueItemsByPackageAsync(
+        TenantId tenantId, ProjectId projectId, WorkPackageId workPackageId, int limit, CancellationToken ct = default);
     Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default);
 
     // Kill Switches

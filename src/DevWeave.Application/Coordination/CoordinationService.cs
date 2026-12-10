@@ -1686,7 +1686,19 @@ public sealed class CoordinationService :
             assignment?.ContextSnapshotId,
             assignment?.SnapshotRevisionIds,
             decision?.ContinuationWorkPackageId?.Value,
-            drift);
+            drift,
+            await DescribeIntegrationsAsync(scope, package.Id, ct));
+    }
+
+    /// <summary>The newest first. Older ones only tell what was put right since.</summary>
+    private async Task<IReadOnlyList<WorkIntegrationView>> DescribeIntegrationsAsync(AuthorizedScope scope, WorkPackageId packageId, CancellationToken ct)
+    {
+        const int newest = 10;
+        var items = await _repository.ListQueueItemsByPackageAsync(scope.TenantId, scope.ProjectId!, packageId, newest, ct);
+        var changeSets = (await _repository.ListChangeSetsByIdsAsync(scope.TenantId, scope.ProjectId!,
+            items.Select(item => item.ChangeSetId).Distinct().ToArray(), ct)).ToDictionary(changeSet => changeSet.Id);
+        return items.Select(item => new WorkIntegrationView(item.Id.Value, item.ChangeSetId.Value,
+            changeSets.GetValueOrDefault(item.ChangeSetId)?.CommitSha, item.Status.ToString(), item.Outcome, item.CreatedAt, item.DecidedAt)).ToArray();
     }
 
     private async Task<bool> ActorHeldLeaseAsync(AuthorizedScope scope, WorkPackageId packageId, CancellationToken ct)

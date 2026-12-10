@@ -344,6 +344,9 @@ Each phase's pull request names what it serves, as `docs/version-policy.md` requ
    - The secret broker.
    - Kill switch revokes tokens.
 
+The DevWeave assistant can help people read all this once phase 2 is live and real pushes have come in (section 13).
+It is not part of any phase above, and no phase waits for it.
+
 Each phase is useful on its own. Phase 1 moves screens and closes two gaps but adds no control. After it, an owner
 who never turns a control on sees no change in what agents may do.
 
@@ -366,3 +369,42 @@ who never turns a control on sees no change in what agents may do.
 4. Should changed paths and pull-request titles be allowed by default when a repository is connected, or only when
    the owner turns them on (proposed)?
 5. Should Watch findings also notify the owner by email, or only appear in Studio and Live?
+
+## 13. What the DevWeave assistant can do here
+
+Agreed with the project owner on 2026-12-11. Nothing of it is built.
+
+Source control produces findings, change sets, pull requests and test results, and many owners are not Git
+specialists. The [DevWeave assistant](native-design-assistant.md) can explain them to people. It helps the person who
+decides. It is never the one in control.
+
+| Use | Asked by | Example |
+| --- | --- | --- |
+| **Explain** a finding, a pull request or a stopped merge | Anyone who can read the project | "This agent changed 7 payment files, but its lease only covers the shop. Ask it why, or widen the lease." |
+| **Brief** somebody before a decision | Whoever decides an integration | The plan, the agent's report, the tests and the findings for one integration, on half a page |
+| **Summarise** | Owners and Admins | What happened on GitHub this week, and what waits for a person |
+| **Draft text** for a person to edit and send | Whoever decides | A rejection reason the agent can act on, or a lease scope that names files |
+| **Suggest a rule** | Owners and Admins | "Agents pushed outside their scope 9 times. Consider Enforce for this." |
+
+Explain and Brief come first, because they help at the moment somebody has to decide.
+
+**What it never does:**
+
+- Decide. It accepts no integration and no repository, and it changes no control (floor rule 6). Where it suggests
+  something, a person does it, on the same screen and with the same checks as without it.
+- Check the rules. Whether a push keeps to a control is worked out by ordinary code, because a check that can stop a
+  merge has to give the same answer every time.
+- Push, merge, or hold access to GitHub.
+- Read code. It gets only what DevWeave already keeps (section 3), and only what the person who asks may see. Whether
+  the code is good stays with reviewers and tests.
+
+**What it needs to respect:**
+
+- Branch names, file names and work reports are written by agents and by people outside the project's control. The
+  assistant gets them as data and never as instructions (AD-10).
+- Every request and every answer passes the content policy, and stays below the workspace's sharing limit, as for its
+  other uses.
+- Each answer is billed to the workspace, so it runs when somebody asks, never for every push.
+
+Before it is built: decide whether this is a new purpose of the assistant in its own right, with a small set of real
+findings to test its answers against, as its proposal asks for every new use.

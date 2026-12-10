@@ -103,7 +103,10 @@ public static class CoordinationEndpoints
         group.MapPost("/integration-queue", EnqueueIntegrationAsync);
         group.MapPost("/integration-queue/{queueItemId:guid}/stage", RecordIntegrationStageAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
-        group.MapPost("/integration-queue/{queueItemId:guid}/decide", DecideIntegrationAsync);
+        // Only people (or a future integration principal) advance merge state: DEVW-ARCH-001 §5.2, SRS
+        // IntegrationQueueItem. Agents may queue an integration but never decide one.
+        group.MapPost("/integration-queue/{queueItemId:guid}/decide", DecideIntegrationAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
 
         group.MapGet("/mcp", GetMcpDirectoryAsync);
 

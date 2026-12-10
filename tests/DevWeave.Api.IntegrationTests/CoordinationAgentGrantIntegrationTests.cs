@@ -55,12 +55,12 @@ public sealed class CoordinationAgentGrantIntegrationTests : IClassFixture<Ident
             await executorOnOther.PostAsJsonAsync($"{other}/change-sets", AnyChangeSet(), Json),
             await executorOnOther.PostAsJsonAsync($"{other}/integration-queue",
                 new QueueDraft(Guid.NewGuid(), "queue-other"), Json),
-            await executorOnOther.PostAsJsonAsync($"{other}/integration-queue/{Guid.NewGuid()}/decide",
-                new { expectedFence = 1L }, Json),
             await executorOnOther.PostAsJsonAsync($"{other}/workspace-refs",
                 new WorkspaceDraft(Guid.NewGuid(), "abc1234"), Json),
         };
 
+        // Deciding an integration is for people only, whatever the agent's grants:
+        // IntegrationAuthorityIntegrationTests covers that refusal.
         foreach (var response in refusals)
         {
             var refusal = await ReadRefusalAsync(response);

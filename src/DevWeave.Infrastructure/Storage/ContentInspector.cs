@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using DevWeave.Application.Abstractions;
 
 namespace DevWeave.Infrastructure.Storage;
@@ -14,7 +15,7 @@ namespace DevWeave.Infrastructure.Storage;
 /// context-package assembly, content cannot evade the boundary by being mislabelled as text or
 /// structured data.
 /// </summary>
-public sealed class ContentInspector : IContentInspector
+public sealed partial class ContentInspector : IContentInspector
 {
     private static readonly HashSet<string> SourceCodeExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -23,20 +24,12 @@ public sealed class ContentInspector : IContentInspector
         ".kt", ".kts", ".swift", ".fs", ".vb", ".scala", ".lua", ".pl",
     };
 
-    private static readonly string[] SecretMarkers =
+    private static readonly string[] PrivateKeyHeaders =
     {
         "-----BEGIN RSA PRIVATE KEY-----",
         "-----BEGIN PRIVATE KEY-----",
         "-----BEGIN EC PRIVATE KEY-----",
         "-----BEGIN OPENSSH PRIVATE KEY-----",
-        "AKIA",   // AWS access key id prefix
-        "ASIA",   // AWS temporary access key id prefix
-        "sk-",    // OpenAI-style API keys
-        "ghp_",   // GitHub personal access token
-        "xoxb-",  // Slack bot token
-        "xoxp-",  // Slack user token
-        "ya29.",  // Google OAuth access token
-        "AIza",   // Google API key prefix
     };
 
     private static readonly string[] CredentialAssignments =
@@ -82,9 +75,13 @@ public sealed class ContentInspector : IContentInspector
         // Each check is evaluated independently so every matched marker is reported (and every
         // out variable is definitely assigned regardless of short-circuiting).
         var reasons = new List<string>();
-        if (ContainsAny(text, SecretMarkers, out var secretMarker) && secretMarker is not null)
+        if (ContainsAny(text, PrivateKeyHeaders, out var keyHeader) && keyHeader is not null)
         {
-            reasons.Add($"Secret marker '{secretMarker}' detected.");
+            reasons.Add($"Secret marker '{keyHeader}' detected.");
+        }
+        else if (AccessKey().Match(text) is { Success: true } accessKey)
+        {
+            reasons.Add($"Secret marker '{accessKey.Groups["prefix"].Value}' detected.");
         }
 
         if (ContainsAny(text, CredentialAssignments, out var assignmentMarker) && assignmentMarker is not null)
@@ -135,6 +132,28 @@ public sealed class ContentInspector : IContentInspector
 
         return Array.Empty<string>();
     }
+
+    // Access keys and tokens are recognised by their shape, not by their prefix alone: "sk-" is also in "task-12" and "ASIA"
+    // in "Asia". The prefix is matched in its own capitals, at the start of a token, with enough key characters behind it.
+    //
+    // Start of a token: no ASCII letter or digit before it. Much of what is inspected is raw JSON or a URL, where the last
+    // character of an escape (\n, \u0022, %3D) is a letter or digit but not part of the token, so an escape counts as a start.
+    //
+    // Enough key characters: well below the length of real keys, so shortened ones are still refused. What follows "sk-" may
+    // contain hyphens, as ordinary names do ("sk-learn-model-training"), so it needs 16 letters and digits in a row or
+    // 64 characters in all. The bounds also keep matching linear in the length of the text.
+    [GeneratedRegex("""
+        (?: (?<![A-Za-z0-9]) | (?<= \\[bfnrt] | \\u[0-9A-Fa-f]{4} | %[0-9A-Fa-f]{2} ) )
+        (?:
+            (?<prefix> AKIA | ASIA ) [A-Z0-9]{10}                                       # AWS access key id, lasting or temporary
+          | (?<prefix> sk- ) (?: [A-Za-z0-9_-]{64} | [A-Za-z0-9_-]{0,48}[A-Za-z0-9]{16} ) # OpenAI-style API key
+          | (?<prefix> ghp_ ) [A-Za-z0-9]{16}                                           # GitHub personal access token
+          | (?<prefix> xoxb- | xoxp- ) [A-Za-z0-9-]{10}                                 # Slack bot or user token
+          | (?<prefix> ya29\. ) [A-Za-z0-9._-]{16}                                      # Google OAuth access token
+          | (?<prefix> AIza ) [A-Za-z0-9_-]{16}                                         # Google API key
+        )
+        """, RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace)]
+    private static partial Regex AccessKey();
 
     private static bool ContainsAny(string text, string[] markers, out string? matched)
     {

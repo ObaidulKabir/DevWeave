@@ -290,6 +290,39 @@ public sealed class WorkItem
         return [.. reopened, Release(actor, reason, Version, mayReleaseAny: true)];
     }
 
+    /// <summary>
+    /// Opens verification again after the knowledge this work was checked against changed.
+    /// The completion report stays. An approval of that check returns to pending.
+    /// </summary>
+    public IReadOnlyList<WorkItemTransition> RequireReverification(PrincipalId actor, string reason, int expectedVersion)
+    {
+        EnsureVersion(expectedVersion);
+        EnsureReason(reason);
+        if (VerificationState != WorkVerificationState.Verified && ApprovalState != WorkApprovalState.Approved)
+            throw new InvalidOperationException("This work has no verification or approval to reopen.");
+
+        var transitions = new List<WorkItemTransition>();
+        if (VerificationState == WorkVerificationState.Verified)
+        {
+            var previous = VerificationState;
+            VerificationState = WorkVerificationState.Unverified;
+            VerifiedBy = null;
+            transitions.Add(Changed(
+                WorkItemTransitionDimension.Verification, previous, VerificationState, actor, reason));
+        }
+
+        if (ApprovalState == WorkApprovalState.Approved)
+        {
+            var previous = ApprovalState;
+            ApprovalState = WorkApprovalState.Pending;
+            ApprovedBy = null;
+            transitions.Add(Changed(
+                WorkItemTransitionDimension.Approval, previous, ApprovalState, actor, reason));
+        }
+
+        return transitions;
+    }
+
     public WorkItemTransition Verify(PrincipalId actor, string reason, int expectedVersion)
     {
         EnsureVersion(expectedVersion);

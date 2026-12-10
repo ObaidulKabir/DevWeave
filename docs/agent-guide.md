@@ -80,6 +80,11 @@ use `propose_initial_plan` and Owner Plan import for that.
   - **Planning**: `ReadKnowledge` + `WriteKnowledge` (optional `TraverseRelations`) for outline/spec/`propose_initial_plan` and Work item status (`list_work_items`, `report_work_item`, `update_work_item_plan_state`).
   - **Execution**: `ReadKnowledge` + `AssembleContext` + `ExecuteWorkflow` for runtimes, leases, and change sets.
 - Tools are capability-gated: a planning key cannot take leases; an execution key cannot submit plan imports.
+- The REST coordination routes (`/tenants/{tenantId}/projects/{projectId}/coordination/...`) hold an agent to
+  the same grants on that project as the matching tool. Every route needs `ExecuteWorkflow`, except that
+  registering a codebase target needs `WriteKnowledge`, and listing codebase targets needs `ReadKnowledge`
+  or `ExecuteWorkflow`. A refusal is HTTP 403 with `error`, `reason` (`not-granted`, `other-project`,
+  `pending-approval`, `expired` or `revoked`), `requiredCapabilities`, `activeCapabilities` and `hint`.
 - Your grant's classification ceiling limits which knowledge you can see.
 
 Example call:
@@ -102,6 +107,9 @@ control plane: decisions, grants, leases, and claims. Humans supervise in Studio
 
 Two products on two machines are two runtimes. They do not share a lease. A retry uses the same
 idempotency key. A move to a new device starts at case C0 and does not heartbeat a lease held on the old device.
+A runtime belongs to the agent that registered it. On the REST coordination routes, a runtime id another
+agent registered is refused with HTTP 403 and `error`, and `POST /coordination/runtimes` registers the
+runtime in your own name (leave `agentPrincipalId` out or send your own id).
 
 ### Writing design: templates, versions, facets and relations
 

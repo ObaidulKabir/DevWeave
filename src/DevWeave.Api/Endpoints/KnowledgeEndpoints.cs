@@ -140,7 +140,8 @@ public static class KnowledgeEndpoints
                 request.SupersededRevisionId is { } superseded ? new KnowledgeRevisionId(superseded) : null,
                 ct,
                 request.ValidFrom,
-                request.ValidTo);
+                request.ValidTo,
+                request.MigrateSchema);
 
             return Results.Created(
                 $"/tenants/{tenantId}/revisions/{revision.Id}",

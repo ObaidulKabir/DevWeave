@@ -49,6 +49,18 @@ public sealed class ReplanWork(
         return item;
     }
 
+    /// <summary>
+    /// Moves a work item into a milestone, or out of every milestone. The title, owner, due date and priority stay as they are.
+    /// </summary>
+    public async Task<WorkItem> PlaceInMilestoneAsync(TenantId tenantId, ProjectId projectId, WorkItemId itemId,
+        MilestoneId? milestoneId, PrincipalId actorId, string reason, int expectedVersion, CancellationToken ct = default)
+    {
+        var item = await work.GetWorkItemAsync(tenantId, projectId, itemId, ct)
+            ?? throw new NotFoundException($"Work item '{itemId}' was not found within this project.");
+        return await ReplanWorkItemAsync(tenantId, projectId, itemId, item.Title, item.Description, milestoneId,
+            item.OwnerId, item.DueAt, item.Priority, actorId, reason, expectedVersion, ct);
+    }
+
     public async Task<Milestone> ReplanMilestoneAsync(TenantId tenantId, ProjectId projectId, MilestoneId milestoneId,
         string title, DateTimeOffset? dueAt, PrincipalId actorId, string reason, int expectedVersion,
         CancellationToken ct = default)

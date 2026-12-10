@@ -14,9 +14,10 @@ namespace DevWeave.Application.Schema;
 public static class KnowledgeTemplateView
 {
     public const string VersionNote =
-        "An item keeps the type and schema version it was created with, and its revisions use that version. " +
-        "Create new items with this schemaVersion. Items created with an earlier version keep it; their fields are " +
-        "the same, without the optional fields added since.";
+        "An item keeps its type. A revision uses the schema version the item is pinned to. " +
+        "A person can move the item onto a newer active schema of that same type; the new revision is checked " +
+        "against that schema, and earlier revisions keep the schema version they were written with. " +
+        "Create new items with this schemaVersion.";
 
     public static object Project(KnowledgeTemplate template) => new
     {

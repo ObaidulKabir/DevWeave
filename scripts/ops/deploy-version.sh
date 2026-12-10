@@ -14,6 +14,7 @@ echo "Disk before:"
 df -h /
 
 # Fetch everything first. If a download fails, the running version has not been touched.
+# CI stores the images under these names (.github/workflows/ci.yml, Publish). Change both together.
 for service in $services; do
   docker pull "$registry:$service-$version"
 done

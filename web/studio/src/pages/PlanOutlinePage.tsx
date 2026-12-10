@@ -2,18 +2,19 @@ import { FormEvent, ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { DesignChangeGate } from '../components/DesignChangeGate';
 import { ItemPicker, type PickerItem } from '../components/ItemPicker';
+import { KnowledgeKindMark } from '../components/KnowledgeKindMark';
 import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
+import { useTemplates } from '../lib/catalogue';
 import { useActiveSchemas } from '../lib/useActiveSchemas';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 export function PlanOutlinePage() {
-  const { tenantId, project, live, knowledge, workItems, outline, outlineError, run, refresh, busy } = useWorkspace();
+  const { tenantId, project, live, knowledge, outline, outlineError, run, refresh, busy } = useWorkspace();
+  const templates = useTemplates();
   const schemas = useActiveSchemas(live);
   const [itemId, setItemId] = useState('');
   const [parentId, setParentId] = useState('');
-  const [workId, setWorkId] = useState('');
-  const [basisId, setBasisId] = useState('');
   const [proposalParent, setProposalParent] = useState('');
   const [proposalKey, setProposalKey] = useState('');
   const [proposalTitle, setProposalTitle] = useState('');
@@ -36,8 +37,6 @@ export function PlanOutlinePage() {
     (children.get(parent) ?? []).flatMap((node) => [{ id: node.itemId, depth }, ...ordered(node.itemId, depth + 1)]);
   const tree = ordered('', 0);
   const candidates = knowledge.filter((item) => item.currentRevisionId && !outline.nodes.some((node) => node.itemId === item.id));
-  const reviewed = knowledge.filter((item) => item.currentRevisionId && item.reviewState === 'Reviewed' &&
-    outline.nodes.some((node) => node.itemId === item.id));
   const subtreeOf = (id: string) => {
     const ids = new Set<string>([id]);
     const walk = (parent: string) => {
@@ -89,8 +88,8 @@ export function PlanOutlinePage() {
         <h2 className="font-display mt-2 text-2xl font-bold">Plan outline</h2>
         <p className="mt-2 max-w-3xl text-sm text-[var(--muted)]">
           Start with one application idea, then attach revised Knowledge beneath it. You can reparent items later
-          (subtree moves with them); leaf items can be detached. Semantic Relations remain separate; Work links pin an
-          approved basis to an exact revision. Agent expansions stay proposals until a project owner or admin reviews them.
+          (subtree moves with them); leaf items can be detached. Semantic Relations remain separate. Agent expansions
+          stay proposals until a project owner or admin reviews them.
         </p>
         {!live && <p className="mt-2 text-sm text-amber-800">Connect a live project to edit its outline.</p>}
         {outlineError && <p className="mt-2 text-sm text-rose-800" role="alert">Could not load the project outline. Check the API and your project access before editing.</p>}
@@ -113,6 +112,11 @@ export function PlanOutlinePage() {
                 <span className="min-w-0">
                   <span className="font-mono text-xs text-[var(--muted)]">{item?.key ?? id}</span>{' '}
                   <span className="font-semibold">{item?.title ?? 'Knowledge item'}</span>
+                  {item ? (
+                    <span className="mt-1 block">
+                      <KnowledgeKindMark typeId={item.typeId} templates={templates} />
+                    </span>
+                  ) : null}
                 </span>
                 <span className="flex items-center gap-2">
                   {item ? <StateBadge value={item.state} /> : null}
@@ -218,23 +222,29 @@ export function PlanOutlinePage() {
                 : busy
                   ? 'Another change is still being saved.'
                   : null;
-            // A proposal normally arrives with its draft Knowledge item already created; point the reviewer at it.
-            const draft = knowledge.find((item) => item.key === proposal.key && item.title === proposal.title &&
-              item.typeId === proposal.typeId && item.reviewState !== 'Reviewed');
+            // Keys are unique in a project, so the item with the proposal's key is the proposal's draft.
+            const draft = knowledge.find((item) => item.key === proposal.key);
+            const draftReason = (): ReactNode => {
+              if (!draft) {
+                return `No Knowledge item with key ${proposal.key} exists yet. Create it on the Knowledge page and get its revision reviewed first.`;
+              }
+              if (outline.nodes.some((node) => node.itemId === draft.id)) {
+                return `${draft.key} is already part of the outline, so this proposal can only be rejected.`;
+              }
+              if (draft.title !== proposal.title || draft.typeId !== proposal.typeId) {
+                return `${draft.key} no longer matches the proposal: it is "${draft.title}" of type ${draft.typeId}, but the proposal asks for "${proposal.title}" of type ${proposal.typeId}. Change the item back or reject this proposal and propose again.`;
+              }
+              if (!draft.currentRevisionId) return `${draft.key} has no revision to review yet.`;
+              return (
+                <>
+                  The matching draft <strong>{draft.key}</strong> is {draft.reviewState === 'Reviewed' ? 'reviewed' : 'waiting for review'}.{' '}
+                  <Link className="font-semibold underline" to={`/knowledge?item=${draft.id}`}>Open it on the Knowledge page</Link>
+                  {draft.reviewState === 'Reviewed' ? '.' : ', then come back to accept.'}
+                </>
+              );
+            };
             const acceptBlock: ReactNode = generalBlock
-              ?? (matching.length === 0
-                ? (draft
-                  ? (
-                    <>
-                      The matching draft <strong>{draft.key}</strong> is waiting for review.{' '}
-                      <Link className="font-semibold underline" to={`/knowledge?item=${draft.id}`}>Review it on the Knowledge page</Link>
-                      , then come back to accept.
-                    </>
-                  )
-                  : `No Knowledge item matches key ${proposal.key}, title "${proposal.title}" and type ${proposal.typeId}. Create it on the Knowledge page and get its revision reviewed first.`)
-                : !chosen
-                  ? 'Select the matching reviewed item to accept.'
-                  : null);
+              ?? (matching.length === 0 ? draftReason() : !chosen ? 'Select the matching reviewed item to accept.' : null);
             const note = decisionNotes[proposal.id] ?? '';
             const blockId = `proposal-block-${proposal.id}`;
             return (
@@ -274,26 +284,6 @@ export function PlanOutlinePage() {
               </li>
             );
           })}
-        </ul>
-      </section>
-
-      <section className="panel rounded-2xl p-5">
-        <h3 className="font-display text-lg font-bold">Revision-pinned delivery</h3>
-        <form className="mt-3 grid gap-3 sm:grid-cols-3" onSubmit={(event) => submit(event, '/work-links', {
-          workItemId: workId, knowledgeItemId: basisId, revisionId: byId.get(basisId)?.currentRevisionId,
-        }, 'Work linked to a reviewed Knowledge revision.')}>
-          <label className="text-xs font-semibold">Work item<select className="field mt-1 w-full" value={workId} onChange={(event) => setWorkId(event.target.value)} required>
-            <option value="">Select work</option>{workItems.map((item) => <option key={item.id} value={item.id}>{item.key}</option>)}
-          </select></label>
-          <label className="text-xs font-semibold">Reviewed Knowledge<select className="field mt-1 w-full" value={basisId} onChange={(event) => setBasisId(event.target.value)} required>
-            <option value="">Select basis</option>{reviewed.map((item) => <option key={item.id} value={item.id}>{item.key} · revision {item.currentRevisionNumber}</option>)}
-          </select></label>
-          <button className="self-end rounded-lg bg-[var(--signal)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={!live || outlineError || busy || !reviewed.length}>Pin revision</button>
-        </form>
-        <ul className="mt-4 space-y-1 text-sm">
-          {outline.links.map((link) => <li key={link.id}>{workItems.find((item) => item.id === link.workItemId)?.key ?? link.workItemId} ← {byId.get(link.knowledgeItemId)?.key ?? link.knowledgeItemId} <span className="font-mono text-xs text-[var(--muted)]">({link.revisionId.slice(0, 8)})</span>
-            {byId.get(link.knowledgeItemId)?.currentRevisionId !== link.revisionId && <span className="ml-2 font-semibold text-amber-800">Older revision · review basis</span>}
-          </li>)}
         </ul>
       </section>
     </div>

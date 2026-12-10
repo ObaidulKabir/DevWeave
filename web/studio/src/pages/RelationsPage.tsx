@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
+import { KnowledgeRelationBoard } from '../components/KnowledgeRelationBoard';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { MetaLine } from '../components/MetaLine';
@@ -28,6 +29,7 @@ export function RelationsPage() {
 
   return (
     <div className="space-y-6">
+      <KnowledgeRelationBoard />
       <RelationProposalsPanel />
       <section className="panel rounded-2xl p-5" aria-labelledby="relations-explainer-title">
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">02 / Connect the plan</p>
@@ -39,8 +41,8 @@ export function RelationsPage() {
         </p>
         <p className="mt-3 text-xs leading-relaxed text-[var(--muted)]">
           For example, a component satisfies a requirement, a test case verifies it, and a screen serves a persona.
-          To add, change or remove one, open a knowledge item and look under &ldquo;Connected to&rdquo;. Agents add relations with the
-          first plan, and after that propose them here for you to accept.
+          The board on this page is where you connect two knowledge items: click one, then the other, then the sentence that is true.
+          Fullscreen gives that board the whole window. Agents add relations with the first plan, and after that propose them here for you to accept.
         </p>
         <Link to="/knowledge" className="mt-4 inline-flex text-sm font-semibold text-[var(--signal)] hover:underline">
           Open the knowledge items →
@@ -66,7 +68,7 @@ export function RelationsPage() {
             label={
               postedMessages > 0
                 ? 'No published relations yet. Agent Relations messages are on Coordination until Plan review is approved.'
-                : 'Nothing is connected yet. Open a knowledge item and choose “Connect to another item”.'
+                : 'Nothing is connected yet. Use the board above: click one knowledge item, then the other, then the sentence that is true.'
             }
           />
         ) : (

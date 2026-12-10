@@ -50,7 +50,8 @@ public sealed class AddRevision
         KnowledgeRevisionId? supersededRevisionId,
         CancellationToken ct = default,
         DateTimeOffset? validFrom = null,
-        DateTimeOffset? validTo = null)
+        DateTimeOffset? validTo = null,
+        bool migrateSchema = false)
     {
         var item = await _items.GetByIdAsync(tenantId, itemId, ct)
             ?? throw new NotFoundException($"Knowledge item '{itemId}' was not found within tenant '{tenantId}'.");
@@ -62,20 +63,19 @@ public sealed class AddRevision
         // Only active project members who can edit (not Viewers) may revise the project's knowledge.
         await ProjectWorkAuthorization.EnsureMemberAsync(_memberships, tenantId, item.ProjectId, actor, reviewerOnly: false, ct);
 
-        // SRS 7.3 / REV-002: the item pins its (TypeId, SchemaVersion) immutably, so a revision's schema
-        // version is derived, not caller-chosen. A caller-supplied version that disagrees is rejected so
-        // the version recorded on the revision can never diverge from the schema the payload was checked
-        // against.
-        if (!string.Equals(schemaVersion, item.SchemaVersion, StringComparison.Ordinal))
+        // A revision uses the item's pinned schema unless the caller is deliberately moving the item
+        // onto another active version of the same type. The payload is checked against the schema
+        // that will be recorded, and earlier revisions keep the version they were written with.
+        var migrating = migrateSchema
+            && !string.Equals(schemaVersion, item.SchemaVersion, StringComparison.Ordinal);
+        if (!migrating && !string.Equals(schemaVersion, item.SchemaVersion, StringComparison.Ordinal))
             throw new SchemaVersionMismatchException(
                 $"Revision schema version '{schemaVersion}' does not match the item's pinned version '{item.SchemaVersion}'.");
 
-        // KNW-002: the item's pinned TypeId + SchemaVersion must reference an active (published) schema.
-        // An unknown schema and an inactive (draft/deprecated) schema are indistinguishable from the
-        // caller's perspective, so both surface as NotFound rather than disclosing registry internals.
-        var schema = await _schemas.FindAsync(item.TypeId, item.SchemaVersion, ct);
+        var targetVersion = migrating ? schemaVersion.Trim() : item.SchemaVersion;
+        var schema = await _schemas.FindAsync(item.TypeId, targetVersion, ct);
         if (schema is null || !schema.IsActive)
-            throw new NotFoundException($"No active schema '{item.TypeId}' version '{item.SchemaVersion}' is registered.");
+            throw new NotFoundException($"No active schema '{item.TypeId}' version '{targetVersion}' is registered.");
 
         // Shared content policy (SRS 7.7, ART-008, AC-09): every ingress path runs the same inspection,
         // so secret material is never persisted and source-code-bearing content — including code text
@@ -96,8 +96,11 @@ public sealed class AddRevision
 
         try
         {
+            if (migrating)
+                item.AdoptSchema(targetVersion);
+
             var revision = item.AddRevision(
-                schemaVersion,
+                targetVersion,
                 content,
                 principal.Id,
                 reason,

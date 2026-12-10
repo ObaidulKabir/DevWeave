@@ -45,8 +45,8 @@ export function TemplateGuide({
         ) : null}
         {itemVersion && itemVersion !== template.schemaVersion ? (
           <p className="mt-2 rounded-lg bg-white px-2.5 py-2 text-xs leading-relaxed text-[var(--muted)]" role="note">
-            This item uses version {itemVersion}, so the fields and facets added in {template.schemaVersion} are not available
-            to it. New items use {template.schemaVersion}.
+            This item uses version {itemVersion}. A newer schema, {template.schemaVersion}, is available.
+            Move the item onto it from Edit this item. Until then, fields added in {template.schemaVersion} are not on this item.
           </p>
         ) : null}
       </div>

@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -6,13 +6,16 @@ import { ContentEditor } from '../components/ContentEditor';
 import { ContentView } from '../components/ContentView';
 import { AgentBundle } from '../components/AgentBundle';
 import { KnowledgeContext } from '../components/KnowledgeContext';
+import { KnowledgeRelationBoard } from '../components/KnowledgeRelationBoard';
+import { KnowledgeKindMark } from '../components/KnowledgeKindMark';
 import { KnowledgeQuestions } from '../components/KnowledgeQuestions';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { RevisionDiff } from '../components/RevisionDiff';
 import { StateBadge, StateSentence } from '../components/StateBadge';
-import { apiFetch } from '../lib/api';
+import { ApiError, apiFetch, describeFailure } from '../lib/api';
 import { channelMessageCount } from '../lib/coordination';
 import { useSchemaDocument, useTemplates } from '../lib/catalogue';
+import { categoryRank, knowledgeKind } from '../lib/knowledgeKind';
 import { describeItem } from '../lib/knowledgeStatus';
 import { diffContent, knowledgeTypeLabel, sameContent } from '../lib/content';
 import { formatWhen } from '../lib/format';
@@ -63,12 +66,19 @@ export function KnowledgePage() {
   const [editorContent, setEditorContent] = useState('');
   const [editorReason, setEditorReason] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
+  const [migrateSchema, setMigrateSchema] = useState(false);
+  const editorPanel = useRef<HTMLFormElement>(null);
   const [confirmApprove, setConfirmApprove] = useState(false);
   const [confirmReject, setConfirmReject] = useState(false);
   const [reviewComment, setReviewComment] = useState('');
   const [touchedReject, setTouchedReject] = useState(false);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
   const [revisions, setRevisions] = useState<KnowledgeRevision[]>([]);
+  const [revisionsFailed, setRevisionsFailed] = useState(false);
+  const [revisionAttempt, setRevisionAttempt] = useState(0);
   const [reviews, setReviews] = useState<ReviewDecision[]>([]);
+  const [reviewsFailed, setReviewsFailed] = useState(false);
+  const decisionPanel = useRef<HTMLElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingPlanImports, setPendingPlanImports] = useState(0);
   const labelOf = usePrincipalLabels();
@@ -118,6 +128,14 @@ export function KnowledgePage() {
     [knowledge],
   );
   const visible = knowledge.filter((item) => matchesFilter(item, filter));
+  const visibleGroups = useMemo(() => {
+    const buckets = new Map<string, KnowledgeItem[]>();
+    for (const item of visible) {
+      const category = knowledgeKind(item.typeId, templates).category;
+      buckets.set(category, [...(buckets.get(category) ?? []), item]);
+    }
+    return [...buckets.entries()].sort(([left], [right]) => categoryRank(left) - categoryRank(right));
+  }, [visible, templates]);
 
   function select(id: string | null) {
     const next = new URLSearchParams(params);
@@ -129,6 +147,7 @@ export function KnowledgePage() {
     setTab('read');
     setReviewComment('');
     setTouchedReject(false);
+    setDecisionError(null);
     setAskField('');
     setNotice(null);
   }
@@ -185,28 +204,41 @@ export function KnowledgePage() {
   useEffect(() => {
     if (!tenantId || !selected) {
       setRevisions([]);
+      setRevisionsFailed(false);
       setReviews([]);
+      setReviewsFailed(false);
       return;
     }
     let cancelled = false;
-    Promise.all([
-      apiFetch<KnowledgeRevision[]>(`/tenants/${tenantId}/knowledge/${selected.id}/revisions`),
-      apiFetch<ReviewDecision[]>(`/tenants/${tenantId}/knowledge/${selected.id}/reviews`),
-    ])
-      .then(([nextRevisions, nextReviews]) => {
+    setRevisionsFailed(false);
+    // Reviews are history. A failure there must not hide the revision, or the decision has nothing to act on.
+    apiFetch<KnowledgeRevision[]>(`/tenants/${tenantId}/knowledge/${selected.id}/revisions`)
+      .then((nextRevisions) => {
         if (cancelled) return;
-        setRevisions([...nextRevisions].sort((a, b) => a.revisionNumber - b.revisionNumber));
-        setReviews(nextReviews);
+        const list = Array.isArray(nextRevisions) ? nextRevisions : [];
+        setRevisions([...list].sort((a, b) => a.revisionNumber - b.revisionNumber));
+        setRevisionsFailed(false);
       })
       .catch(() => {
         if (cancelled) return;
         setRevisions([]);
+        setRevisionsFailed(true);
+      });
+    apiFetch<ReviewDecision[]>(`/tenants/${tenantId}/knowledge/${selected.id}/reviews`)
+      .then((nextReviews) => {
+        if (cancelled) return;
+        setReviews(Array.isArray(nextReviews) ? nextReviews : []);
+        setReviewsFailed(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
         setReviews([]);
+        setReviewsFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [tenantId, selected?.id, selected?.currentRevisionId, selected?.state]);
+  }, [tenantId, selected?.id, selected?.currentRevisionId, selected?.state, revisionAttempt]);
 
   // Questions: this item's thread, and the project's, which the queue uses to show where an answer is waiting.
   const itemBase = tenantId && selected ? `/tenants/${tenantId}/knowledge/${selected.id}/questions` : null;
@@ -314,9 +346,13 @@ export function KnowledgePage() {
   const olderRevisions = viewed ? revisions.filter((entry) => entry.revisionNumber < viewed.revisionNumber) : [];
 
   const nextToReview = knowledge.find((item) => matchesFilter(item, 'review') && item.id !== selected?.id) ?? null;
-  const canDecide = live && !busy && selected?.state === 'Proposed' && Boolean(selected.currentRevisionId);
+  const awaitingDecision = selected?.state === 'Proposed' && Boolean(selected.currentRevisionId);
+  const canDecide = live && !busy && awaitingDecision && !viewingOlder && !revisionsFailed && Boolean(current);
   const rejectMissingReason = touchedReject && !reviewComment.trim();
-  const unchanged = Boolean(current && sameContent(editorContent, current.content));
+  const unchanged = Boolean(current && sameContent(editorContent, current.content) && !migrateSchema);
+  const latestSchema = selected ? schemas.find((schema) => schema.namespace === selected.typeId) : undefined;
+  const newerSchema = latestSchema && selected && latestSchema.version !== selected.schemaVersion ? latestSchema : undefined;
+  const editorSchemaVersion = migrateSchema && newerSchema ? newerSchema.version : selected?.schemaVersion ?? '';
 
   async function createItem(event: FormEvent) {
     event.preventDefault();
@@ -355,12 +391,13 @@ export function KnowledgePage() {
         method: 'POST',
         body: JSON.stringify({
           expectedCurrentRevisionNumber: selected.currentRevisionNumber,
-          schemaVersion: selected.schemaVersion,
+          schemaVersion: migrateSchema && newerSchema ? newerSchema.version : selected.schemaVersion,
           content: editorContent,
           actor: '00000000-0000-0000-0000-000000000000',
           reason: editorReason,
           sourceReference: null,
           supersededRevisionId: null,
+          migrateSchema: Boolean(migrateSchema && newerSchema),
         }),
       }),
     );
@@ -382,8 +419,15 @@ export function KnowledgePage() {
 
   function startEdit() {
     setEditorContent(current ? current.content : '');
+    setMigrateSchema(false);
     setEditorOpen(true);
   }
+
+  // The editor used to open at the bottom of the page, below the fold, so the button looked as if it did nothing.
+  useEffect(() => {
+    if (!editorOpen) return;
+    editorPanel.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [editorOpen, selected?.id]);
 
   async function runSearch(event: FormEvent) {
     event.preventDefault();
@@ -397,23 +441,60 @@ export function KnowledgePage() {
     if (result) setHits(result.items ?? result.Items ?? []);
   }
 
+  useEffect(() => {
+    if (!decisionError) return;
+    decisionPanel.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }, [decisionError]);
+
   async function decide(decision: 'approve' | 'reject') {
-    if (!tenantId || !selected?.currentRevisionId) return;
+    if (!tenantId || !selected?.currentRevisionId) {
+      setDecisionError('This revision cannot be approved until it has loaded.');
+      return;
+    }
+    const itemId = selected.id;
+    const revisionId = selected.currentRevisionId;
     const decidedNumber = selected.currentRevisionNumber;
-    const updated = await run(() =>
-      apiFetch<KnowledgeItem>(`/tenants/${tenantId}/knowledge/${selected.id}/${decision}`, {
-        method: 'POST',
-        // The decision names the exact revision that was read; the server refuses it if the item has moved on.
-        body: JSON.stringify({ revisionId: selected.currentRevisionId, comment: reviewComment.trim() || null }),
-      }),
-    );
-    setConfirmApprove(false);
-    setConfirmReject(false);
-    if (updated) {
-      setKnowledge((list) => list.map((item) => (item.id === updated.id ? updated : item)));
-      setReviewComment('');
-      setTouchedReject(false);
-      setNotice(`Revision ${decidedNumber} ${decision === 'approve' ? 'approved' : 'rejected'}.`);
+    setDecisionError(null);
+    let failure: string | null = null;
+    let status = 0;
+    try {
+      const updated = await run(async () => {
+        try {
+          return await apiFetch<KnowledgeItem>(`/tenants/${tenantId}/knowledge/${itemId}/${decision}`, {
+            method: 'POST',
+            // The decision names the exact revision that was read; the server refuses it if the item has moved on.
+            body: JSON.stringify({ revisionId, comment: reviewComment.trim() || null }),
+          });
+        } catch (err) {
+          failure = err instanceof ApiError ? describeFailure(err) : 'The decision was not saved.';
+          status = err instanceof ApiError ? err.status : 0;
+          throw err;
+        }
+      });
+      if (!updated?.id) {
+        setDecisionError(failure ?? 'The decision was not saved.');
+      } else {
+        setConfirmApprove(false);
+        setConfirmReject(false);
+        setKnowledge((list) => list.map((item) => (item.id === updated.id ? updated : item)));
+        setReviewComment('');
+        setTouchedReject(false);
+        setNotice(`Revision ${decidedNumber} ${decision === 'approve' ? 'approved' : 'rejected'}.`);
+      }
+    } catch (err) {
+      if (!failure) {
+        failure = err instanceof ApiError ? describeFailure(err) : 'The decision was not saved.';
+        status = err instanceof ApiError ? err.status : 0;
+      }
+      setDecisionError(failure);
+    }
+    // A conflict means the revision on screen is no longer the one the server will accept. Reload it and
+    // close the dialog so the next confirmation is of the revision now on screen.
+    if (failure && status === 409) {
+      setConfirmApprove(false);
+      setConfirmReject(false);
+      const fresh = await apiFetch<KnowledgeItem>(`/tenants/${tenantId}/knowledge/${itemId}`).catch(() => null);
+      if (fresh?.id) setKnowledge((list) => list.map((item) => (item.id === fresh.id ? fresh : item)));
     }
   }
 
@@ -442,6 +523,13 @@ export function KnowledgePage() {
 
       <AgentPushCallout pendingPlanImports={pendingPlanImports} channelMessageCount={postedMessages} />
 
+      <KnowledgeRelationBoard
+        onOpen={(id) => {
+          setFilter('all');
+          select(id);
+        }}
+      />
+
       {hits.length > 0 ? (
         <Panel title="Search results" subtitle="Only results you are allowed to see.">
           <div className="divide-y divide-[var(--line)]">
@@ -449,7 +537,7 @@ export function KnowledgePage() {
               <Row
                 key={`${hit.itemId}-${hit.revisionId}`}
                 title={hit.title}
-                subtitle={`${hit.typeId} · ${hit.lifecycle}/${hit.review}/${hit.verification}`}
+                subtitle={`${knowledgeKind(hit.typeId, templates).category} · ${typeName(hit.typeId)} · ${hit.lifecycle}/${hit.review}/${hit.verification}`}
                 onClick={() => {
                   setFilter('all');
                   select(hit.itemId);
@@ -494,39 +582,55 @@ export function KnowledgePage() {
                 }
               />
             ) : (
-              <ul className="max-h-[28rem] divide-y divide-[var(--line)] overflow-auto">
-                {visible.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      aria-current={selected?.id === item.id ? 'true' : undefined}
-                      onClick={() => select(item.id)}
-                      className={`block w-full px-4 py-3 text-left hover:bg-white/80 ${selected?.id === item.id ? 'bg-teal-50/70 shadow-[inset_3px_0_0_var(--signal)]' : ''}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] text-[var(--muted)]">{item.key} · rev {item.currentRevisionNumber}</span>
-                        <StateBadge value={item.state} />
-                      </div>
-                      <p className="mt-1 text-sm font-semibold leading-snug">{item.title}</p>
-                      {item.description ? (
-                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--muted)]">{item.description}</p>
-                      ) : null}
-                      <p className="mt-0.5 text-[11px] text-[var(--muted)]" title={item.typeId}>{typeName(item.typeId)}</p>
-                      {questionCounts.get(item.id)?.open || questionCounts.get(item.id)?.answered ? (
-                        <p className="mt-1 text-[11px] font-semibold">
-                          {questionCounts.get(item.id)?.open ? (
-                            <span className="text-amber-800">{questionCounts.get(item.id)?.open} {questionCounts.get(item.id)?.open === 1 ? 'question' : 'questions'} waiting for the agent</span>
-                          ) : null}
-                          {questionCounts.get(item.id)?.open && questionCounts.get(item.id)?.answered ? <span className="text-[var(--muted)]"> · </span> : null}
-                          {questionCounts.get(item.id)?.answered ? (
-                            <span className="text-teal-800">{questionCounts.get(item.id)?.answered} answered</span>
-                          ) : null}
-                        </p>
-                      ) : null}
-                    </button>
-                  </li>
+              <div className="max-h-[36rem] overflow-auto">
+                {visibleGroups.map(([category, items]) => (
+                  <section key={category} aria-label={category}>
+                    <h4 className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--line)] bg-[var(--paper)] px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink)]">
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: knowledgeKind(items[0].typeId, templates).accent }} aria-hidden="true" />
+                      {category}
+                      <span className="font-normal normal-case tracking-normal text-[var(--muted)]">{items.length}</span>
+                    </h4>
+                    <ul className="divide-y divide-[var(--line)]">
+                      {items.map((item) => {
+                        const kind = knowledgeKind(item.typeId, templates);
+                        return (
+                          <li key={item.id}>
+                            <button
+                              type="button"
+                              aria-current={selected?.id === item.id ? 'true' : undefined}
+                              onClick={() => select(item.id)}
+                              className={`block w-full border-l-4 px-4 py-3 text-left hover:bg-white/80 ${kind.band} ${selected?.id === item.id ? 'bg-teal-50/70' : ''}`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-[11px] text-[var(--muted)]">{item.key} · rev {item.currentRevisionNumber}</span>
+                                <StateBadge value={item.state} />
+                              </div>
+                              <p className="mt-1 text-sm font-semibold leading-snug">{item.title}</p>
+                              {item.description ? (
+                                <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--muted)]">{item.description}</p>
+                              ) : null}
+                              <p className="mt-1.5">
+                                <KnowledgeKindMark typeId={item.typeId} templates={templates} />
+                              </p>
+                              {questionCounts.get(item.id)?.open || questionCounts.get(item.id)?.answered ? (
+                                <p className="mt-1 text-[11px] font-semibold">
+                                  {questionCounts.get(item.id)?.open ? (
+                                    <span className="text-amber-800">{questionCounts.get(item.id)?.open} {questionCounts.get(item.id)?.open === 1 ? 'question' : 'questions'} waiting for the agent</span>
+                                  ) : null}
+                                  {questionCounts.get(item.id)?.open && questionCounts.get(item.id)?.answered ? <span className="text-[var(--muted)]"> · </span> : null}
+                                  {questionCounts.get(item.id)?.answered ? (
+                                    <span className="text-teal-800">{questionCounts.get(item.id)?.answered} answered</span>
+                                  ) : null}
+                                </p>
+                              ) : null}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
                 ))}
-              </ul>
+              </div>
             )}
           </section>
 
@@ -616,9 +720,10 @@ export function KnowledgePage() {
               <section className="panel rounded-2xl p-5" aria-labelledby="item-title">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs text-[var(--muted)]" title={`${selected.typeId} v${selected.schemaVersion}`}>
-                      <span className="font-mono">{selected.key}</span> · {typeName(selected.typeId)}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2" title={`${selected.typeId} v${selected.schemaVersion}`}>
+                      <span className="font-mono text-xs text-[var(--muted)]">{selected.key}</span>
+                      <KnowledgeKindMark typeId={selected.typeId} templates={templates} />
+                    </div>
                     <h3 id="item-title" className="font-display mt-1 text-xl font-bold leading-snug">{selected.title}</h3>
                   </div>
                   <button type="button" className="btn btn-ghost" onClick={startEdit} disabled={!live || busy}>Edit this item</button>
@@ -667,6 +772,48 @@ export function KnowledgePage() {
                 ) : null}
               </section>
 
+              {editorOpen ? (
+                <form ref={editorPanel} onSubmit={saveRevision} className="panel scroll-mt-6 space-y-4 rounded-2xl p-5" aria-labelledby="editor-title">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 id="editor-title" className="font-display text-base font-bold">New revision of {selected.key}</h3>
+                      <p className="mt-1 text-xs text-[var(--muted)]">Saving keeps the old revision and sends this one back for review.</p>
+                    </div>
+                    <button type="button" className="text-xs font-semibold text-[var(--muted)] hover:underline" onClick={() => setEditorOpen(false)}>Cancel</button>
+                  </div>
+                  <ContentEditor
+                    key={editorSchemaVersion}
+                    typeId={selected.typeId}
+                    schemaVersion={editorSchemaVersion}
+                    value={editorContent}
+                    onChange={setEditorContent}
+                  />
+                  {newerSchema ? (
+                    <label className="flex items-start gap-2 text-sm" htmlFor="migrate-schema">
+                      <input
+                        id="migrate-schema"
+                        type="checkbox"
+                        className="mt-1"
+                        checked={migrateSchema}
+                        onChange={(event) => setMigrateSchema(event.target.checked)}
+                      />
+                      <span>
+                        Move this item onto schema v{newerSchema.version}. The new revision is checked against that schema.
+                        Earlier revisions stay on v{selected.schemaVersion}. The type does not change.
+                      </span>
+                    </label>
+                  ) : null}
+                  <label className="block space-y-1 text-xs font-semibold" htmlFor="revision-reason">
+                    <span>What changed and why</span>
+                    <input id="revision-reason" required className="field font-normal" placeholder="e.g. Clarified the empty-title rule" value={editorReason} onChange={(e) => setEditorReason(e.target.value)} />
+                  </label>
+                  <button className="btn btn-primary" disabled={!live || busy || !editorReason.trim() || !editorContent.trim() || unchanged}>
+                    Save revision
+                  </button>
+                  {unchanged ? <p className="text-xs text-[var(--muted)]">No changes yet.</p> : null}
+                </form>
+              ) : null}
+
               <section className="panel overflow-hidden rounded-2xl">
                 <div className="flex gap-1 border-b border-[var(--line)] px-3 pt-2" role="tablist" aria-label="Revision views">
                   {([
@@ -691,7 +838,13 @@ export function KnowledgePage() {
                 </div>
                 <div className="p-5">
                   {!viewed ? (
-                    <p className="text-sm text-[var(--muted)]">This item has no content yet. Use “Edit this item” to add the first revision.</p>
+                    <p className="text-sm text-[var(--muted)]" role={revisionsFailed ? 'alert' : undefined}>
+                      {revisionsFailed
+                        ? 'The revision could not be loaded, so it cannot be approved yet.'
+                        : selected.currentRevisionId
+                          ? 'Loading the revision…'
+                          : 'This item has no content yet. Use “Edit this item” to add the first revision.'}
+                    </p>
                   ) : tab === 'read' ? (
                     <ContentView
                       raw={viewed.content}
@@ -734,6 +887,8 @@ export function KnowledgePage() {
                       assistantEnabled={assistantEnabled}
                       onAskAssistant={answerWithAssistant}
                     />
+                  ) : reviewsFailed ? (
+                    <p className="text-sm text-[var(--muted)]" role="alert">The review history could not be loaded. You can still approve or reject the current revision.</p>
                   ) : reviews.length === 0 ? (
                     <p className="text-sm text-[var(--muted)]">No one has approved or rejected a revision of this item yet.</p>
                   ) : (
@@ -753,97 +908,103 @@ export function KnowledgePage() {
                 </div>
               </section>
 
+              <section ref={decisionPanel} className="panel scroll-mt-6 rounded-2xl p-5" aria-labelledby="decision-title">
+                <h3 id="decision-title" className="font-display text-base font-bold">
+                  {selected.currentRevisionId ? `Your decision on revision ${current?.revisionNumber ?? selected.currentRevisionNumber}` : 'Your decision'}
+                </h3>
+                {decisionError ? (
+                  <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">{decisionError}</p>
+                ) : null}
+                {!selected.currentRevisionId ? (
+                  <p className="mt-2 text-sm text-[var(--muted)]">This item has no revision yet. Edit this item to write the first one, then approve that revision.</p>
+                ) : !awaitingDecision ? (
+                  <p className="mt-2 text-sm text-[var(--muted)]">
+                    Revision {selected.currentRevisionNumber} is already {selected.state === 'Approved' ? 'approved' : selected.state === 'Rejected' ? 'rejected' : selected.state.toLowerCase()}. Edit this item to send a new revision for review.
+                  </p>
+                ) : revisionsFailed ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-3">
+                    <p className="text-sm text-[var(--muted)]">The revision could not be loaded, so it cannot be approved yet.</p>
+                    <button type="button" className="btn btn-ghost" onClick={() => setRevisionAttempt((attempt) => attempt + 1)}>Try again</button>
+                  </div>
+                ) : viewingOlder && current ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-3">
+                    <p className="text-sm text-[var(--muted)]">You are reading an older revision. Switch to revision {current.revisionNumber} before approving it.</p>
+                    <button type="button" className="btn btn-ghost" onClick={() => setViewedId(null)}>Switch to current</button>
+                  </div>
+                ) : !current ? (
+                  <p className="mt-2 text-sm text-[var(--muted)]">Loading the revision…</p>
+                ) : (
+                  <>
+                    <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
+                      Recorded with your identity, the time and your comment. If someone saves a newer revision first, your decision is refused so you never approve text you have not read.
+                    </p>
+                    {openQuestions > 0 ? (
+                      <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
+                        {openQuestions === 1 ? '1 question you asked is' : `${openQuestions} questions you asked are`} still waiting for the agent.{' '}
+                        <button type="button" className="font-semibold underline" onClick={() => setTab('questions')}>See the questions</button>
+                      </p>
+                    ) : null}
+                    <label className="mt-3 block space-y-1 text-xs font-semibold" htmlFor="review-comment">
+                      <span>Comment <span className="font-normal text-[var(--muted)]">(optional to approve, required to reject)</span></span>
+                      <textarea
+                        id="review-comment"
+                        className="field min-h-20 font-normal"
+                        aria-invalid={rejectMissingReason}
+                        aria-describedby={rejectMissingReason ? 'reject-hint' : undefined}
+                        value={reviewComment}
+                        onChange={(e) => setReviewComment(e.target.value)}
+                      />
+                    </label>
+                    {rejectMissingReason ? <p id="reject-hint" className="mt-1 text-xs text-rose-800" role="alert">Say what needs to change so the author can fix it.</p> : null}
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <button type="button" className="btn btn-primary" disabled={!canDecide} onClick={() => { setDecisionError(null); setConfirmApprove(true); }}>
+                        Approve revision {current.revisionNumber}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={!canDecide}
+                        onClick={() => {
+                          setTouchedReject(true);
+                          if (reviewComment.trim()) {
+                            setDecisionError(null);
+                            setConfirmReject(true);
+                          }
+                        }}
+                      >
+                        Reject…
+                      </button>
+                      <button type="button" className="btn btn-ghost" disabled={!live} onClick={() => setTab('questions')}>
+                        Ask the agent first
+                      </button>
+                      {nextToReview ? (
+                        <button type="button" className="ml-auto text-sm font-semibold text-[var(--signal)] hover:underline" onClick={() => select(nextToReview.id)}>
+                          Next to review: {nextToReview.key} →
+                        </button>
+                      ) : null}
+                    </div>
+                  </>
+                )}
+              </section>
+
               <div>
                 <KnowledgeContext item={selected} />
                 <AgentBundle key={selected.id} knowledgeItemId={selected.id} />
               </div>
-
-              {current ? (
-                <section className="panel rounded-2xl p-5" aria-labelledby="decision-title">
-                  <h3 id="decision-title" className="font-display text-base font-bold">Your decision on revision {current.revisionNumber}</h3>
-                  {selected.state !== 'Proposed' ? (
-                    <p className="mt-2 text-sm text-[var(--muted)]">
-                      This revision is already {selected.state.toLowerCase()}. Saving a new revision starts a new review.
-                    </p>
-                  ) : (
-                    <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
-                      Recorded with your identity, the time and your comment. If someone saves a newer revision first, your decision is refused so you never approve text you have not read.
-                    </p>
-                  )}
-                  {selected.state === 'Proposed' && openQuestions > 0 ? (
-                    <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
-                      {openQuestions === 1 ? '1 question you asked is' : `${openQuestions} questions you asked are`} still waiting for the agent.{' '}
-                      <button type="button" className="font-semibold underline" onClick={() => setTab('questions')}>See the questions</button>
-                    </p>
-                  ) : null}
-                  <label className="mt-3 block space-y-1 text-xs font-semibold" htmlFor="review-comment">
-                    <span>Comment <span className="font-normal text-[var(--muted)]">(optional to approve, required to reject)</span></span>
-                    <textarea
-                      id="review-comment"
-                      className="field min-h-20 font-normal"
-                      aria-invalid={rejectMissingReason}
-                      aria-describedby={rejectMissingReason ? 'reject-hint' : undefined}
-                      value={reviewComment}
-                      onChange={(e) => setReviewComment(e.target.value)}
-                      disabled={selected.state !== 'Proposed'}
-                    />
-                  </label>
-                  {rejectMissingReason ? <p id="reject-hint" className="mt-1 text-xs text-rose-800" role="alert">Say what needs to change so the author can fix it.</p> : null}
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <button className="btn btn-primary" disabled={!canDecide} onClick={() => setConfirmApprove(true)}>
-                      Approve revision {current.revisionNumber}
-                    </button>
-                    <button
-                      className="btn btn-ghost"
-                      disabled={!canDecide}
-                      onClick={() => {
-                        setTouchedReject(true);
-                        if (reviewComment.trim()) setConfirmReject(true);
-                      }}
-                    >
-                      Reject…
-                    </button>
-                    <button type="button" className="btn btn-ghost" disabled={!live} onClick={() => setTab('questions')}>
-                      Ask the agent first
-                    </button>
-                    {nextToReview ? (
-                      <button className="ml-auto text-sm font-semibold text-[var(--signal)] hover:underline" onClick={() => select(nextToReview.id)}>
-                        Next to review: {nextToReview.key} →
-                      </button>
-                    ) : null}
-                  </div>
-                </section>
-              ) : null}
             </>
           )}
-
-          {selected && editorOpen ? (
-            <form onSubmit={saveRevision} className="panel space-y-4 rounded-2xl p-5" aria-labelledby="editor-title">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 id="editor-title" className="font-display text-base font-bold">New revision of {selected.key}</h3>
-                  <p className="mt-1 text-xs text-[var(--muted)]">Saving keeps the old revision and sends this one back for review.</p>
-                </div>
-                <button type="button" className="text-xs font-semibold text-[var(--muted)] hover:underline" onClick={() => setEditorOpen(false)}>Cancel</button>
-              </div>
-              <ContentEditor typeId={selected.typeId} schemaVersion={selected.schemaVersion} value={editorContent} onChange={setEditorContent} />
-              <label className="block space-y-1 text-xs font-semibold" htmlFor="revision-reason">
-                <span>What changed and why</span>
-                <input id="revision-reason" required className="field font-normal" placeholder="e.g. Clarified the empty-title rule" value={editorReason} onChange={(e) => setEditorReason(e.target.value)} />
-              </label>
-              <button className="btn btn-primary" disabled={!live || busy || !editorReason.trim() || !editorContent.trim() || unchanged}>
-                Save revision
-              </button>
-              {unchanged ? <p className="text-xs text-[var(--muted)]">No changes yet.</p> : null}
-            </form>
-          ) : null}
         </div>
       </div>
 
       <ConfirmDialog
         open={confirmApprove}
         title="Approve this revision?"
-        body={`You are approving revision ${selected?.currentRevisionNumber ?? ''} of “${selected?.title ?? ''}”. This is recorded with your identity and comment. It does not verify evidence and does not carry over to later revisions.`}
+        body={(
+          <div className="space-y-3">
+            <p>You are approving revision {selected?.currentRevisionNumber ?? ''} of “{selected?.title ?? ''}”. This is recorded with your identity and comment. It does not verify evidence and does not carry over to later revisions.</p>
+            {decisionError ? <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-rose-800">{decisionError}</p> : null}
+          </div>
+        )}
         confirmLabel="Approve"
         busy={busy}
         onCancel={() => setConfirmApprove(false)}
@@ -852,7 +1013,12 @@ export function KnowledgePage() {
       <ConfirmDialog
         open={confirmReject}
         title="Reject this revision?"
-        body="The rejection and your reason are recorded. The author must save a new revision to continue."
+        body={(
+          <div className="space-y-3">
+            <p>The rejection and your reason are recorded. The author must save a new revision to continue.</p>
+            {decisionError ? <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-rose-800">{decisionError}</p> : null}
+          </div>
+        )}
         confirmLabel="Reject"
         danger
         busy={busy}

@@ -24,6 +24,9 @@ public static class WorkPlanningEndpoints
         group.MapGet("/milestones/{milestoneId:guid}/transitions", ListMilestoneTransitionsAsync);
         group.MapPost("/work-items", CreateWorkItemAsync);
         group.MapGet("/work-items", ListWorkItemsAsync);
+        group.MapPost("/work-items/{itemId:guid}/milestone", PlaceInMilestoneAsync);
+        group.MapPost("/work-items/{itemId:guid}/dependencies", AddDependencyAsync);
+        group.MapPost("/work-items/{itemId:guid}/dependencies/remove", RemoveDependencyAsync);
         group.MapPatch("/work-items/{itemId:guid}/planned-state", ChangePlannedStateAsync);
         group.MapPost("/work-items/{itemId:guid}/report", ReportWorkAsync);
         group.MapPost("/work-items/{itemId:guid}/release", ReleaseWorkAsync);
@@ -133,6 +136,55 @@ public static class WorkPlanningEndpoints
                 detail.DependsOn.Select(id => id.Value), policy) with { PullRequests = onGitHub.For(detail.Item.Id).Select(Map).ToArray() }).ToArray());
         }
         catch (NotFoundException) { return Results.NotFound(); }
+    }
+
+    private static async Task<IResult> PlaceInMilestoneAsync(Guid tenantId, Guid projectId, Guid itemId,
+        PlaceWorkItemRequest request, HttpContext http, ReplanWork replan, CancellationToken ct)
+    {
+        if (!TryActor(http.User, tenantId, out var actor))
+            return Results.NotFound();
+        try
+        {
+            await replan.PlaceInMilestoneAsync(new TenantId(tenantId), new ProjectId(projectId), new WorkItemId(itemId),
+                request.MilestoneId is Guid milestoneId ? new MilestoneId(milestoneId) : null,
+                actor, request.Reason, request.ExpectedVersion, ct);
+            return Results.NoContent();
+        }
+        catch (NotFoundException) { return Results.NotFound(); }
+        catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
+        catch (WorkItemConcurrencyException) { return Results.Conflict(new { error = "This changed in the meantime. Look at it again, then decide." }); }
+        catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    }
+
+    private static async Task<IResult> AddDependencyAsync(Guid tenantId, Guid projectId, Guid itemId,
+        WorkDependencyRequest request, HttpContext http, ReplanWork replan, CancellationToken ct)
+    {
+        if (!TryActor(http.User, tenantId, out var actor))
+            return Results.NotFound();
+        try
+        {
+            await replan.AddDependencyAsync(new TenantId(tenantId), new ProjectId(projectId),
+                new WorkItemId(itemId), new WorkItemId(request.DependsOnId), actor, ct);
+            return Results.NoContent();
+        }
+        catch (NotFoundException) { return Results.NotFound(); }
+        catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
+        catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    }
+
+    private static async Task<IResult> RemoveDependencyAsync(Guid tenantId, Guid projectId, Guid itemId,
+        WorkDependencyRequest request, HttpContext http, ReplanWork replan, CancellationToken ct)
+    {
+        if (!TryActor(http.User, tenantId, out var actor))
+            return Results.NotFound();
+        try
+        {
+            await replan.RemoveDependencyAsync(new TenantId(tenantId), new ProjectId(projectId),
+                new WorkItemId(itemId), new WorkItemId(request.DependsOnId), actor, ct);
+            return Results.NoContent();
+        }
+        catch (NotFoundException) { return Results.NotFound(); }
+        catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
     }
 
     private static Task<IResult> ChangePlannedStateAsync(Guid tenantId, Guid projectId, Guid itemId,

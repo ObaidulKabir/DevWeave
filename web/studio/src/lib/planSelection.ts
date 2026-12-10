@@ -2,7 +2,8 @@
  * Selection rules for approving only part of a plan proposal. They mirror the server (PlanImportSelection)
  * so the page can keep a consistent selection as boxes are ticked; the server still refuses anything
  * inconsistent. A child knowledge item needs its outline parent, a work item needs its dependencies, and
- * connections (relations, outline nodes, milestones, work links) follow the items they join.
+ * connections (relations, outline nodes, milestones, work links) follow the items they join. Repositories are
+ * not chosen here: they all go to Source control, where people decide about them.
  */
 export interface SelectablePayload {
   knowledge: Array<{ ref: string }>;
@@ -84,7 +85,6 @@ export function countSelection(
   payload: SelectablePayload,
   knowledge: ReadonlySet<string>,
   work: ReadonlySet<string>,
-  targets: ReadonlySet<string>,
 ): SelectionCounts {
   const usedMilestones = new Set(
     payload.workItems.filter((w) => work.has(w.ref) && w.milestoneRef).map((w) => w.milestoneRef as string),
@@ -95,7 +95,7 @@ export function countSelection(
     relations: payload.relations.filter((r) => knowledge.has(r.sourceRef) && knowledge.has(r.targetRef)).length,
     milestones: payload.milestones.filter((m) => usedMilestones.has(m.ref)).length,
     workItems: payload.workItems.filter((w) => work.has(w.ref)).length,
-    codebaseTargets: (payload.codebaseTargets ?? []).filter((t) => targets.has(t.ref)).length,
+    codebaseTargets: (payload.codebaseTargets ?? []).length,
   };
 }
 
@@ -123,7 +123,7 @@ export function describeCounts(c: SelectionCounts): string {
     c.relations > 0 ? plural(c.relations, 'relation', 'relations') : '',
     c.milestones > 0 ? plural(c.milestones, 'milestone', 'milestones') : '',
     c.workItems > 0 ? plural(c.workItems, 'work item', 'work items') : '',
-    c.codebaseTargets > 0 ? plural(c.codebaseTargets, 'git target', 'git targets') : '',
+    c.codebaseTargets > 0 ? plural(c.codebaseTargets, 'repository entry', 'repository entries') : '',
   ].filter(Boolean);
   if (parts.length === 0) return 'nothing';
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];

@@ -1072,6 +1072,21 @@ public sealed class CoordinationService :
 
     public async Task<Guid> RegisterAsync(AuthorizedScope scope, string provider, string repositoryId, string targetBranch, string baseCommitSha, CancellationToken ct = default)
     {
+        var target = await FindOrRegisterAsync(scope, provider, repositoryId, targetBranch, baseCommitSha, ct);
+        return target.IsRetired
+            ? throw new ConflictException(
+                $"The repository pointer {target.RepositoryId} at {target.BaseCommitSha} was retired by an Owner or Admin. They can restore it, or register a newer commit instead.")
+            : target.Id.Value;
+    }
+
+    public async Task<Guid?> RegisterUnlessRetiredAsync(AuthorizedScope scope, string provider, string repositoryId, string targetBranch, string baseCommitSha, CancellationToken ct = default)
+    {
+        var target = await FindOrRegisterAsync(scope, provider, repositoryId, targetBranch, baseCommitSha, ct);
+        return target.IsRetired ? null : target.Id.Value;
+    }
+
+    private async Task<CodebaseTarget> FindOrRegisterAsync(AuthorizedScope scope, string provider, string repositoryId, string targetBranch, string baseCommitSha, CancellationToken ct)
+    {
         // Validate reference shape through the provider adapter when the registered provider matches;
         // always persist only identifiers/SHAs, never source content.
         if (scope.ProjectId is null)
@@ -1102,11 +1117,8 @@ public sealed class CoordinationService :
 
         var existing = await _repository.FindCodebaseTargetAsync(
             scope.TenantId, scope.ProjectId, resolvedProvider, resolvedRepo, resolvedBranch, resolvedSha, ct);
-        if (existing is { IsRetired: true })
-            throw new ConflictException(
-                $"The repository pointer {resolvedRepo} at {resolvedSha} was retired by an Owner or Admin. They can restore it, or register a newer commit instead.");
         if (existing is not null)
-            return existing.Id.Value;
+            return existing;
 
         var target = CodebaseTarget.Register(
             scope.TenantId,
@@ -1123,7 +1135,7 @@ public sealed class CoordinationService :
 
         await _repository.AddCodebaseTargetAsync(target, ct);
         await _uow.SaveChangesAsync(ct);
-        return target.Id.Value;
+        return target;
     }
 
     public async Task<IReadOnlyList<CodebaseTargetView>> ListAsync(AuthorizedScope scope, CancellationToken ct = default)

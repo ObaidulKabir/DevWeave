@@ -29,6 +29,14 @@ export function currentPullRequest(pullRequests: PullRequest[]): PullRequest | n
   return pullRequests.find((entry) => isOpen(entry) && entry.tests === 'Failed') ?? pullRequests[0] ?? null;
 }
 
+/** A pull request in a few words: "PR #42, tests pass". */
+export function pullRequestInShort({ number, state, tests }: PullRequest): string {
+  const said = { None: 'no tests', Running: 'tests are running', Passed: 'tests pass', Failed: 'tests failed' }[tests];
+  if (state === 'Merged') return `PR #${number}, merged${tests === 'Failed' ? ', tests failed' : ''}`;
+  if (state === 'Closed') return `PR #${number}, closed without merging`;
+  return `PR #${number}, ${state === 'Draft' ? 'draft, ' : ''}${said}`;
+}
+
 export function describeGitHub(pullRequests: PullRequest[]): GitHubNews | null {
   const current = currentPullRequest(pullRequests);
   if (!current) return null;

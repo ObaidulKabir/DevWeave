@@ -69,7 +69,11 @@ export function SourceControlPage() {
   // The parts above grow while the page loads, so a link to one of them is followed once everything is there.
   const there = loaded !== null;
   useEffect(() => {
-    if (there && hash) document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' });
+    if (!there || !hash) return;
+    const id = hash.slice(1);
+    // A link to one piece of work still leads to the right part when that piece is not listed.
+    const place = document.getElementById(id) ?? (/^(item|package)-/.test(id) ? document.getElementById('work') : null);
+    place?.scrollIntoView?.({ block: 'start' });
   }, [there, hash]);
 
   const waiting = (loaded?.queue ?? []).filter((item) => !isDecided(item.status)).length;

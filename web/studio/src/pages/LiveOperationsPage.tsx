@@ -42,6 +42,8 @@ interface FeedItem {
   detail: string;
   tone: 'neutral' | 'ok' | 'warn' | 'signal';
   claim?: boolean;
+  /** Where the reader finds more about it. */
+  link?: { to: string; text: string };
 }
 
 interface LiveSnapshot {
@@ -337,6 +339,7 @@ export function LiveOperationsPage() {
                   </div>
                   <p className="mt-1.5 text-sm font-semibold text-[var(--ink)]">{item.title}</p>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">{item.detail}</p>
+                  {item.link ? <Link className="mt-1 inline-block text-xs font-semibold text-[var(--signal)] hover:underline" to={item.link.to}>{item.link.text}</Link> : null}
                 </li>
               ))}
             </ol>
@@ -410,12 +413,12 @@ function buildFeed(
         wt.outcome,
         wt.kind === 'Blocked' && wt.blockedReason ? `Blocked: ${wt.blockedReason}` : null,
         wt.whatSucceeded ? `Succeeded: ${wt.whatSucceeded}` : null,
-        wt.changeSetId ? `change-set ${shortId(wt.changeSetId)}` : null,
       ]
         .filter(Boolean)
         .join(' · '),
       tone: wt.kind === 'Blocked' ? 'warn' : 'ok',
       claim: true,
+      link: wt.changeSetId ? { to: `/source-control#package-${pkg.id}`, text: 'See its commit' } : undefined,
     });
   }
 

@@ -72,12 +72,11 @@ describe('GitHub on the Work page', () => {
     apiFetch.mockImplementation((path: string) => Promise.resolve(path.endsWith('/repositories') ? repositories : path.endsWith('/work-items') ? served : []));
   });
 
-  it('shows failed tests where a person decides, and links to them', async () => {
+  it('says that tests failed where a person decides, and leads to the pull request on Source control', async () => {
     open([{ ...item, pullRequests: [pull({ tests: 'Failed', failed: [test('build')] })] }]);
     const page = screen.getByRole('article');
     expect(within(page).getByText('Tests failed on GitHub: build.').tagName).toBe('STRONG');
-    expect(within(page).getByRole('link', { name: '#7 Order a cake' }).getAttribute('href')).toBe('https://github.com/acme/shop/pull/7');
-    expect(within(page).getByRole('link', { name: 'build' }).getAttribute('href')).toBe('https://github.com/acme/shop/build');
+    expect(within(page).getByRole('link', { name: 'PR #7, tests failed' }).getAttribute('href')).toBe('/source-control#item-w1');
     expect(within(screen.getByRole('navigation', { name: 'Work' })).getByText('· tests failed')).toBeTruthy();
     // It is said, and the person still decides.
     expect(within(page).getByRole('button', { name: 'It is right' })).toBeTruthy();
@@ -98,22 +97,17 @@ describe('GitHub on the Work page', () => {
     repositories = [{ ...repositories[0], pullRequestTitles: false }];
     open([{ ...item, key: 'login' }]);
     expect(await screen.findByText(/No pull request can show up here/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Change that in Settings' }).getAttribute('href')).toBe('/settings#github');
+    expect(screen.getByRole('link', { name: 'Change that on Source control' }).getAttribute('href')).toBe('/source-control#github');
     cleanup();
 
     repositories = [];
     open([item]);
-    expect((await screen.findByRole('link', { name: 'Connect GitHub' })).getAttribute('href')).toBe('/settings#github');
+    expect((await screen.findByRole('link', { name: 'Connect GitHub' })).getAttribute('href')).toBe('/source-control#github');
     cleanup();
 
     open([{ ...item, reportedState: 'NotStarted', reportedBy: null }]);
     await act(async () => undefined);
     expect(screen.queryByText('On GitHub')).toBeNull();
-  });
-
-  it('shows a pull request whose title DevWeave may not keep by its number', () => {
-    open([{ ...item, pullRequests: [pull({ title: '' })] }]);
-    expect(within(screen.getByRole('article')).getByRole('link', { name: '#7' }).getAttribute('href')).toBe('https://github.com/acme/shop/pull/7');
   });
 
   it('keeps up while the page is open, but not over a newer answer', async () => {

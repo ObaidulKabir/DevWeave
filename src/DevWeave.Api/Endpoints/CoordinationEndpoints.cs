@@ -405,6 +405,15 @@ public static class CoordinationEndpoints
         Guid tenantId, Guid projectId, [FromBody] RuntimeRegistration registration,
         IRuntimeRegistry registry, HttpContext http, CancellationToken ct)
     {
+        // The runtime is the caller's own, as with register_runtime over MCP. An empty id means "me".
+        if (AgentRuntimeOwnership.IsAgent(http))
+        {
+            var caller = AuthenticatedPrincipal.GetId(http).Value;
+            if (registration.AgentPrincipalId != Guid.Empty && registration.AgentPrincipalId != caller)
+                return AgentRuntimeOwnership.Forbidden(AgentRuntimeOwnership.OtherAgentsName);
+            registration = registration with { AgentPrincipalId = caller };
+        }
+
         try
         {
             var id = await registry.RegisterAsync(Scope(tenantId, projectId, http, "Register runtime"), registration, ct);
@@ -416,8 +425,11 @@ public static class CoordinationEndpoints
 
     private static async Task<IResult> HeartbeatRuntimeAsync(
         Guid tenantId, Guid projectId, Guid runtimeId,
-        IRuntimeRegistry registry, HttpContext http, CancellationToken ct)
+        IRuntimeRegistry registry, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, runtimeId, ct) is { } refused)
+            return refused;
+
         try
         {
             await registry.HeartbeatAsync(Scope(tenantId, projectId, http, "Runtime heartbeat"), runtimeId, DateTimeOffset.UtcNow, ct);
@@ -429,8 +441,13 @@ public static class CoordinationEndpoints
 
     private static async Task<IResult> RevokeRuntimeAsync(
         Guid tenantId, Guid projectId, Guid runtimeId,
-        IRuntimeRegistry registry, HttpContext http, CancellationToken ct)
+        IRuntimeRegistry registry, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        // A person may revoke any runtime in the project (Studio's Agents page does). An agent may
+        // revoke only its own, so it cannot disconnect another agent and expire that agent's leases.
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, runtimeId, ct) is { } refused)
+            return refused;
+
         try
         {
             await registry.RevokeAsync(Scope(tenantId, projectId, http, "Revoke runtime"), runtimeId, ct);
@@ -472,8 +489,11 @@ public static class CoordinationEndpoints
 
     private static async Task<IResult> OfferParticipationAsync(
         Guid tenantId, Guid projectId, [FromBody] OfferDraft draft,
-        IParticipationScheduler scheduler, HttpContext http, CancellationToken ct)
+        IParticipationScheduler scheduler, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, draft.RuntimeId, ct) is { } refused)
+            return refused;
+
         try
         {
             var id = await scheduler.OfferAsync(Scope(tenantId, projectId, http, "Offer participation"), draft, ct);
@@ -537,8 +557,11 @@ public static class CoordinationEndpoints
 
     private static async Task<IResult> AcquireLeaseAsync(
         Guid tenantId, Guid projectId, [FromBody] LeaseRequest request,
-        ILeaseAuthority leases, HttpContext http, CancellationToken ct)
+        ILeaseAuthority leases, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, request.RuntimeId, ct) is { } refused)
+            return refused;
+
         try
         {
             var lease = await leases.AcquireAsync(Scope(tenantId, projectId, http, "Acquire lease"), request, ct);
@@ -551,8 +574,11 @@ public static class CoordinationEndpoints
     private static async Task<IResult> RenewLeaseAsync(
         Guid tenantId, Guid projectId, Guid leaseId, [FromBody] RenewLeaseRequest request,
         [FromHeader(Name = "X-Runtime-Id")] Guid? runtimeId,
-        ILeaseAuthority leases, HttpContext http, CancellationToken ct)
+        ILeaseAuthority leases, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, runtimeId ?? Guid.Empty, ct) is { } refused)
+            return refused;
+
         try
         {
             var lease = await leases.RenewAsync(
@@ -570,8 +596,11 @@ public static class CoordinationEndpoints
     private static async Task<IResult> ReleaseLeaseAsync(
         Guid tenantId, Guid projectId, Guid leaseId, [FromBody] ReleaseLeaseRequest request,
         [FromHeader(Name = "X-Runtime-Id")] Guid? runtimeId,
-        ILeaseAuthority leases, HttpContext http, CancellationToken ct)
+        ILeaseAuthority leases, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, runtimeId ?? Guid.Empty, ct) is { } refused)
+            return refused;
+
         try
         {
             await leases.ReleaseAsync(
@@ -604,8 +633,12 @@ public static class CoordinationEndpoints
         Guid tenantId, Guid projectId, Guid channelId,
         [FromHeader(Name = "X-Runtime-Id")] Guid runtimeId,
         [FromBody] MessageDraft draft,
-        ICoordinationChannels channels, HttpContext http, CancellationToken ct)
+        ICoordinationChannels channels, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        // The message names its sender's runtime, so it must be the sender's own.
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, runtimeId, ct) is { } refused)
+            return refused;
+
         try
         {
             var effective = draft with { ChannelId = channelId };

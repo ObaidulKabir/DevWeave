@@ -168,6 +168,57 @@ export interface CodebaseTarget {
   canonicalRef: string;
   browseUrl?: string | null;
   createdAt: string;
+  /** Accepted, or Retired by an Owner or Admin. No campaign starts from a retired one. */
+  state?: string;
+  /** The one to start from when a repository has several. */
+  isPrimary?: boolean;
+  retiredAt?: string | null;
+}
+
+/** A commit an agent reported for a work package. DevWeave has not checked it with the git host. */
+export interface ChangeSet {
+  id: string;
+  workPackageId: string;
+  packageKey?: string | null;
+  packageObjective?: string | null;
+  campaignId?: string | null;
+  workItemIds: string[];
+  provider?: string | null;
+  repositoryId?: string | null;
+  targetBranch?: string | null;
+  commitSha: string;
+  commitUrl?: string | null;
+  providerRef: string;
+  pullRequestUrl?: string | null;
+  changedPaths: string[];
+  recordedAt: string;
+}
+
+/** A change set an agent asked to integrate. Outcome is the note of its last step. */
+export interface IntegrationQueueItem {
+  id: string;
+  status: string;
+  outcome?: string | null;
+  createdAt: string;
+  decidedAt?: string | null;
+  changeSet?: ChangeSet | null;
+}
+
+/** An entry of the workspace's integration registry. Only workspace Owners and Admins can read it. */
+export interface IntegrationEntry {
+  id: string;
+  provider: string;
+  scope: string;
+  credentialReference?: string | null;
+  status: string;
+  allowedMetadataFields: string[];
+}
+
+export interface ProjectReference {
+  id: string;
+  type: string;
+  externalId: string;
+  url?: string | null;
 }
 
 export interface PlanOutline {

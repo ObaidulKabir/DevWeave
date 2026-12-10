@@ -1,0 +1,107 @@
+import type { ChangeSet, CodebaseTarget, PullRequest, WorkItem, WorkPackageStatus, Workthrough } from './types';
+
+/** The parts of the Source control page, in order. Other pages link to them as /source-control#work. */
+export const SOURCE_CONTROL_SECTIONS = [
+  ['repositories', 'Repositories'],
+  ['pins', 'Pinned commits'],
+  ['work', 'Work in GitHub'],
+  ['integration', 'Integration'],
+  ['setup', 'Set up'],
+] as const;
+
+/** What a person can record about a queued integration before deciding it. */
+export const INTEGRATION_STAGES = ['Reviewed', 'Tested', 'Merged', 'Verified'] as const;
+export const isDecided = (status: string) => ['Accepted', 'Rejected', 'Failed'].includes(status);
+
+export function nextStage(status: string): string {
+  const at = INTEGRATION_STAGES.findIndex((stage) => stage === status);
+  return INTEGRATION_STAGES[at + 1] ?? 'Accept';
+}
+
+/** An address on github.com, or null. What agents wrote is checked first, so that it cannot lead anywhere else. */
+export function gitHubRepository(provider: string, repositoryId: string): string | null {
+  return provider.toLowerCase() === 'github' && /^(?!\.)[\w.-]+\/(?!\.\.?$)[\w.-]+$/.test(repositoryId) ? `https://github.com/${repositoryId}` : null;
+}
+
+export function gitHubCommit(provider: string, repositoryId: string, sha: string): string | null {
+  const repository = gitHubRepository(provider, repositoryId);
+  return repository && /^[0-9a-f]{7,64}$/i.test(sha) ? `${repository}/commit/${sha}` : null;
+}
+
+/** Only an ordinary web address becomes a link. */
+export const webAddress = (url?: string | null): string | null => (url && /^https:\/\//i.test(url) ? url : null);
+
+export interface PointerGroup {
+  key: string;
+  provider: string;
+  repositoryId: string;
+  /** The primary one first, then the newest. */
+  pointers: CodebaseTarget[];
+  retired: CodebaseTarget[];
+}
+
+/** One entry for each repository, however its name was written. */
+export function groupPointers(pointers: CodebaseTarget[]): PointerGroup[] {
+  const groups = new Map<string, PointerGroup>();
+  for (const pointer of pointers) {
+    const key = `${pointer.provider}:${pointer.repositoryId}`.toLowerCase();
+    const group = groups.get(key) ?? { key, provider: pointer.provider, repositoryId: pointer.repositoryId, pointers: [], retired: [] };
+    (pointer.state === 'Retired' ? group.retired : group.pointers).push(pointer);
+    groups.set(key, group);
+  }
+  const newest = (a: CodebaseTarget, b: CodebaseTarget) => b.createdAt.localeCompare(a.createdAt);
+  for (const group of groups.values()) {
+    group.pointers.sort((a, b) => Number(b.isPrimary ?? false) - Number(a.isPrimary ?? false) || newest(a, b));
+    group.retired.sort(newest);
+  }
+  return [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
+/** A work package or a planned work item, with everything known about it on the git host. */
+export interface WorkRow {
+  id: string;
+  key: string;
+  title: string;
+  packageId: string | null;
+  changeSets: ChangeSet[];
+  report: Workthrough | null;
+  pullRequests: PullRequest[];
+  /** When something was last heard about it, in milliseconds. */
+  at: number;
+}
+
+/**
+ * Work that has something on the git host, the newest first. Agents report change sets and results on work packages. GitHub's pull
+ * requests name planned work items. A package shows those of the items it delivers; the others stand on their own.
+ */
+export function workRows(packages: WorkPackageStatus[], changeSets: ChangeSet[], workItems: WorkItem[]): WorkRow[] {
+  const rows: WorkRow[] = [];
+  const add = (row: Omit<WorkRow, 'at'>) => {
+    const times = [...row.changeSets.map((entry) => entry.recordedAt), ...(row.report ? [row.report.recordedAt] : []), ...row.pullRequests.map((entry) => entry.updatedAt)];
+    if (times.length > 0) rows.push({ ...row, at: Math.max(...times.map((time) => Date.parse(time) || 0)) });
+  };
+  const itemById = new Map(workItems.map((item) => [item.id, item]));
+  const covered = new Set<string>();
+  for (const entry of packages) {
+    const items = entry.workItemIds.flatMap((id) => itemById.get(id) ?? []);
+    items.forEach((item) => covered.add(item.id));
+    // One pull request can name several items of the same package.
+    const pullRequests = new Map(items.flatMap((item) => item.pullRequests ?? []).map((pull) => [pull.url, pull]));
+    add({
+      id: entry.id, key: entry.key, title: entry.objective, packageId: entry.id,
+      changeSets: changeSets.filter((changeSet) => changeSet.workPackageId === entry.id),
+      report: entry.latestWorkthrough ?? null, pullRequests: [...pullRequests.values()],
+    });
+  }
+  // The package list can be missing or older than the change sets. Nothing that was reported is left out.
+  const known = new Set(packages.map((entry) => entry.id));
+  for (const id of new Set(changeSets.map((entry) => entry.workPackageId))) {
+    if (known.has(id)) continue;
+    const own = changeSets.filter((entry) => entry.workPackageId === id);
+    add({ id, key: own[0].packageKey ?? id.slice(0, 8), title: own[0].packageObjective ?? 'A work package that is no longer listed', packageId: id, changeSets: own, report: null, pullRequests: [] });
+  }
+  for (const item of workItems) {
+    if (!covered.has(item.id)) add({ id: item.id, key: item.key, title: item.title, packageId: null, changeSets: [], report: null, pullRequests: item.pullRequests ?? [] });
+  }
+  return rows.sort((a, b) => b.at - a.at);
+}

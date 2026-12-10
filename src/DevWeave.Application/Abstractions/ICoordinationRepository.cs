@@ -34,6 +34,8 @@ public interface ICoordinationRepository : IWorkPackageImpactSource
     Task<WorkPackageAssignment?> GetAssignmentByPackageAsync(TenantId tenantId, WorkPackageId packageId, CancellationToken ct = default);
     Task<ParticipationOffer?> FindAcceptedOfferAsync(TenantId tenantId, CampaignId campaignId, RuntimeId runtimeId, CancellationToken ct = default);
     Task<WorkPackage?> GetWorkPackageByIdAsync(TenantId tenantId, WorkPackageId id, CancellationToken ct = default);
+    Task<List<WorkPackage>> ListWorkPackagesByIdsAsync(
+        TenantId tenantId, ProjectId projectId, IReadOnlyCollection<WorkPackageId> ids, CancellationToken ct = default);
     Task<WorkPackage?> GetWorkPackageByKeyAsync(TenantId tenantId, CampaignId campaignId, string key, CancellationToken ct = default);
 
     // Leases
@@ -73,6 +75,11 @@ public interface ICoordinationRepository : IWorkPackageImpactSource
     // Change Sets
     Task AddChangeSetAsync(ChangeSet changeSet, CancellationToken ct = default);
     Task<ChangeSet?> GetChangeSetByIdAsync(TenantId tenantId, ChangeSetId id, CancellationToken ct = default);
+    /// <summary>The newest change sets of the project, or of one work package in it.</summary>
+    Task<List<ChangeSet>> ListChangeSetsByProjectAsync(
+        TenantId tenantId, ProjectId projectId, WorkPackageId? workPackageId, int limit, CancellationToken ct = default);
+    Task<List<ChangeSet>> ListChangeSetsByIdsAsync(
+        TenantId tenantId, ProjectId projectId, IReadOnlyCollection<ChangeSetId> ids, CancellationToken ct = default);
     Task<ChangeSet?> GetChangeSetByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default);
 
     // Offers
@@ -82,6 +89,7 @@ public interface ICoordinationRepository : IWorkPackageImpactSource
     // Integration Queue
     Task AddQueueItemAsync(IntegrationQueueItem item, CancellationToken ct = default);
     Task<IntegrationQueueItem?> GetQueueItemByIdAsync(TenantId tenantId, IntegrationQueueItemId id, CancellationToken ct = default);
+    Task<List<IntegrationQueueItem>> ListQueueItemsByProjectAsync(TenantId tenantId, ProjectId projectId, int limit, CancellationToken ct = default);
     Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default);
 
     // Kill Switches

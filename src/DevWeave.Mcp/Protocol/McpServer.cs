@@ -605,9 +605,9 @@ public sealed class McpServer
                     "Optional git-host pointers. At most 10. Never source."),
             },
             ["idempotencyKey", "knowledge", "outline"]),
-        NamedTool("list_codebase_targets", "List registered git repository pointers for this project (provider, repositoryId, branch, SHA, canonical ref, browse URL). References only — DevWeave never stores clones or source. Planning and execution agents may call this.",
+        NamedTool("list_codebase_targets", "List registered git repository pointers for this project (provider, repositoryId, branch, SHA, canonical ref, browse URL). isPrimary marks the one to start from when a repository has several. Pointers an Owner or Admin retired are left out. References only — DevWeave never stores clones or source. Planning and execution agents may call this.",
             new { }, Array.Empty<string>()),
-        NamedTool("register_codebase_target", "Record a git repository identity as a references-only codebase target. Accepts owner/name or a clean GitHub remote URL, plus branch and commit SHA. Never send clones, blobs, diffs, or source. Does not start a campaign. Idempotent for the same provider/repo/branch/SHA. Requires WriteKnowledge.",
+        NamedTool("register_codebase_target", "Record a git repository identity as a references-only codebase target. Accepts owner/name or a clean GitHub remote URL, plus branch and commit SHA. Never send clones, blobs, diffs, or source. Does not start a campaign. Idempotent for the same provider/repo/branch/SHA. The first pointer of a repository is its primary one; later ones wait until an Owner or Admin chooses them. A pointer they retired is refused: do not register it again. Requires WriteKnowledge.",
             new
             {
                 provider = StringProp("Git host, for example github."),

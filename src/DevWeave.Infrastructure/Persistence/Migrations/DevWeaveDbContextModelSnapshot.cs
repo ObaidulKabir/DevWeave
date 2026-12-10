@@ -1037,6 +1037,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("IsPrimary")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uuid");
 
@@ -1050,6 +1053,15 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");
 
+                    b.Property<DateTimeOffset?>("RetiredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RetiredBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("State")
+                        .HasColumnType("integer");
+
                     b.Property<string>("TargetBranch")
                         .IsRequired()
                         .HasMaxLength(120)
@@ -1059,6 +1071,11 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "ProjectId", "Provider", "RepositoryId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_codebase_targets_primary")
+                        .HasFilter("\"IsPrimary\"");
 
                     b.ToTable("codebase_targets", (string)null);
                 });

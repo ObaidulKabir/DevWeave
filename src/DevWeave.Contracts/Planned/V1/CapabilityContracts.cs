@@ -62,7 +62,10 @@ public sealed record CodebaseTargetView(
     string BaseCommitSha,
     string CanonicalRef,
     string? BrowseUrl,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string State = "Accepted",
+    bool IsPrimary = false,
+    DateTimeOffset? RetiredAt = null);
 public sealed record CampaignDraft(Guid BaselineId, IReadOnlyList<Guid> CodebaseTargetIds,
     string Objective, string ExecutionMode, string IdempotencyKey);
 public sealed record RuntimeRegistration(Guid AgentPrincipalId, string RuntimeClass,

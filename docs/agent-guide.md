@@ -64,7 +64,7 @@ collections:
 | `list_relation_types` | `{ "relationTypes": [ { "code", "name", "phrase", "inversePhrase", "meaning", "group", "allowedSourceTypeIds", "allowedTargetTypeIds", "withinFamily", "details", ... } ] }` |
 | `list_relations` | `{ "relations": [ { "id", "reads", "relationTypeCode", "sourceItemId", "sourceKey", "targetItemId", "targetKey", "rationale", "details" } ], "truncated", "yourProposals": [ { "status", "decisionNote", ... } ] }` |
 | `get_implementation_bundle` | `{ "workItem", "warnings": [], "history": [ { "who", "what", "reason", "at" } ], "types": {}, "sections": [ { "section", "title", "items": [ { "id", "key", "title", "type", "revisionNumber", "approved", "connections", "content" } ] } ], "technology": [], "leftOut": [] }` |
-| `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl" } ] }` |
+| `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl", "isPrimary" } ] }` |
 | `list_work_items` | `{ "workItems": [ { "id", "key", "plannedState", "reportedState", "verificationState", "approvalState", "version", ... } ] }` |
 | `list_work_packages` | `{ "workPackages": [ ... ] }` |
 | `list_spec_topics` / `next_open_topics` | `{ "topics": [ ... ] }` |
@@ -159,7 +159,7 @@ a person approved it, tests passed, git merged, or production changed.
 
 1. `initialize` with protocol version `2026-07-28`, then `tools/list`. Another version is refused. Omitting the version accepts the advertised one. The list is your grant. A missing tool means you are the wrong agent for that case.
 2. Execution: `register_runtime`, then send `X-Runtime-Id` on every later call. Capability, provider, location, workspace, and billing stay on that runtime. They are not campaign fields, and registration does not provision a runner.
-3. `list_codebase_targets`. Clone or pull **that** provider, repository, and branch from the git host. If the list is empty, a planning agent must register the pointer before anyone codes.
+3. `list_codebase_targets`. Clone or pull **that** provider, repository, and branch from the git host. If a repository is listed more than once, take the one with `isPrimary`. If the list is empty, a planning agent must register the pointer before anyone codes.
 4. Planning: `read_plan_outline` and `get_effective_spec`. Execution: `get_plan_status`, then `list_channels` and `read_messages_after_cursor` so you catch up after a disconnect.
 5. `acknowledge_messages` through the sequence you have applied. Acknowledgement is only that cursor. Replay records read. Neither one records acceptance.
 
@@ -439,7 +439,7 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 | `read_plan_outline` | Read the outline, revision-pinned work links and your own proposals | none |
 | `propose_initial_plan` | Submit a plan bundle for Owner approval. Empty outline uses `requireEmptyProject: true`, including an existing git product. `false` still cannot add a second outline root. The bundle has no Done status | `idempotencyKey`, `knowledge`, `outline`, optional relations/work/`codebaseTargets`, `requireEmptyProject` |
 | `list_codebase_targets` | List registered git-host pointers (no source) | none |
-| `register_codebase_target` | Record a git identity (`owner/name` or clean remote URL + branch + SHA). Planning only. | `provider`, `repositoryId`, `targetBranch`, `baseCommitSha` |
+| `register_codebase_target` | Record a git identity (`owner/name` or clean remote URL + branch + SHA). Planning only. A pointer that an Owner or Admin retired is refused and is not listed; do not register it again. | `provider`, `repositoryId`, `targetBranch`, `baseCommitSha` |
 | `propose_plan_expansion` | Suggest a child item for human review | `parentItemId`, `key`, `title`, `typeId`, `rationale` |
 | `propose_work_item` | Suggest one claimable unit of work against an approved outline item; a person creates it. Dependencies you name plus ones inferred from `depends_on` relations | `knowledgeItemId`, `key`, `title`, `description`, optional `dependsOn` |
 | `list_relations` | Read the recorded relations, each as a sentence with its reason and details, and what became of the ones you proposed | optional `itemId`, `relationTypeCode` |

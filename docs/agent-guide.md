@@ -67,6 +67,7 @@ collections:
 | `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl", "isPrimary" } ] }` |
 | `list_work_items` | `{ "workItems": [ { "id", "key", "plannedState", "reportedState", "verificationState", "approvalState", "version", ... } ] }` |
 | `list_work_packages` | `{ "workPackages": [ ... ] }` |
+| `get_work_status` | `{ "id", "key", "status", "canProgress", "blockedReason", ..., "integrations": [ { "queueItemId", "changeSetId", "commitSha", "status", "outcome", "requestedAt", "decidedAt" } ] }` |
 | `list_spec_topics` / `next_open_topics` | `{ "topics": [ ... ] }` |
 
 A JSON-RPC success omits `error`; a failure omits `result`. Coordination messages (Knowledge / Relations /
@@ -385,7 +386,10 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 
 1. `get_work_status` again.
 2. `request_integration` with the change-set id and a stable `idempotencyKey`.
-3. If DevWeave rejects it, the plan moved or the context is stale. Go to C5. Do not force the git merge to "catch up".
+3. `get_work_status` later, and read `integrations`: the newest first, each with `status` and `outcome`. `outcome` is the note of the last step. `Accepted` means the work still fits the plan. It does not mean merged.
+4. If one is `Rejected`, `outcome` says why.
+   - The plan moved or the context is stale (`canProgress` is false): go to C5. Do not force the git merge to "catch up".
+   - A person rejected it: put right what they wrote, `submit_change_set` with the new commit, and `request_integration` with a **new** `idempotencyKey`. The old key returns the item that was already decided.
 
 **Human gate:** merge on the git host. `request_integration` only queues a reference. It does not merge.
 
@@ -421,14 +425,14 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 | --- | --- | --- |
 | `get_plan_status` | See the current plan version and each campaign's version (`onCurrentPlan`) | none |
 | `list_work_packages` | See a campaign's packages, scope, and whether each can progress | `campaignId` |
-| `get_work_status` | Check one package: `canProgress`, `blockedReason`, `onCurrentPlan` | `workPackageId` |
+| `get_work_status` | Check one package: `canProgress`, `blockedReason`, `onCurrentPlan`, and in `integrations` what became of the integrations you asked for | `workPackageId` |
 | `create_work_package` | Create scoped work under a campaign's plan version | `campaignId`, `baselineId`, `objective`, optional `implementsRevisionIds`, `workItemIds`, `specTopics` |
 | `request_assignment` | Take an exclusive lease on part of a package | `workPackageId`, `resourceScope`, `expiresAt`, `idempotencyKey` |
 | `heartbeat_lease` | Renew your lease (refused once the plan moved on) | `leaseId`, `expectedFence`, `expiresAt` |
 | `release_lease` | Let go of a lease (always allowed) | `leaseId`, `expectedFence` |
 | `submit_change_set` | Record your change by reference | `workPackageId`, `codebaseTargetId`, `providerRef`, `commitSha`, `changedPaths` |
 | `report_workthrough` | Write success or blockage for a package (agent claim, not acceptance) | `workPackageId`, `kind` (`Succeeded`\|`Blocked`), `outcome`; success needs `whatSucceeded`; blockage needs `blockedReason`; optional `steps`, `changeSetId` |
-| `request_integration` | Queue a change set; the decision re-checks the plan | `changeSetId`, `idempotencyKey` |
+| `request_integration` | Queue a change set; the decision re-checks the plan, and a person can reject it with a reason. Read the result in `get_work_status` | `changeSetId`, `idempotencyKey` |
 | `get_plan_baseline` | Read the export manifest of a locked plan version | `baselineId` |
 | `list_ready_work` | Deprecated alias of `create_work_package` | |
 

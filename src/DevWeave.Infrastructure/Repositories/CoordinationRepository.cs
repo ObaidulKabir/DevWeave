@@ -446,6 +446,15 @@ public sealed class CoordinationRepository : ICoordinationRepository
             .Take(limit)
             .ToListAsync(ct);
 
+    public Task<List<IntegrationQueueItem>> ListQueueItemsByPackageAsync(
+        TenantId tenantId, ProjectId projectId, WorkPackageId workPackageId, int limit, CancellationToken ct = default) =>
+        _context.IntegrationQueueItems.AsNoTracking()
+            .Where(i => i.TenantId == tenantId && i.ProjectId == projectId && _context.ChangeSets.Any(c =>
+                c.TenantId == tenantId && c.ProjectId == projectId && c.WorkPackageId == workPackageId && c.Id == i.ChangeSetId))
+            .OrderByDescending(i => i.CreatedAt)
+            .Take(limit)
+            .ToListAsync(ct);
+
     public async Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default)
     {
         return await _context.IntegrationQueueItems

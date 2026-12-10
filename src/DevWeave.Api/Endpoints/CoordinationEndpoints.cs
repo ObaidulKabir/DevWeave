@@ -393,6 +393,7 @@ public static class CoordinationEndpoints
             approvedRevisionId = drift.ApprovedRevisionId,
             instruction = "Keep implementing the locked revision. A person must lock before execution follows the newer approved revision.",
         }),
+        integrations = p.Integrations ?? Array.Empty<WorkIntegrationView>(),
         latestWorkthrough = p.LatestWorkthrough is null ? null : new
         {
             id = p.LatestWorkthrough.Id,

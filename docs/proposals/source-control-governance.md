@@ -338,7 +338,10 @@ Each phase's pull request names what it serves, as `docs/version-policy.md` requ
    - Enforce for I: proposed pointers wait for the owner.
 3. **Enforce through GitHub** (R1-D, B3):
    - The DevWeave GitHub App and the `devweave/coordination` check (F, G), with campaign overrides.
-   - Enforce for A, C and D, and the branch-rule re-check.
+   - Enforce for A and C, and the branch-rule re-check.
+   - The app gets no Contents permission, because that lets an app read code ([setup](../ops/github-app.md)). GitHub then
+     sends it no push events, so pushes keep coming through each repository's webhook. D needs Contents and stays
+     unavailable, unless the owner decides otherwise (section 12).
 4. **Push access through DevWeave** (R2, not before R1 is recorded closed):
    - Control H and Enforce for B.
    - The secret broker.
@@ -369,6 +372,8 @@ who never turns a control on sees no change in what agents may do.
 4. Should changed paths and pull-request titles be allowed by default when a repository is connected, or only when
    the owner turns them on (proposed)?
 5. Should Watch findings also notify the owner by email, or only appear in Studio and Live?
+6. May the GitHub App have the Contents permission, so that D (start from the pinned commit) works? It would let the app
+   read code, which DevWeave otherwise never can. Proposed: no, and leave D out.
 
 ## 13. What the DevWeave assistant can do here
 

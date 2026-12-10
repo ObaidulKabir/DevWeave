@@ -331,6 +331,23 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
     }
 
     [Fact]
+    public async Task A_branch_name_with_the_word_task_in_it_is_not_taken_for_a_key()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        await CreateWorkAsync(owner, seed, "W-1");
+        var connected = await ConnectAsync(owner, seed, "acme/shop");
+        var gitHub = new GitHub(_server.CreateClient(), connected.Repository.Path, connected.Secret, "acme/shop");
+
+        var (status, says) = await gitHub.AnswerAsync("pull_request", Pull(1, "task-w-1-order", "Order a cake", at: 1));
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.DoesNotContain("content policy", says);
+        var shown = Assert.Single((await WorkAsync(owner, seed, "W-1")).PullRequests!);
+        Assert.Equal((1, "task-w-1-order"), (shown.Number, shown.Branch));
+    }
+
+    [Fact]
     public async Task Agents_learn_how_to_be_found_and_what_GitHub_says_about_their_work()
     {
         var seed = await SeedAsync();

@@ -85,7 +85,7 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
         const from = box(edge.sourceItemId);
         const to = box(edge.targetItemId);
         if (!from || !to) return [];
-        const laneY = 30 + index * 22;
+        const laneY = laneCenter(index);
         const x1 = from.cx;
         const y1 = from.top;
         const x2 = to.cx;
@@ -285,7 +285,11 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
         <p className="mt-4 text-sm text-[var(--muted)]">Sign in to connect the knowledge items.</p>
       ) : (
         <div className={fullscreen ? 'mt-4 min-h-0 flex-1 overflow-auto pb-1' : 'mt-4 overflow-x-auto pb-1'}>
-          <div ref={canvasRef} className={`relative flex min-h-full gap-3 ${linked.length > 0 ? 'pt-14' : ''}`}>
+          <div
+            ref={canvasRef}
+            className="relative flex min-h-full gap-3"
+            style={linked.length > 0 ? { paddingTop: laneBandHeight(linked.length) } : undefined}
+          >
           {columns.map((column) => (
             <div
               key={column.category}
@@ -347,20 +351,44 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
               aria-label={lines.map((line) => line.sentence).join('. ')}
             >
               <defs>
-                <marker id={markerId} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-                  <path d="M0 0 L8 4 L0 8 Z" fill="#0f766e" />
+                <marker id={markerId} markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+                  <path d="M2 2 L9 6 L2 10" fill="none" stroke="#0f766e" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
                 </marker>
               </defs>
-              {lines.map((line) => (
-                <g key={line.id} opacity={line.emphasized ? 1 : 0.35}>
-                  <path d={line.d} fill="none" stroke="#0f766e" strokeWidth={line.emphasized ? 3.4 : 1.8} markerEnd={`url(#${markerId})`} />
-                  <title>{line.sentence}</title>
-                  <rect x={line.x - line.phrase.length * 3.6 - 10} y={line.y - 20} width={line.phrase.length * 7.2 + 20} height={18} rx={9} fill="#ecfdf8" stroke="#0f766e" />
-                  <text x={line.x} y={line.y - 7} textAnchor="middle" fill="#0f766e" fontSize={12} fontWeight={700}>
-                    {line.phrase}
-                  </text>
-                </g>
-              ))}
+              {[...lines].sort((left, right) => Number(left.emphasized) - Number(right.emphasized)).map((line) => {
+                const chip = labelChip(line.phrase, line.x, line.y);
+                return (
+                  <g key={line.id}>
+                    <path d={line.d} fill="none" stroke="#f4f7fb" strokeWidth={line.emphasized ? 7 : 5.5} strokeLinecap="round" strokeLinejoin="round" />
+                    <path
+                      d={line.d}
+                      fill="none"
+                      stroke={line.emphasized ? '#0b5f59' : '#0f766e'}
+                      strokeWidth={line.emphasized ? 2.35 : 1.7}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeOpacity={line.emphasized ? 1 : 0.45}
+                      markerEnd={`url(#${markerId})`}
+                    />
+                    <g opacity={line.emphasized ? 1 : 0.55}>
+                      <title>{line.sentence}</title>
+                      <rect x={chip.x} y={chip.y} width={chip.width} height={chip.height} rx={11} fill="#f0fdfa" stroke={line.emphasized ? '#0f766e' : '#99f6e4'} />
+                      <text
+                        x={line.x}
+                        y={line.y}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill="#0f766e"
+                        fontFamily="Sora, system-ui, sans-serif"
+                        fontSize={11}
+                        fontWeight={700}
+                      >
+                        {line.phrase}
+                      </text>
+                    </g>
+                  </g>
+                );
+              })}
             </svg>
           ) : null}
           </div>
@@ -419,9 +447,47 @@ function reveal(scroller: HTMLElement, minX: number, maxX: number) {
   if (Math.abs(scroller.scrollLeft - left) > 2) scroller.scrollLeft = left;
 }
 
-/** Teal elbow through the lane above the cards, the same curve the plan map uses. */
+const LANE_TOP = 16;
+const LANE_PITCH = 36;
+
+function laneCenter(index: number) {
+  return LANE_TOP + index * LANE_PITCH + LANE_PITCH / 2;
+}
+
+function laneBandHeight(count: number) {
+  return LANE_TOP + count * LANE_PITCH + 12;
+}
+
+function labelChip(phrase: string, x: number, y: number) {
+  const width = Math.max(48, phrase.length * 6.7 + 22);
+  const height = 22;
+  return { x: x - width / 2, y: y - height / 2, width, height };
+}
+
+/**
+ * Rounded run above the cards: up from the source, across its own lane, down to the target.
+ * A short span falls back to a single curve so the corners never cross.
+ */
 function relationCurve(x1: number, y1: number, x2: number, y2: number, laneY: number) {
-  return `M ${x1} ${y1} C ${x1} ${laneY}, ${x2} ${laneY}, ${x2} ${y2}`;
+  const gap = Math.abs(x2 - x1);
+  const rise = Math.min(Math.abs(y1 - laneY), Math.abs(y2 - laneY));
+  const radius = Math.min(14, gap / 2 - 0.5, rise / 2 - 0.5);
+  if (!(radius >= 6)) {
+    return `M ${x1} ${y1} C ${x1} ${laneY}, ${x2} ${laneY}, ${x2} ${y2}`;
+  }
+  const sign = x2 >= x1 ? 1 : -1;
+  const yIn = laneY + (y1 > laneY ? radius : -radius);
+  const yOut = laneY + (y2 > laneY ? radius : -radius);
+  const sweepIn = (y1 > laneY) === (sign > 0) ? 1 : 0;
+  const sweepOut = (y2 > laneY) === (sign > 0) ? 1 : 0;
+  return [
+    `M ${x1} ${y1}`,
+    `L ${x1} ${yIn}`,
+    `A ${radius} ${radius} 0 0 ${sweepIn} ${x1 + sign * radius} ${laneY}`,
+    `L ${x2 - sign * radius} ${laneY}`,
+    `A ${radius} ${radius} 0 0 ${sweepOut} ${x2} ${yOut}`,
+    `L ${x2} ${y2}`,
+  ].join(' ');
 }
 
 function edgePhrase(edge: Relationship, phrases: Map<string, { phrase: string; inversePhrase: string | null }>): string {

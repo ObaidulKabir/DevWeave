@@ -4,13 +4,12 @@ import { apiFetch } from '../../lib/api';
 import { useTemplates } from '../../lib/catalogue';
 import { formatWhen } from '../../lib/format';
 import type { KnowledgeItem, KnowledgeRevision, WorkItem } from '../../lib/types';
-import { describeGitHub, whereToName, workMark } from '../../lib/pullRequests';
+import { describeGitHub, pullRequestInShort, whereToName, workMark } from '../../lib/pullRequests';
 import { criteriaOf, gistOf } from '../../lib/workBasis';
 import { waitingFor, workHistory, workSteps, type WorkEvent, type WorkStatus, type WorkTransition } from '../../lib/workStatus';
 import { useWorkspace } from '../../workspace/WorkspaceContext';
 import { AgentBundle } from '../AgentBundle';
 import { KnowledgeKindMark } from '../KnowledgeKindMark';
-import { GitHubPart } from './GitHubPart';
 
 const TONE: Record<WorkStatus['tone'], string> = {
   attention: 'border-amber-300 bg-amber-50 text-amber-950',
@@ -155,7 +154,15 @@ export function WorkDetail({
       {pullRequests.length > 0 || gitHubConnected || (gitHubConnected === false && finished) ? (
         <Part title="On GitHub">
           {pullRequests.length > 0 ? (
-            <GitHubPart pullRequests={pullRequests} />
+            <ul className="flex flex-wrap gap-2">
+              {pullRequests.map((entry) => (
+                <li key={entry.url}>
+                  <Link className={`inline-block rounded-full border px-3 py-1 text-sm font-semibold hover:underline ${entry.tests === 'Failed' ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-[var(--line)] bg-white text-[var(--ink-soft)]'}`} to={`/source-control#item-${item.id}`}>
+                    {pullRequestInShort(entry)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
           ) : gitHubConnected ? (
             <p className="text-sm leading-relaxed text-[var(--muted)]">
               {nameIn ? (
@@ -163,13 +170,13 @@ export function WorkDetail({
               ) : (
                 <>
                   No pull request can show up here. Only a title can name a key that is only letters, and this project does not let DevWeave read titles.{' '}
-                  <Link className="font-semibold text-[var(--signal)] hover:underline" to="/settings#github">Change that in Settings</Link>.
+                  <Link className="font-semibold text-[var(--signal)] hover:underline" to="/source-control#github">Change that on Source control</Link>.
                 </>
               )}
             </p>
           ) : (
             <p className="text-sm leading-relaxed text-[var(--muted)]">
-              <Link className="font-semibold text-[var(--signal)] hover:underline" to="/settings#github">Connect GitHub</Link> to see its tests here, and whether it is merged.
+              <Link className="font-semibold text-[var(--signal)] hover:underline" to="/source-control#github">Connect GitHub</Link> to see its tests here, and whether it is merged.
             </p>
           )}
         </Part>

@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState, Panel, Row } from '../components/Panel';
@@ -23,13 +23,18 @@ import {
 } from '../lib/coordination';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
-function campaignSubtitle(campaign: Campaign): string {
+/** How it runs, and the commit it started from. Source control says more about that commit. */
+function campaignSubtitle(campaign: Campaign): ReactNode {
   const pins = campaign.pins ?? [];
   if (pins.length === 0) return campaign.executionMode;
-  const pinned = pins
-    .map((pin) => `${pin.repositoryId}@${pin.baseCommitSha.slice(0, 7)}`)
-    .join(', ');
-  return `${campaign.executionMode} · ${pinned}`;
+  return (
+    <>
+      {campaign.executionMode} ·{' '}
+      <Link className="font-semibold text-[var(--signal)] hover:underline" to="/source-control#pins">
+        {pins.map((pin) => `${pin.repositoryId}@${pin.baseCommitSha.slice(0, 7)}`).join(', ')}
+      </Link>
+    </>
+  );
 }
 
 export function CoordinationPage() {
@@ -37,16 +42,11 @@ export function CoordinationPage() {
   const [form, setForm] = useState({
     baselineId: '',
     objective: '',
-    repositoryId: '',
-    branch: 'main',
-    commitSha: '',
-    existingTargetId: '',
+    targetId: '',
   });
   const [confirmStart, setConfirmStart] = useState(false);
   // The objective is suggested from the chosen plan version; it only becomes the owner's text once they edit it.
   const [objectiveEdited, setObjectiveEdited] = useState(false);
-  // Typing a repository is the exception: agents register the pointers, so entering one is opt-in.
-  const [manualPointer, setManualPointer] = useState(false);
   const [baselines, setBaselines] = useState<PlanBaselineSummary[]>([]);
   const [planStatus, setPlanStatus] = useState<PlanStatus | null>(null);
   const [channels, setChannels] = useState<CoordinationChannel[]>([]);
@@ -88,7 +88,8 @@ export function CoordinationPage() {
       setForm((current) => ({
         ...current,
         baselineId: current.baselineId || safeList[0]?.id || '',
-        existingTargetId: current.existingTargetId || safeTargets[0]?.id || '',
+        // Somebody may have retired the chosen one in the meantime.
+        targetId: (safeTargets.find((target) => target.id === current.targetId) ?? safeTargets.find((target) => target.isPrimary) ?? safeTargets[0])?.id ?? '',
       }));
     } catch {
       setBaselines([]);
@@ -130,32 +131,16 @@ export function CoordinationPage() {
   const chosenBaseline = baselines.find((b) => b.id === form.baselineId);
   const suggestedObjective = chosenBaseline ? `Deliver plan version ${chosenBaseline.planVersion}: ${chosenBaseline.goal}` : '';
   const objective = objectiveEdited ? form.objective : suggestedObjective;
-  const enteringPointer = !form.existingTargetId && (codebaseTargets.length > 0 || manualPointer);
-  const pointerReady = form.existingTargetId !== ''
-    || (enteringPointer && form.repositoryId.trim() !== '' && form.commitSha.trim() !== '');
   const offCurrentPlan = campaignsStillOnOlderPlan(planStatus?.campaigns);
 
   async function startCampaign() {
-    if (!base || !form.baselineId) return;
+    if (!base || !form.baselineId || !form.targetId) return;
     await run(async () => {
-      let targetId = form.existingTargetId;
-      if (!targetId) {
-        const target = await apiFetch<{ id: string }>(`${base}/codebase-targets`, {
-          method: 'POST',
-          body: JSON.stringify({
-            provider: 'github',
-            repositoryId: form.repositoryId,
-            targetBranch: form.branch,
-            baseCommitSha: form.commitSha,
-          }),
-        });
-        targetId = target.id;
-      }
       const campaign = await apiFetch<{ id: string }>(`${base}/campaigns`, {
         method: 'POST',
         body: JSON.stringify({
           baselineId: form.baselineId,
-          codebaseTargetIds: [targetId],
+          codebaseTargetIds: [form.targetId],
           objective,
           executionMode: 'Mediated',
           idempotencyKey: `studio-${Date.now()}`,
@@ -187,19 +172,7 @@ export function CoordinationPage() {
 
   return (
     <div className="grid gap-6 xl:grid-cols-2">
-      <Panel title="Execution campaigns" subtitle="Plan-locked multi-agent coordination against external codebases. Git pointers are identity only — source stays on the host.">
-        {codebaseTargets.length > 0 ? (
-          <ul className="space-y-2 border-b border-[var(--line)] px-5 py-4 text-sm">
-            {codebaseTargets.map((target) => (
-              <li key={target.id} className="flex flex-wrap items-baseline justify-between gap-2">
-                <span className="font-semibold">{target.provider}:{target.repositoryId}</span>
-                <span className="font-mono text-[11px] text-[var(--muted)]">
-                  {target.targetBranch} · {target.baseCommitSha.slice(0, 12)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
+      <Panel title="Execution campaigns" subtitle="Agents working together on one locked plan version, each campaign from one pinned commit.">
         {campaigns.length === 0 ? (
           <EmptyState label="No campaigns yet." />
         ) : (
@@ -259,47 +232,30 @@ export function CoordinationPage() {
             <span className="mt-1 block font-normal text-[var(--muted)]">Suggested from the plan version. Change it only if you want different wording.</span>
           </label>
           {codebaseTargets.length > 0 ? (
-            <label className="block text-xs font-semibold">
-              Linked git repository
-              <select
-                className="field mt-1 w-full"
-                value={form.existingTargetId}
-                onChange={(e) => setForm({ ...form, existingTargetId: e.target.value })}
-              >
-                <option value="">Enter a different repository myself…</option>
-                {codebaseTargets.map((target) => (
-                  <option key={target.id} value={target.id}>
-                    {target.provider}:{target.repositoryId} @ {target.targetBranch} ({target.baseCommitSha.slice(0, 7)})
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              <p>
-                No repository pointer yet. An agent registers one with <code className="font-mono">register_codebase_target</code> when it
-                connects; it will appear here to select.
-              </p>
-              {!manualPointer ? (
-                <button type="button" className="mt-2 font-semibold underline" onClick={() => setManualPointer(true)}>
-                  Enter one myself instead
-                </button>
-              ) : null}
+            <div>
+              <label className="block text-xs font-semibold">
+                Repository and commit to start from
+                <select
+                  className="field mt-1 w-full"
+                  value={form.targetId}
+                  onChange={(e) => setForm({ ...form, targetId: e.target.value })}
+                >
+                  {codebaseTargets.map((target) => (
+                    <option key={target.id} value={target.id}>
+                      {target.repositoryId} @ {target.targetBranch} ({target.baseCommitSha.slice(0, 7)}){target.isPrimary ? ', primary' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Link className="mt-1 inline-block text-xs font-semibold text-[var(--signal)] hover:underline" to="/source-control#repositories">Manage on Source control</Link>
             </div>
+          ) : (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              There is no repository to start from. An agent adds one when it connects, or you{' '}
+              <Link className="font-semibold underline" to="/source-control#repositories">add it on Source control</Link>.
+            </p>
           )}
-          {enteringPointer ? (
-            <>
-              <input required className="field" placeholder="github owner/repo or https://github.com/owner/name" value={form.repositoryId} onChange={(e) => setForm({ ...form, repositoryId: e.target.value })} />
-              <div className="grid grid-cols-2 gap-3">
-                <input required className="field" placeholder="Branch" value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} />
-                <input required className="field" placeholder="Base SHA" value={form.commitSha} onChange={(e) => setForm({ ...form, commitSha: e.target.value })} />
-              </div>
-            </>
-          ) : null}
-          <button className="btn btn-primary" disabled={!live || busy || !form.baselineId || !pointerReady}>Start campaign</button>
-          {!pointerReady ? (
-            <p className="text-xs text-[var(--muted)]">Select a repository pointer to start. It becomes available once an agent registers one.</p>
-          ) : null}
+          <button className="btn btn-primary" disabled={!live || busy || !form.baselineId || !form.targetId}>Start campaign</button>
         </form>
       </Panel>
 

@@ -82,6 +82,12 @@ describe('the Source control page', () => {
   }
   const section = async (name: string) => (await screen.findByRole('heading', { level: 2, name })).closest('section')!;
 
+  /** Clicks a button as soon as it can be clicked. While something is being saved, none of them can. */
+  async function press(button: () => HTMLElement) {
+    await waitFor(() => expect((button() as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button());
+  }
+
   beforeEach(() => {
     workspace.current = {
       tenantId: 't1', project: { id: 'p1', name: 'Cakes' }, live: true, connection: 'online', busy: false, members: [], workItems: [], setWorkItems: vi.fn(),
@@ -111,7 +117,7 @@ describe('the Source control page', () => {
     expect(repositories.getByText(/used by 1 campaign$/)).toBeTruthy();
     expect(repositories.queryByRole('button', { name: 'Make primary' })).toBeNull();
 
-    expect(within(await section('GitHub')).getByText(/^It works\./)).toBeTruthy();
+    expect(await within(await section('GitHub')).findByText(/^It works\./)).toBeTruthy();
     expect(within(await section('Pinned commits')).getByRole('link', { name: OLD.slice(0, 7) }).getAttribute('href')).toBe(`https://github.com/acme/shop/commit/${OLD}`);
 
     const work = within(await section('Work in GitHub'));
@@ -135,18 +141,18 @@ describe('the Source control page', () => {
     answers[`${PROJECT}/coordination/codebase-targets?includeRetired=true`] = [pointer(), pointer({ id: 'c2', baseCommitSha: NEW, isPrimary: false }), pointer({ id: 'c3', state: 'Retired', isPrimary: false, retiredAt: '2026-12-08T10:00:00Z' })];
     open();
     const repositories = within(await section('Repositories'));
-    fireEvent.click(repositories.getByRole('button', { name: 'Make primary' }));
+    await press(() => repositories.getByRole('button', { name: 'Make primary' }));
     await waitFor(() => expect(posts()).toHaveLength(1));
-    fireEvent.click(repositories.getAllByRole('button', { name: 'Retire' })[0]);
+    await press(() => repositories.getAllByRole('button', { name: 'Retire' })[0]);
     await waitFor(() => expect(posts()).toHaveLength(2));
-    fireEvent.click(repositories.getByRole('button', { name: 'Bring back' }));
+    await press(() => repositories.getByRole('button', { name: 'Bring back' }));
     await waitFor(() => expect(posts()).toHaveLength(3));
 
-    fireEvent.click(repositories.getByRole('button', { name: 'Add one by hand' }));
+    await press(() => repositories.getByRole('button', { name: 'Add one by hand' }));
     expect((repositories.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(repositories.getByLabelText('GitHub repository'), { target: { value: ' acme/admin ' } });
     fireEvent.change(repositories.getByLabelText('Commit'), { target: { value: NEW } });
-    fireEvent.click(repositories.getByRole('button', { name: 'Add' }));
+    await press(() => repositories.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(repositories.queryByLabelText('Commit')).toBeNull());
     expect(posts()).toEqual([
       [`${PROJECT}/coordination/codebase-targets/c2/primary`, undefined],
@@ -163,11 +169,11 @@ describe('the Source control page', () => {
     expect((integration.getByLabelText('Next step') as HTMLSelectElement).value).toBe('Reviewed');
     expect(record().disabled).toBe(true);
     fireEvent.change(integration.getByLabelText('Note'), { target: { value: 'Read it.' } });
-    fireEvent.click(record());
+    await press(record);
     await waitFor(() => expect(posts()).toEqual([[`${PROJECT}/coordination/integration-queue/q1/stage`, { stage: 'Reviewed', note: 'Read it.' }]]));
 
     fireEvent.change(integration.getByLabelText('Next step'), { target: { value: 'Accept' } });
-    fireEvent.click(record());
+    await press(record);
     const asked = within(screen.getByRole('dialog', { name: 'Accept this integration?' }));
     expect(posts()).toHaveLength(1);
     fireEvent.click(asked.getByRole('button', { name: 'Cancel' }));
@@ -175,7 +181,7 @@ describe('the Source control page', () => {
 
     fireEvent.change(integration.getByLabelText('Next step'), { target: { value: 'Reject' } });
     fireEvent.change(integration.getByLabelText('Why'), { target: { value: 'The total is wrong.' } });
-    fireEvent.click(record());
+    await press(record);
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Reject this integration?' })).getByRole('button', { name: 'Reject' }));
     await waitFor(() => expect(posts()[1]).toEqual([`${PROJECT}/coordination/integration-queue/q1/reject`, { reason: 'The total is wrong.' }]));
   });
@@ -196,8 +202,8 @@ describe('the Source control page', () => {
     expect((await repositories.findByRole('alert')).textContent).toBe('This was not found, or you may not do this here.');
 
     const gitHub = within(await section('GitHub'));
-    fireEvent.change(gitHub.getByLabelText(/Connect another repository/), { target: { value: 'acme' } });
-    fireEvent.click(gitHub.getByRole('button', { name: 'Connect' }));
+    fireEvent.change(await gitHub.findByLabelText(/Connect another repository/), { target: { value: 'acme' } });
+    await press(() => gitHub.getByRole('button', { name: 'Connect' }));
     expect((await gitHub.findByRole('alert')).textContent).toBe('The content policy does not allow this note.');
   });
 
@@ -241,6 +247,14 @@ describe('the Source control page', () => {
     await waitFor(() => expect(done.getAllByText(', done')).toHaveLength(4));
   });
 
+  it('shows a pull request with its failed tests, and by its number when DevWeave may not keep the title', async () => {
+    workspace.current = { ...workspace.current, workItems: [workItem({ pullRequests: [pull({ tests: 'Failed', failed: [{ name: 'build', url: 'https://github.com/acme/shop/runs/1' }] })] })] };
+    open();
+    const work = within(await section('Work in GitHub'));
+    expect(work.getByRole('link', { name: '#7' }).getAttribute('href')).toBe('https://github.com/acme/shop/pull/7');
+    expect(work.getByRole('link', { name: 'build' }).getAttribute('href')).toBe('https://github.com/acme/shop/runs/1');
+  });
+
   it('goes to the part a link names once it is there', async () => {
     const scrolled: string[] = [];
     Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this.id); };
@@ -248,6 +262,17 @@ describe('the Source control page', () => {
       open('/source-control#integration');
       await section('Integration');
       await waitFor(() => expect(scrolled).toContain('integration'));
+      cleanup();
+
+      // One piece of work, also when its package stands for it, and the part itself when it is not listed.
+      workspace.current = { ...workspace.current, workItems: [workItem()] };
+      answers[`${PROJECT}/coordination/campaigns/k1/packages`] = [workPackage({ workItemIds: ['i1'] })];
+      for (const [hash, place] of [['item-i1', 'item-i1'], ['package-w1', 'package-w1'], ['item-gone', 'work']]) {
+        scrolled.length = 0;
+        open(`/source-control#${hash}`);
+        await waitFor(() => expect(scrolled).toContain(place));
+        cleanup();
+      }
     } finally {
       Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
     }

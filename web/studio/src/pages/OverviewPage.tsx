@@ -11,6 +11,7 @@ import { apiFetch } from '../lib/api';
 import { useTemplates } from '../lib/catalogue';
 import { knowledgeKind } from '../lib/knowledgeKind';
 import { channelMessageCount } from '../lib/coordination';
+import { groupPointers } from '../lib/sourceControl';
 import { formatWhen } from '../lib/format';
 import { humanizeMetric } from '../lib/metricLabels';
 import type { CodebaseTarget } from '../lib/types';
@@ -21,7 +22,8 @@ export function OverviewPage() {
     useWorkspace();
   const templates = useTemplates();
   const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
-  const [codebaseTargets, setCodebaseTargets] = useState<CodebaseTarget[]>([]);
+  /** How many repositories the project has, or null while that is not known. */
+  const [repositories, setRepositories] = useState<number | null>(null);
   const planningSteps = [
     {
       number: '01',
@@ -63,19 +65,15 @@ export function OverviewPage() {
 
   useEffect(() => {
     let cancelled = false;
-    if (!live || !tenantId || !project) {
-      setCodebaseTargets([]);
-      return;
-    }
+    setRepositories(null);
+    if (!live || !tenantId || !project) return;
     apiFetch<CodebaseTarget[]>(
       `/tenants/${tenantId}/projects/${project.id}/coordination/codebase-targets`,
     )
       .then((rows) => {
-        if (!cancelled) setCodebaseTargets(Array.isArray(rows) ? rows : []);
+        if (!cancelled && Array.isArray(rows)) setRepositories(groupPointers(rows).length);
       })
-      .catch(() => {
-        if (!cancelled) setCodebaseTargets([]);
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -148,33 +146,10 @@ export function OverviewPage() {
         <SpecStatusCard />
       </div>
 
-      <Panel
-        title="Linked repositories"
-        subtitle="Git-host identity only. Source and history stay in the remote. Campaigns pick a target on Coordination."
-      >
-        {codebaseTargets.length === 0 ? (
-          <EmptyState label="No git repositories registered yet. Planning agents send owner/name + branch + SHA via propose_initial_plan or register_codebase_target." />
-        ) : (
-          <div className="divide-y divide-[var(--line)]">
-            {codebaseTargets.map((target) => (
-              <Row
-                key={target.id}
-                title={`${target.provider}:${target.repositoryId}`}
-                subtitle={`${target.targetBranch} · ${target.baseCommitSha.slice(0, 12)}`}
-                meta={
-                  target.browseUrl ? (
-                    <a className="text-xs font-semibold text-[var(--signal)] hover:underline" href={target.browseUrl} target="_blank" rel="noreferrer">
-                      Open host
-                    </a>
-                  ) : (
-                    <span className="font-mono text-[11px] text-[var(--muted)]">{target.canonicalRef}</span>
-                  )
-                }
-              />
-            ))}
-          </div>
-        )}
-      </Panel>
+      <p className="panel rounded-2xl px-5 py-4 text-sm">
+        <Link className="font-semibold text-[var(--signal)] hover:underline" to="/source-control#repositories">Source control</Link>
+        {repositories === null ? null : <>: {repositories === 0 ? 'no repository yet' : `${repositories} ${repositories === 1 ? 'repository' : 'repositories'}`}</>}
+      </p>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((metric) => (

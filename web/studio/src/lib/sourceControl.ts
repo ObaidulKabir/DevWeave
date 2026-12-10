@@ -63,6 +63,8 @@ export interface WorkRow {
   key: string;
   title: string;
   packageId: string | null;
+  /** The planned work items it stands for, so that a link to one of them finds it. */
+  itemIds: string[];
   changeSets: ChangeSet[];
   report: Workthrough | null;
   pullRequests: PullRequest[];
@@ -88,7 +90,7 @@ export function workRows(packages: WorkPackageStatus[], changeSets: ChangeSet[],
     // One pull request can name several items of the same package.
     const pullRequests = new Map(items.flatMap((item) => item.pullRequests ?? []).map((pull) => [pull.url, pull]));
     add({
-      id: entry.id, key: entry.key, title: entry.objective, packageId: entry.id,
+      id: entry.id, key: entry.key, title: entry.objective, packageId: entry.id, itemIds: items.map((item) => item.id),
       changeSets: changeSets.filter((changeSet) => changeSet.workPackageId === entry.id),
       report: entry.latestWorkthrough ?? null, pullRequests: [...pullRequests.values()],
     });
@@ -98,10 +100,10 @@ export function workRows(packages: WorkPackageStatus[], changeSets: ChangeSet[],
   for (const id of new Set(changeSets.map((entry) => entry.workPackageId))) {
     if (known.has(id)) continue;
     const own = changeSets.filter((entry) => entry.workPackageId === id);
-    add({ id, key: own[0].packageKey ?? id.slice(0, 8), title: own[0].packageObjective ?? 'A work package that is no longer listed', packageId: id, changeSets: own, report: null, pullRequests: [] });
+    add({ id, key: own[0].packageKey ?? id.slice(0, 8), title: own[0].packageObjective ?? 'A work package that is no longer listed', packageId: id, itemIds: [], changeSets: own, report: null, pullRequests: [] });
   }
   for (const item of workItems) {
-    if (!covered.has(item.id)) add({ id: item.id, key: item.key, title: item.title, packageId: null, changeSets: [], report: null, pullRequests: item.pullRequests ?? [] });
+    if (!covered.has(item.id)) add({ id: item.id, key: item.key, title: item.title, packageId: null, itemIds: [item.id], changeSets: [], report: null, pullRequests: item.pullRequests ?? [] });
   }
   return rows.sort((a, b) => b.at - a.at);
 }

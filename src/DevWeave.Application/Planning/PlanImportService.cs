@@ -319,9 +319,11 @@ public sealed class PlanImportService(
         var scope = new AuthorizedScope(tenant, actor, project, "Plan import codebase target", "plan-import");
         foreach (var target in payload.CodebaseTargets ?? Array.Empty<PlanImportCodebaseTargetDraftV1>())
         {
-            var id = await codebases.RegisterAsync(
-                scope, target.Provider, target.RepositoryId, target.TargetBranch, target.BaseCommitSha, ct);
-            mapping[$"codebase:{target.Ref}"] = id;
+            // People decide about repositories on Source control. One they retired stays retired, and it does not hold up the plan:
+            // it is listed with what the approval did not create.
+            if (await codebases.RegisterUnlessRetiredAsync(
+                    scope, target.Provider, target.RepositoryId, target.TargetBranch, target.BaseCommitSha, ct) is { } id)
+                mapping[$"codebase:{target.Ref}"] = id;
         }
 
         return mapping;

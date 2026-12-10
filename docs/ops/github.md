@@ -6,7 +6,7 @@ GitHub can tell DevWeave what happens to a project's pull requests. People then 
 
 You need to be an Owner or Admin of the project in DevWeave, and an admin of the repository on GitHub.
 
-1. In Studio, open **Source control** (the same panel is also under **Settings > GitHub**), write the repository as `owner/name` and press **Connect**.
+1. In Studio, open **Source control**, write the repository as `owner/name` and press **Connect**.
 2. Studio shows an address and a secret. Open the link it gives you, and paste both into the new webhook.
 3. Choose content type `application/json`, then **Let me select individual events**: *Pull requests*, *Check runs* and *Statuses*. Untick *Pushes*.
 4. Press **Add webhook**. GitHub writes at once, and Studio says **It works**.

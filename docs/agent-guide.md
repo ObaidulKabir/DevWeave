@@ -311,10 +311,11 @@ Work is only claimable when a person has accepted it: planning agents grow the b
    - `sections`, in the order you need them: `build` (the approved revision to build), `openPoints`, `checks` (its tests), `requirements`, `parts`, `rules`, `contracts`, `data`, `behaviour`, `access`, `operation`, `terms` and `purpose`. Build what is under `build`; the rest is what it touches and must respect. `connections` say how each item came to be there: a relation, its place in the plan, or the work naming it. `answers` on an item are what a reviewer asked about it and was told.
    - `history`: what happened to this work before, oldest first, and what people and agents wrote. If it was sent back, put right what the person said and look in the repository for what is already there. Do not start over.
    - `types`: what each kind of design item is, such as a domain event or a state machine.
+   - `pullRequestRule`, when the project listens to GitHub: what to put in the branch name of your pull request, or in its title where the project lets DevWeave read titles. Without it, the person who checks the work cannot see its tests. `pullRequests` are the ones that already name this work. If one is open, go on there instead of opening another.
    - `technology`: the choices that bind the project. `resolve_spec` explains one.
    - Content stops at about 40,000 characters. `leftOut` names what did not fit. Read one of those, or anything else you want to know more about, with `get_implementation_bundle` and `knowledgeItemId`, as often as you need while you work. Read the work's own bundle again after a pause, and when you take work over.
 3. Do the work (C6 for code changes). While you work, send `heartbeat_work_item` with a note well within your upper bound. To work past the bound, send `remainingMaxMinutes` before you reach it; a note alone does not move the deadline.
-4. Finish with `report_work_item` `Completed` (or `Failed` with the reason). Say what you built and how you checked it: a person reads that beside the acceptance criteria, then finishes the work or sends it back with a reason. Work that was sent back is ready again, for you or another agent. Give it back with `release_work_item` when you cannot or will not do it. A crash or a stop request is a release, not a failure.
+4. Finish with `report_work_item` `Completed` (or `Failed` with the reason). Say what you built and how you checked it: a person reads that beside the acceptance criteria, then finishes the work or sends it back with a reason. If the project listens to GitHub, `note` in the answer says when no pull request names the work, or which of its tests failed or still run. If tests failed, report `InProgress` again and put it right before a person has to send it back. Work that was sent back is ready again, for you or another agent. Give it back with `release_work_item` when you cannot or will not do it. A crash or a stop request is a release, not a failure.
 5. If a heartbeat is refused with `conflict`, the claim was taken over after you overran. Stop, and do not report or release it.
 
 A reference implementation of exactly this loop is in `src/DevWeave.AgentClient` (no other DevWeave references, so an agent host can reference it or copy the two files):
@@ -511,6 +512,8 @@ Errors are JSON-RPC errors with a stable `code` and a `data.kind`. React to the 
 - A new baseline suspends older campaigns first. Continuation of unaffected work requires an Owner rebase
   decision and a new package; DevWeave does not push that decision to your IDE. Re-verification of evidence
   pinned to an old requirement revision is not automatic.
+- What GitHub says about a pull request is shown to people and to you. It never changes the state of Work: a merged
+  pull request is not reported, checked or approved work. Pull requests from forks are not shown.
 - There is no MCP tool to merge git, verify Work, approve Work, resolve a semantic conflict, or deploy.
   Those stay on Studio or the API.
 - Coordination tools check your authentication and project; planning and specification tools also check

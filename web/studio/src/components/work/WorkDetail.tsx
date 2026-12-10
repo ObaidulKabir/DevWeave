@@ -4,11 +4,13 @@ import { apiFetch } from '../../lib/api';
 import { useTemplates } from '../../lib/catalogue';
 import { formatWhen } from '../../lib/format';
 import type { KnowledgeItem, KnowledgeRevision, WorkItem } from '../../lib/types';
+import { describeGitHub, whereToName, workMark } from '../../lib/pullRequests';
 import { criteriaOf, gistOf } from '../../lib/workBasis';
 import { waitingFor, workHistory, workSteps, type WorkEvent, type WorkStatus, type WorkTransition } from '../../lib/workStatus';
 import { useWorkspace } from '../../workspace/WorkspaceContext';
 import { AgentBundle } from '../AgentBundle';
 import { KnowledgeKindMark } from '../KnowledgeKindMark';
+import { GitHubPart } from './GitHubPart';
 
 const TONE: Record<WorkStatus['tone'], string> = {
   attention: 'border-amber-300 bg-amber-50 text-amber-950',
@@ -23,11 +25,17 @@ export function WorkDetail({
   status,
   nameOf,
   onOpen,
+  gitHubConnected,
+  gitHubReadsTitles = false,
 }: {
   item: WorkItem;
   status: WorkStatus;
   nameOf: (id?: string | null) => string;
   onOpen: (id: string) => void;
+  /** Null while that is not known. */
+  gitHubConnected: boolean | null;
+  /** Whether a pull request title may name work, besides its branch name. */
+  gitHubReadsTitles?: boolean;
 }) {
   const { tenantId, project, live, run, knowledge, milestones, outline, workItems, refresh } = useWorkspace();
   const base = `/tenants/${tenantId}/projects/${project?.id}/work-items/${item.id}`;
@@ -78,6 +86,10 @@ export function WorkDetail({
     [base, item.id, item.version, run, refresh, onOpen],
   );
 
+  const pullRequests = item.pullRequests ?? [];
+  const gitHub = describeGitHub(pullRequests);
+  const nameIn = whereToName(item.key, gitHubReadsTitles);
+  const finished = item.reportedState === 'Completed' && item.plannedState !== 'Cancelled';
   const links = outline.links.filter((link) => link.workItemId === item.id);
   const milestone = milestones.find((entry) => entry.id === item.milestoneId);
   const waits = waitingFor(item, workItems);
@@ -102,6 +114,11 @@ export function WorkDetail({
       <section className={`mt-4 rounded-xl border px-4 py-3 ${TONE[status.tone]}`} aria-labelledby="work-status">
         <h4 id="work-status" className="text-sm font-semibold">{status.short}</h4>
         <p className="mt-1 text-sm leading-relaxed">{status.explain}</p>
+        {gitHub && status.group !== 'cancelled' ? (
+          <p className="mt-1 text-sm leading-relaxed">
+            {gitHub.tone === 'attention' ? <strong>{gitHub.explain}</strong> : gitHub.explain}
+          </p>
+        ) : null}
         <NextStep item={item} status={status} act={act} finish={project?.soloApproval ? finish : null} />
         {status.needsSecondPerson ? (
           <p className="mt-2 text-sm">
@@ -134,6 +151,29 @@ export function WorkDetail({
           </ul>
         )}
       </Part>
+
+      {pullRequests.length > 0 || gitHubConnected || (gitHubConnected === false && finished) ? (
+        <Part title="On GitHub">
+          {pullRequests.length > 0 ? (
+            <GitHubPart pullRequests={pullRequests} />
+          ) : gitHubConnected ? (
+            <p className="text-sm leading-relaxed text-[var(--muted)]">
+              {nameIn ? (
+                <>No pull request yet. It shows up here when {nameIn} contains <span className="font-mono">{workMark(item.key)}</span>.</>
+              ) : (
+                <>
+                  No pull request can show up here. Only a title can name a key that is only letters, and this project does not let DevWeave read titles.{' '}
+                  <Link className="font-semibold text-[var(--signal)] hover:underline" to="/settings#github">Change that in Settings</Link>.
+                </>
+              )}
+            </p>
+          ) : (
+            <p className="text-sm leading-relaxed text-[var(--muted)]">
+              <Link className="font-semibold text-[var(--signal)] hover:underline" to="/settings#github">Connect GitHub</Link> to see its tests here, and whether it is merged.
+            </p>
+          )}
+        </Part>
+      ) : null}
 
       {item.description?.trim() ? (
         <Part title="Description">

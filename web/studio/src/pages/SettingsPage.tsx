@@ -3,6 +3,7 @@ import { useAuth } from '../auth/AuthContext';
 import { ApprovalSettingsPanel } from '../components/ApprovalSettingsPanel';
 import { AssistantSettingsPanel } from '../components/AssistantSettingsPanel';
 import { Panel } from '../components/Panel';
+import { RepositorySettingsPanel } from '../components/RepositorySettingsPanel';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 export function SettingsPage() {
@@ -61,6 +62,8 @@ export function SettingsPage() {
           </button>
         </div>
       </Panel>
+
+      <RepositorySettingsPanel />
 
       <ApprovalSettingsPanel />
 

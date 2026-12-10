@@ -10,6 +10,9 @@ public interface IRepositoryReferenceAdapter
 {
     string Provider { get; }
 
+    /// <summary>The repository's own name at the provider, such as owner/name, from however somebody wrote it.</summary>
+    string Normalize(string repositoryId);
+
     /// <summary>
     /// Validates that the provider/repository/branch/commit identity is well-formed and returns
     /// a durable opaque reference string for coordination records.

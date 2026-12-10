@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using DevWeave.Application.SourceControl;
 using DevWeave.Domain.Schema.Templates;
 
 namespace DevWeave.Application.Planning;
@@ -31,6 +32,8 @@ public static class BundleProjection
         workItem = bundle.Work is null ? null : new { id = bundle.Work.Id.Value, bundle.Work.Key, bundle.Work.Title, bundle.Work.Description },
         bundle.Warnings,
         history = bundle.History.Count == 0 ? null : bundle.History.Select(entry => new { entry.Who, entry.What, entry.Reason, entry.At }).ToArray(),
+        pullRequests = bundle.PullRequests.Count == 0 ? null : bundle.PullRequests.Select(PullRequestAdvice.ForAgent).ToArray(),
+        pullRequestRule = bundle.PullRequestRule,
         sections = bundle.Entries.GroupBy(entry => entry.Section).Select(group => new
         {
             section = char.ToLowerInvariant(group.Key.ToString()[0]) + group.Key.ToString()[1..],

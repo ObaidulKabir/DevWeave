@@ -327,6 +327,7 @@ app.MapPlanImportEndpoints();
 
 // Integration surface (SRS INT-001..INT-008).
 app.MapIntegrationEndpoints();
+app.MapRepositoryEndpoints();
 
 // Portable archive surface (SRS DATA-01..DATA-05).
 app.MapArchiveEndpoints();

@@ -1,3 +1,4 @@
+using DevWeave.Contracts.SourceControl.V1;
 using DevWeave.Domain.Lifecycle;
 
 namespace DevWeave.Contracts.Lifecycle.V1;
@@ -71,7 +72,8 @@ public sealed record WorkItemResponse(
     WorkClaimResponse? Claim = null,
     Guid? ReportedBy = null,
     Guid? VerifiedBy = null,
-    Guid? ApprovedBy = null);
+    Guid? ApprovedBy = null,
+    IReadOnlyList<PullRequestResponse>? PullRequests = null);
 
 /// <summary>
 /// Who is working on an item and whether the claim is healthy. State is None, Held, Overdue (past the holder's own

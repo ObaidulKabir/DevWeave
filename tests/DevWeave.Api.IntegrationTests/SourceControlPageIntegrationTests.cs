@@ -242,6 +242,55 @@ public sealed class SourceControlPageIntegrationTests : IClassFixture<IdentityTe
     }
 
     [Fact]
+    public async Task An_agent_reads_what_became_of_the_integrations_of_its_work()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.ProjectOwner);
+        using var agent = Agent(seed);
+        var (package, campaign) = Package(seed, "checkout");
+        var (other, otherCampaign) = Package(seed, "search");
+        ChangeSet Report(WorkPackage work, string sha) =>
+            ChangeSet.Record(seed.Tenant.Id, seed.Project.Id, work.Id, new CodebaseTargetId(Guid.NewGuid()), "github:pr/42", sha, []);
+        var changeSet = Report(package, First);
+        var better = Report(package, Second);
+        var unrelated = Report(other, Second);
+        var elsewhere = IntegrationQueueItem.Enqueue(seed.Tenant.Id, seed.Project.Id, unrelated.Id, Guid.NewGuid().ToString());
+        await InDatabaseAsync(async db =>
+        {
+            db.AddRange(campaign, otherCampaign, package, other, changeSet, better, unrelated, elsewhere);
+            await db.SaveChangesAsync();
+        });
+        async Task<JsonElement[]> ReadAsync() =>
+            McpJson.Payload(await ToolAsync(agent, seed, "get_work_status", new { workPackageId = package.Id.Value })).GetProperty("integrations").EnumerateArray().ToArray();
+        async Task<Guid> RequestAsync(ChangeSet what, string key) => McpJson.Payload(await ToolAsync(agent, seed, "request_integration",
+            new { changeSetId = what.Id.Value, idempotencyKey = key })).GetProperty("queueItemId").GetGuid();
+
+        Assert.Empty(await ReadAsync());
+        var key = Guid.NewGuid().ToString();
+        var id = await RequestAsync(changeSet, key);
+        var waiting = Assert.Single(await ReadAsync());
+        Assert.Equal((id, "Queued", First), (waiting.GetProperty("queueItemId").GetGuid(), waiting.GetProperty("status").GetString(), waiting.GetProperty("commitSha").GetString()));
+
+        // The person says why, and the agent reads it.
+        using (var rejected = await owner.PostAsJsonAsync($"{seed.Coordination}/integration-queue/{id}/reject", new { reason = "The total is wrong." }))
+            Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
+        var decided = Assert.Single(await ReadAsync());
+        Assert.Equal(("Rejected", "Rejected: The total is wrong."), (decided.GetProperty("status").GetString(), decided.GetProperty("outcome").GetString()));
+        Assert.Equal(JsonValueKind.String, decided.GetProperty("decidedAt").ValueKind);
+
+        // The old key only returns what was decided. A better change set needs a new one, and then comes first.
+        Assert.Equal(id, await RequestAsync(better, key));
+        var next = await RequestAsync(better, Guid.NewGuid().ToString());
+        Assert.Equal([next, id], (await ReadAsync()).Select(row => row.GetProperty("queueItemId").GetGuid()));
+
+        // The REST route says the same, and the list of packages too.
+        var status = await owner.GetFromJsonAsync<JsonElement>($"{seed.Coordination}/packages/{package.Id.Value}/status");
+        Assert.Equal([next, id], status.GetProperty("integrations").EnumerateArray().Select(row => row.GetProperty("queueItemId").GetGuid()));
+        var listed = McpJson.Payload(await ToolAsync(agent, seed, "list_work_packages", new { campaignId = campaign.Id.Value }));
+        Assert.Equal(2, Assert.Single(listed.GetProperty("workPackages").EnumerateArray()).GetProperty("integrations").GetArrayLength());
+    }
+
+    [Fact]
     public async Task References_are_for_the_project_and_the_registry_is_for_workspace_admins_who_never_see_a_typed_credential()
     {
         var seed = await SeedAsync();

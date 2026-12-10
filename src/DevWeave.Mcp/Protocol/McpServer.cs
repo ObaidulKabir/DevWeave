@@ -260,7 +260,8 @@ public sealed class McpServer
             "C7 test and C8 quality — run locally, claim in report_workthrough or report_work_item; you cannot verify or approve, " +
             "and neither can the person who built the work; " +
             "C9 handoff — release_lease, then send_project_message the SHA, paths, and remaining scope before another device continues; " +
-            "C10 integrate — request_integration queues a reference, it does not merge; " +
+            "C10 integrate — request_integration queues a reference, it does not merge; read what became of it in integrations of get_work_status. " +
+            "If it is Rejected, outcome says why: put that right, submit a new change set and request again with a new idempotencyKey; " +
             "C11 production — there is no deploy tool; deploy only after a human has verified and approved in Studio or the API. " +
             "C12 refused — -32009 conflict, -32004 not-found, -32003 forbidden, -32602 invalid, -32601 unknown tool; do not retry a conflict. " +
             "A second device must register its own runtime and must not heartbeat a lease held elsewhere. " +
@@ -413,7 +414,7 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("list_work_packages", "List a campaign's work packages with status, declared scope and whether each can still progress (and why not)",
             new { campaignId = UuidProp() }, new[] { "campaignId" }),
-        NamedTool("get_work_status", "Check whether one work package can still progress. continuationWorkPackageId is the package to take a lease on when this one was continued. revisionDrift lists a newer approved revision that execution does not follow until a person locks",
+        NamedTool("get_work_status", "Check whether one work package can still progress. continuationWorkPackageId is the package to take a lease on when this one was continued. revisionDrift lists a newer approved revision that execution does not follow until a person locks. integrations lists the newest integrations asked for with this package's change sets: status, and in outcome the note of the last step, for a Rejected one the reason. Accepted means it still fits the plan, not that it is merged",
             new { workPackageId = UuidProp() }, new[] { "workPackageId" }),
         NamedTool("create_work_package", "Create a work package under a campaign's plan version. Declare what it implements (approved knowledge revisions from that version, work items, specification topics) so plan changes can be traced to it",
             new
@@ -446,7 +447,7 @@ public sealed class McpServer
                 steps = new { type = "array", items = StringProp() },
             },
             new[] { "workPackageId", "kind", "outcome" }),
-        NamedTool("request_integration", "Queue a change set for integration. The decision re-checks the plan; work the plan has moved past is rejected, not merged. Ref-only change sets; no source payloads",
+        NamedTool("request_integration", "Queue a change set for integration. The decision re-checks the plan; work the plan has moved past is rejected, not merged. A person can also reject it and say why. Read the result in integrations of get_work_status. The same idempotencyKey returns the same queue item, also after it was decided. Ref-only change sets; no source payloads",
             new { changeSetId = UuidProp(), idempotencyKey = StringProp() },
             new[] { "changeSetId", "idempotencyKey" }),
         NamedTool("list_ready_work", "Deprecated alias of create_work_package: despite its name it creates a package. Use create_work_package",

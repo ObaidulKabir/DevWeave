@@ -266,6 +266,9 @@ public sealed class TenantMembershipAuthorizationMiddleware(RequestDelegate next
                isTenantWideCollection ||
                isSupportAccessRoute ||
                path.Contains("/agents", StringComparison.OrdinalIgnoreCase) ||
+               // The tenant integration registry (INT-001, INT-008): connecting, rotating and disconnecting
+               // an external system is an administrator's decision.
+               path.Contains("/integrations", StringComparison.OrdinalIgnoreCase) ||
                path.Contains("/agent-grants", StringComparison.OrdinalIgnoreCase) ||
                (HttpMethods.IsPost(method) &&
                 (path.EndsWith("/principals", StringComparison.OrdinalIgnoreCase) ||

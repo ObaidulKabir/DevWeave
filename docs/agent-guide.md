@@ -387,6 +387,8 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 3. If DevWeave rejects it, the plan moved or the context is stale. Go to C5. Do not force the git merge to "catch up".
 
 **Human gate:** merge on the git host. `request_integration` only queues a reference. It does not merge.
+Only a person records the Reviewed, Tested, Merged and Verified stages and decides the queued item. An agent
+calling `POST .../coordination/integration-queue/{id}/decide` gets HTTP 403.
 
 ### C11 — Deploy to production
 

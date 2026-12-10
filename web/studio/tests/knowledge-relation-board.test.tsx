@@ -139,6 +139,20 @@ describe('knowledge relation board', () => {
     expect(existing.textContent).toContain('Store the payment supports Charge the card');
   });
 
+  it('gives the graph the window in fullscreen, with zoom and fit', () => {
+    open();
+    fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
+    const dialog = screen.getByRole('dialog', { name: 'Knowledge relation board' });
+    expect(dialog.textContent).not.toContain('Each column is a category');
+    const fit = within(dialog).getByRole('button', { name: 'Fit' });
+    expect(fit.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Zoom in' }));
+    expect(within(dialog).getByRole('group', { name: 'Zoom' }).textContent).toContain('120%');
+    expect(fit.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(fit);
+    expect(fit.getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('opens the board across the window and leaves it with Escape', () => {
     open();
     fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));

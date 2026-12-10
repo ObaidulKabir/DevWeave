@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { apiFetch } from '../lib/api';
 import { relationWords, useRelationPhrases, useRelationTypes, useTemplates } from '../lib/catalogue';
 import { categoryRank, knowledgeKind } from '../lib/knowledgeKind';
@@ -27,7 +27,12 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);
   const [hoverGroup, setHoverGroup] = useState<string | null>(null);
   const [pinnedGroup, setPinnedGroup] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [fitting, setFitting] = useState(true);
+  const [frame, setFrame] = useState({ viewWidth: 0, viewHeight: 0, boardWidth: 0, boardHeight: 0 });
+  const fitPasses = useRef(0);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
 
   const active = relationships.filter((edge) => edge.status === 'Active');
   const source = knowledge.find((item) => item.id === sourceId) ?? null;
@@ -98,10 +103,17 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
         setLines((current) => (current.length === 0 ? current : []));
         return;
       }
+      // The lines are drawn inside the board, so measure in its own units: fullscreen may scale it.
       const origin = canvas.getBoundingClientRect();
+      const unit = canvas.offsetWidth > 0 && origin.width > 0 ? origin.width / canvas.offsetWidth : 1;
       const place = (element: Element): Box => {
         const rect = element.getBoundingClientRect();
-        return { left: rect.left - origin.left, right: rect.right - origin.left, top: rect.top - origin.top, bottom: rect.bottom - origin.top };
+        return {
+          left: (rect.left - origin.left) / unit,
+          right: (rect.right - origin.left) / unit,
+          top: (rect.top - origin.top) / unit,
+          bottom: (rect.bottom - origin.top) / unit,
+        };
       };
       const cards = new Map<string, Box>();
       canvas.querySelectorAll<HTMLElement>('[data-knowledge-id]').forEach((card) => cards.set(card.dataset.knowledgeId!, place(card)));
@@ -128,14 +140,14 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const scroller = canvas?.parentElement;
+    const scroller = scrollerRef.current;
     if (!canvas || !scroller || !sourceId || !targetId) return;
-    const origin = canvas.getBoundingClientRect();
+    const view = scroller.getBoundingClientRect();
     const edges = [sourceId, targetId].flatMap((id) => {
       const card = [...canvas.querySelectorAll<HTMLElement>('[data-knowledge-id]')].find((entry) => entry.dataset.knowledgeId === id);
       if (!card) return [];
       const rect = card.getBoundingClientRect();
-      return [rect.left - origin.left, rect.right - origin.left];
+      return [rect.left - view.left + scroller.scrollLeft, rect.right - view.left + scroller.scrollLeft];
     });
     if (edges.length > 0) reveal(scroller, Math.min(...edges), Math.max(...edges));
   }, [sourceId, targetId]);
@@ -153,6 +165,61 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [fullscreen]);
+
+  // Fullscreen: the room the graph has, and the board's own size, so it can be scaled to fit.
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    const canvas = canvasRef.current;
+    if (!fullscreen || !scroller || !canvas) return;
+    const measure = () => {
+      const next = {
+        viewWidth: Math.max(0, scroller.clientWidth - FRAME_PAD * 2),
+        viewHeight: Math.max(0, scroller.clientHeight - FRAME_PAD * 2),
+        boardWidth: canvas.offsetWidth,
+        boardHeight: canvas.offsetHeight,
+      };
+      setFrame((current) =>
+        current.viewWidth === next.viewWidth && current.viewHeight === next.viewHeight && current.boardWidth === next.boardWidth && current.boardHeight === next.boardHeight
+          ? current
+          : next,
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [fullscreen]);
+
+  // Fit: a few passes, because scaling changes how wide the columns are and so how tall the cards are.
+  useEffect(() => {
+    fitPasses.current = 0;
+  }, [fullscreen, fitting, frame.viewWidth, frame.viewHeight, columnKey, plan]);
+
+  // The board is never narrower than its columns at their narrowest plus the gaps between them.
+  const narrowest = columns.length * COLUMN_MIN_WIDTH + plan.gapTracks.slice(1).reduce((sum, tracks, index) => sum + (index + 1 < columns.length || tracks > 0 ? gapWidth(tracks) : 0), 0);
+
+  useEffect(() => {
+    if (!fullscreen || !fitting || fitPasses.current >= 8) return;
+    const { viewWidth, viewHeight, boardHeight } = frame;
+    if (viewWidth <= 0 || viewHeight <= 0 || boardHeight <= 0) return;
+    const next = clampZoom(Math.floor(Math.min(viewHeight / boardHeight, viewWidth / Math.max(1, narrowest), MAX_FIT) * 100) / 100, MAX_FIT);
+    // After the first few passes only shrink, so a board whose height changes with its width still settles.
+    if (next === zoom || (fitPasses.current >= 3 && next > zoom)) return;
+    fitPasses.current += 1;
+    setZoom(next);
+  }, [frame, fullscreen, fitting, zoom, narrowest]);
+
+  function zoomTo(value: number) {
+    setFitting(false);
+    setZoom(clampZoom(value, MAX_ZOOM));
+  }
+
+  function toggleFullscreen() {
+    setFullscreen((value) => !value);
+    setFitting(true);
+  }
 
   const groupOf = (edge: Relationship) => colours.get(edge.relationTypeCode)?.group ?? OTHER_GROUP;
   const colourOf = (edge: Relationship) => colours.get(edge.relationTypeCode)?.colour ?? OTHER_LINE;
@@ -258,124 +325,202 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
     await refresh();
   }
 
+  const pairPanel =
+    source && target ? (
+      <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-white p-3" aria-label="How they connect">
+        <div className="flex items-start justify-between gap-2">
+          <p className="text-xs font-semibold">
+            {source.key} and {target.key}
+          </p>
+          <button
+            type="button"
+            className="-m-1 rounded-md px-1.5 text-base leading-none text-[var(--muted)] hover:bg-[var(--paper)] hover:text-[var(--ink)]"
+            aria-label="Close"
+            onClick={() => {
+              setSourceId(null);
+              setTargetId(null);
+              setNote(null);
+            }}
+          >
+            ×
+          </button>
+        </div>
+        <div role="region" aria-label="Existing relations">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#0b5f59]">Already connected</p>
+          {existing.length === 0 ? (
+            <p className="mt-1 text-sm text-[var(--muted)]">Not connected yet.</p>
+          ) : (
+            <ul className="mt-1 space-y-1">
+              {existing.map((edge) => {
+                const sentence = pairSentence(edge, source, target, phrases);
+                return (
+                  <li key={edge.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2">
+                    <p className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                      <LineSwatch colour={colourOf(edge)} />
+                      {sentence}
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-ghost px-2 py-1 text-xs"
+                      disabled={!live || busy}
+                      aria-label={`Remove: ${sentence}`}
+                      onClick={() => void remove(edge)}
+                    >
+                      Remove
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+        {specific.map((option) => (
+          <SentenceButton key={optionKey(option)} option={option} source={source} target={target} disabled={!live || busy} onChoose={() => void connect(option)} />
+        ))}
+        {general.length === 0 ? null : showGeneral || (specific.length === 0 && existing.length === 0) ? (
+          general.map((option) => (
+            <SentenceButton key={optionKey(option)} option={option} source={source} target={target} disabled={!live || busy} onChoose={() => void connect(option)} />
+          ))
+        ) : (
+          <button type="button" className="text-xs font-semibold text-[var(--signal)] hover:underline" onClick={() => setShowGeneral(true)}>
+            More ways ({general.length})
+          </button>
+        )}
+        {existing.length === 0 && options.length === 0 ? <p className="text-xs text-[var(--muted)]">These two cannot be connected.</p> : null}
+      </div>
+    ) : null;
+
+  const legendChips = legend.map((entry) => (
+    <button
+      key={entry.group}
+      type="button"
+      aria-pressed={pinnedGroup === entry.group}
+      title={pinnedGroup === entry.group ? 'Show every line again' : `Show only the lines that say “${entry.label}”`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold text-[var(--ink)] transition-colors ${
+        pinnedGroup === entry.group ? 'border-[var(--ink)] bg-white shadow-sm' : 'border-[var(--line)] bg-white/70 hover:bg-white'
+      }`}
+      onMouseEnter={() => setHoverGroup(entry.group)}
+      onMouseLeave={() => setHoverGroup(null)}
+      onFocus={() => setHoverGroup(entry.group)}
+      onBlur={() => setHoverGroup(null)}
+      onClick={() => setPinnedGroup((current) => (current === entry.group ? null : entry.group))}
+    >
+      <LineSwatch colour={entry.colour} />
+      {entry.label}
+      <span className="font-medium text-[var(--muted)]">{entry.count}</span>
+    </button>
+  ));
+
+  const boardStyle: CSSProperties = fullscreen
+    ? {
+        position: 'absolute',
+        left: FRAME_PAD,
+        top: FRAME_PAD,
+        width: Math.max(narrowest, frame.viewWidth / zoom),
+        transform: `scale(${zoom})`,
+        transformOrigin: '0 0',
+        paddingTop: plan.lanes > 0 ? laneBandHeight(plan.lanes) : undefined,
+      }
+    : { paddingTop: plan.lanes > 0 ? laneBandHeight(plan.lanes) : undefined };
+
   return (
     <section
       className={
         fullscreen
-          ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--paper)] p-5'
+          ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--paper)]'
           : 'panel rounded-2xl p-5'
       }
       aria-label="Knowledge relation board"
       role={fullscreen ? 'dialog' : 'region'}
       aria-modal={fullscreen ? true : undefined}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">Relation board</p>
-          <h3 className="font-display mt-1 text-lg font-bold">How the knowledge items fit together</h3>
-        </div>
-        <button type="button" className="btn btn-ghost px-3 py-1.5 text-xs" onClick={() => setFullscreen((value) => !value)}>
-          {fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-        </button>
-      </div>
-      <p className="mt-1 max-w-3xl text-sm text-[var(--muted)]">
-        Each column is a category and the cards in it are its knowledge items. Click one item, then the one it connects to, then the sentence that is true. The connection is saved as you click.
-        {fullscreen ? ' Press Esc to leave fullscreen.' : ''}
-      </p>
-      <p className="mt-2 text-sm text-[var(--muted)]">
-        {source
-          ? 'Teal is the item you started from. The other cards you can reach stay bright.'
-          : 'Click a knowledge item, then the one it connects to.'}
-      </p>
-      {note ? <p className="mt-2 text-sm font-semibold text-[var(--ink)]">{note}</p> : null}
-
-      {source && target ? (
-        <div className="mt-3 space-y-3 rounded-2xl border border-[var(--line)] bg-white p-3" aria-label="How they connect">
-          <p className="text-xs font-semibold">
-            {source.key} and {target.key}
-          </p>
-          <div role="region" aria-label="Existing relations">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#0b5f59]">Already connected</p>
-            {existing.length === 0 ? (
-              <p className="mt-1 text-sm text-[var(--muted)]">Not connected yet.</p>
-            ) : (
-              <ul className="mt-1 space-y-1">
-                {existing.map((edge) => {
-                  const sentence = pairSentence(edge, source, target, phrases);
-                  return (
-                    <li key={edge.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2">
-                      <p className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-                        <LineSwatch colour={colourOf(edge)} />
-                        {sentence}
-                      </p>
-                      <button
-                        type="button"
-                        className="btn btn-ghost px-2 py-1 text-xs"
-                        disabled={!live || busy}
-                        aria-label={`Remove: ${sentence}`}
-                        onClick={() => void remove(edge)}
-                      >
-                        Remove
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+      {fullscreen ? (
+        <div className="border-b border-[var(--line)] bg-white/95 px-4 py-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <h3 className="font-display shrink-0 text-sm font-bold">How the knowledge items fit together</h3>
+            {legendChips.length > 0 ? (
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Relation lines">
+                {legendChips}
+              </div>
+            ) : null}
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <div className="flex items-center overflow-hidden rounded-lg border border-[var(--line)] bg-white text-xs font-semibold" role="group" aria-label="Zoom">
+                <button type="button" className="px-2.5 py-1.5 hover:bg-[var(--paper)]" aria-label="Zoom out" onClick={() => zoomTo(zoom / ZOOM_STEP)}>
+                  −
+                </button>
+                <button
+                  type="button"
+                  className="min-w-14 border-x border-[var(--line)] px-2 py-1.5 tabular-nums hover:bg-[var(--paper)]"
+                  title="Actual size"
+                  aria-label={`Zoom ${Math.round(zoom * 100)} percent. Show at actual size`}
+                  onClick={() => zoomTo(1)}
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button type="button" className="px-2.5 py-1.5 hover:bg-[var(--paper)]" aria-label="Zoom in" onClick={() => zoomTo(zoom * ZOOM_STEP)}>
+                  +
+                </button>
+              </div>
+              <button
+                type="button"
+                className={`btn px-3 py-1.5 text-xs ${fitting ? 'btn-primary' : 'btn-ghost'}`}
+                aria-pressed={fitting}
+                title="Scale the graph to fit the window"
+                onClick={() => setFitting(true)}
+              >
+                Fit
+              </button>
+              <button type="button" className="btn btn-ghost px-3 py-1.5 text-xs" title="Leave fullscreen (Esc)" onClick={toggleFullscreen}>
+                Exit fullscreen
+              </button>
+            </div>
           </div>
-          {specific.map((option) => (
-            <SentenceButton key={optionKey(option)} option={option} source={source} target={target} disabled={!live || busy} onChoose={() => void connect(option)} />
-          ))}
-          {general.length === 0 ? null : showGeneral || (specific.length === 0 && existing.length === 0) ? (
-            general.map((option) => (
-              <SentenceButton key={optionKey(option)} option={option} source={source} target={target} disabled={!live || busy} onChoose={() => void connect(option)} />
-            ))
-          ) : (
-            <button type="button" className="text-xs font-semibold text-[var(--signal)] hover:underline" onClick={() => setShowGeneral(true)}>
-              More ways ({general.length})
+          {note ? <p className="mt-1.5 truncate text-xs font-semibold text-[var(--ink)]">{note}</p> : null}
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">Relation board</p>
+              <h3 className="font-display mt-1 text-lg font-bold">How the knowledge items fit together</h3>
+            </div>
+            <button type="button" className="btn btn-ghost px-3 py-1.5 text-xs" onClick={toggleFullscreen}>
+              Fullscreen
             </button>
-          )}
-          {existing.length === 0 && options.length === 0 ? (
-            <p className="text-xs text-[var(--muted)]">These two cannot be connected.</p>
+          </div>
+          <p className="mt-1 max-w-3xl text-sm text-[var(--muted)]">
+            Each column is a category and the cards in it are its knowledge items. Click one item, then the one it connects to, then the sentence that is true. The connection is saved as you click.
+          </p>
+          <p className="mt-2 text-sm text-[var(--muted)]">
+            {source
+              ? 'Teal is the item you started from. The other cards you can reach stay bright.'
+              : 'Click a knowledge item, then the one it connects to.'}
+          </p>
+          {note ? <p className="mt-2 text-sm font-semibold text-[var(--ink)]">{note}</p> : null}
+          {pairPanel ? <div className="mt-3">{pairPanel}</div> : null}
+          {legendChips.length > 0 ? (
+            <div className="mt-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="Relation lines">
+              <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Lines</span>
+              {legendChips}
+              <span className="ml-1 text-xs text-[var(--muted)]">Point at a card or a line to read it. Click a line to open both items.</span>
+            </div>
           ) : null}
-        </div>
-      ) : null}
-
-      {legend.length > 0 ? (
-        <div className="mt-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="Relation lines">
-          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Lines</span>
-          {legend.map((entry) => (
-            <button
-              key={entry.group}
-              type="button"
-              aria-pressed={pinnedGroup === entry.group}
-              title={pinnedGroup === entry.group ? 'Show every line again' : `Show only the lines that say “${entry.label}”`}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold text-[var(--ink)] transition-colors ${
-                pinnedGroup === entry.group ? 'border-[var(--ink)] bg-white shadow-sm' : 'border-[var(--line)] bg-white/70 hover:bg-white'
-              }`}
-              onMouseEnter={() => setHoverGroup(entry.group)}
-              onMouseLeave={() => setHoverGroup(null)}
-              onFocus={() => setHoverGroup(entry.group)}
-              onBlur={() => setHoverGroup(null)}
-              onClick={() => setPinnedGroup((current) => (current === entry.group ? null : entry.group))}
-            >
-              <LineSwatch colour={entry.colour} />
-              {entry.label}
-              <span className="font-medium text-[var(--muted)]">{entry.count}</span>
-            </button>
-          ))}
-          <span className="ml-1 text-xs text-[var(--muted)]">Point at a card or a line to read it. Click a line to open both items.</span>
-        </div>
-      ) : null}
+        </>
+      )}
 
       {!live && knowledge.length === 0 ? (
-        <p className="mt-4 text-sm text-[var(--muted)]">Sign in to connect the knowledge items.</p>
+        <p className={fullscreen ? 'p-5 text-sm text-[var(--muted)]' : 'mt-4 text-sm text-[var(--muted)]'}>Sign in to connect the knowledge items.</p>
       ) : (
-        <div className={fullscreen ? 'mt-3 min-h-0 flex-1 overflow-auto pb-2' : 'mt-3 overflow-x-auto pb-2'}>
+        <div className={fullscreen ? 'relative min-h-0 flex-1' : 'relative'}>
+        <div ref={scrollerRef} className={fullscreen ? 'absolute inset-0 overflow-auto' : 'mt-3 overflow-x-auto pb-2'}>
+          <div
+            className={fullscreen ? 'relative' : 'contents'}
+            style={fullscreen ? { width: Math.floor(frame.boardWidth * zoom) + FRAME_PAD * 2, height: Math.floor(frame.boardHeight * zoom) + FRAME_PAD * 2 } : undefined}
+          >
           <div
             ref={canvasRef}
-            className="relative flex min-h-full min-w-full items-start"
-            style={plan.lanes > 0 ? { paddingTop: laneBandHeight(plan.lanes) } : undefined}
+            className={fullscreen ? 'flex items-start' : 'relative flex min-h-full min-w-full items-start'}
+            style={boardStyle}
           >
             {columns.map((column, index) => (
               <ColumnWithGap key={column.category} gap={index === 0 ? null : index} tracks={plan.gapTracks[index] ?? 0}>
@@ -519,7 +664,14 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
                 ))}
               </svg>
             ) : null}
+            </div>
           </div>
+        </div>
+        {fullscreen && pairPanel ? (
+          <div className="absolute right-4 top-4 z-30 max-h-[calc(100%-2rem)] w-[min(26rem,calc(100%-2rem))] overflow-y-auto rounded-2xl shadow-[0_12px_40px_rgba(11,19,32,0.18)]">
+            {pairPanel}
+          </div>
+        ) : null}
         </div>
       )}
     </section>
@@ -606,6 +758,19 @@ function reveal(scroller: HTMLElement, minX: number, maxX: number) {
   const span = maxX - minX;
   const left = span + pad * 2 <= view ? Math.max(0, minX - pad) : Math.max(0, minX + span / 2 - view / 2);
   if (Math.abs(scroller.scrollLeft - left) > 2) scroller.scrollLeft = left;
+}
+
+/** Fullscreen zoom: Fit never scales up past MAX_FIT; the buttons step by ZOOM_STEP between MIN_ZOOM and MAX_ZOOM. */
+const FRAME_PAD = 16;
+/** A column's narrowest width: Tailwind min-w-60. */
+const COLUMN_MIN_WIDTH = 240;
+const MIN_ZOOM = 0.3;
+const MAX_FIT = 1.25;
+const MAX_ZOOM = 2;
+const ZOOM_STEP = 1.2;
+
+function clampZoom(value: number, max: number) {
+  return Math.round(Math.min(max, Math.max(MIN_ZOOM, value)) * 100) / 100;
 }
 
 const LANE_TOP = 14;

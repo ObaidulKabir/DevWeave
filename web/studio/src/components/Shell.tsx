@@ -23,6 +23,7 @@ const NAV = [
   ['/evidence', 'Evidence'],
   ['/live', 'Live'],
   ['/coordination', 'Coordination'],
+  ['/source-control', 'Source control'],
   ['/reports', 'Reports'],
   ['/commercial', 'Usage'],
   ['/settings', 'Settings'],

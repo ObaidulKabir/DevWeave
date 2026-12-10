@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { apiFetch, publicApiOrigin } from '../lib/api';
 import type { ConnectedRepository } from '../lib/types';
+import { useActHere } from '../lib/useActHere';
 import { whenWords } from '../lib/workStatus';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { Panel } from './Panel';
@@ -9,8 +10,9 @@ import { Panel } from './Panel';
 const WAITING_MS = 5_000;
 
 /** Connects a project to GitHub, so that pull requests and their tests show up next to the work. */
-export function RepositorySettingsPanel() {
-  const { tenantId, project, live, busy, run } = useWorkspace();
+export function RepositorySettingsPanel({ onLoaded }: { onLoaded?: (repositories: ConnectedRepository[]) => void }) {
+  const { tenantId, project, live } = useWorkspace();
+  const { act, busy, refused } = useActHere();
   const { hash } = useLocation();
   const panel = useRef<HTMLDivElement>(null);
   const base = `/tenants/${tenantId}/projects/${project?.id}/repositories`;
@@ -28,8 +30,10 @@ export function RepositorySettingsPanel() {
 
   const load = useCallback(async () => {
     const list = await apiFetch<ConnectedRepository[]>(base).catch(() => null);
-    if (Array.isArray(list)) setRepositories(list);
-  }, [base]);
+    if (!Array.isArray(list)) return;
+    setRepositories(list);
+    onLoaded?.(list);
+  }, [base, onLoaded]);
 
   useEffect(() => {
     setRepositories(null);
@@ -46,9 +50,10 @@ export function RepositorySettingsPanel() {
     return () => window.clearInterval(timer);
   }, [waiting, load]);
 
-  async function connect(repository: string) {
+  /** `at` is the repository that is set up again, or the form for a new one. */
+  async function connect(repository: string, at = 'new') {
     setAsking(null);
-    const connected = await run(() =>
+    const connected = await act(at, () =>
       apiFetch<{ repository: ConnectedRepository; secret: string }>(base, { method: 'POST', body: JSON.stringify({ repository }) }),
     );
     if (!connected) return;
@@ -58,13 +63,13 @@ export function RepositorySettingsPanel() {
   }
 
   async function allowTitles(id: string, pullRequestTitles: boolean) {
-    await run(() => apiFetch(`${base}/${id}/allowed-data`, { method: 'PUT', body: JSON.stringify({ pullRequestTitles }) }));
+    await act(id, () => apiFetch(`${base}/${id}/allowed-data`, { method: 'PUT', body: JSON.stringify({ pullRequestTitles }) }));
     await load();
   }
 
   async function disconnect(id: string) {
     setAsking(null);
-    await run(() => apiFetch(`${base}/${id}`, { method: 'DELETE' }));
+    await act(id, () => apiFetch(`${base}/${id}`, { method: 'DELETE' }));
     await load();
   }
 
@@ -92,7 +97,7 @@ export function RepositorySettingsPanel() {
                       {asking.to === 'disconnect' ? (
                         <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void disconnect(entry.id)}>Yes, disconnect</button>
                       ) : (
-                        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void connect(entry.repository)}>Yes, make a new secret</button>
+                        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void connect(entry.repository, entry.id)}>Yes, make a new secret</button>
                       )}
                       <button type="button" className="btn btn-ghost" onClick={() => setAsking(null)}>Keep it as it is</button>
                     </>
@@ -122,6 +127,7 @@ export function RepositorySettingsPanel() {
                   </span>
                 </span>
               </label>
+              {refused(entry.id)}
               {fresh?.id === entry.id && !entry.lastHeardAt ? <Steps repository={entry} secret={fresh.secret} /> : null}
             </section>
           ))}
@@ -133,6 +139,7 @@ export function RepositorySettingsPanel() {
             </label>
             <button type="submit" className="btn btn-primary" disabled={!ready || busy || !name.trim()}>Connect</button>
           </form>
+          {refused('new')}
 
           <details className="text-sm text-[var(--muted)]">
             <summary className="cursor-pointer font-semibold text-[var(--ink)]">How a pull request finds its work</summary>

@@ -41,6 +41,8 @@ public static class CoordinationEndpoints
         group.MapGet("/codebase-targets", ListCodebaseTargetsAsync)
             .RequireAgentGrant(AgentGrantRequirement.SameAsTool("list_codebase_targets"));
         // What an Owner or Admin does with the pointers; RepositoryPointers checks that they are one.
+        group.MapPost("/codebase-targets/{targetId:guid}/accept", AcceptCodebaseTargetAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapPost("/codebase-targets/{targetId:guid}/retire", RetireCodebaseTargetAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapPost("/codebase-targets/{targetId:guid}/restore", RestoreCodebaseTargetAsync)
@@ -220,6 +222,10 @@ public static class CoordinationEndpoints
         var scope = Scope(tenantId, projectId, http, "List codebase targets");
         return Results.Ok(includeRetired ? await registry.ListWithRetiredAsync(scope, ct) : await registry.ListAsync(scope, ct));
     }
+
+    private static Task<IResult> AcceptCodebaseTargetAsync(
+        Guid tenantId, Guid projectId, Guid targetId, RepositoryPointers pointers, HttpContext http, CancellationToken ct) =>
+        ChangePointerAsync(() => pointers.AcceptAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(targetId), ct));
 
     private static Task<IResult> RetireCodebaseTargetAsync(
         Guid tenantId, Guid projectId, Guid targetId, RepositoryPointers pointers, HttpContext http, CancellationToken ct) =>

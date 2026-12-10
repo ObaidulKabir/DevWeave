@@ -1029,6 +1029,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("AddedByAgent")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("BaseCommitSha")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -1038,6 +1041,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("IsPrimary")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("NeedsLook")
                         .HasColumnType("boolean");
 
                     b.Property<Guid>("ProjectId")
@@ -5039,6 +5045,45 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.ToTable("repository_connections", (string)null);
                 });
 
+            modelBuilder.Entity("DevWeave.Domain.SourceControl.SourceControlPolicy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ChangedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Modes")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "TenantId");
+
+                    b.HasIndex("TenantId", "ProjectId", "Version")
+                        .IsUnique();
+
+                    b.ToTable("source_control_policies", (string)null);
+                });
+
             modelBuilder.Entity("DevWeave.Domain.Activities.Activity", b =>
                 {
                     b.HasOne("DevWeave.Domain.Projects.Project", null)
@@ -6069,6 +6114,16 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasForeignKey("IntegrationId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("DevWeave.Domain.Projects.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "TenantId")
+                        .HasPrincipalKey("Id", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DevWeave.Domain.SourceControl.SourceControlPolicy", b =>
+                {
                     b.HasOne("DevWeave.Domain.Projects.Project", null)
                         .WithMany()
                         .HasForeignKey("ProjectId", "TenantId")

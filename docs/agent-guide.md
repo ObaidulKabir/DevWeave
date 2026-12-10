@@ -445,7 +445,8 @@ calling `POST .../coordination/integration-queue/{id}/decide` gets HTTP 403.
 | `read_plan_outline` | Read the outline, revision-pinned work links and your own proposals | none |
 | `propose_initial_plan` | Submit a plan bundle for Owner approval. Empty outline uses `requireEmptyProject: true`, including an existing git product. `false` still cannot add a second outline root. The bundle has no Done status | `idempotencyKey`, `knowledge`, `outline`, optional relations/work/`codebaseTargets`, `requireEmptyProject` |
 | `list_codebase_targets` | List registered git-host pointers (no source) | none |
-| `register_codebase_target` | Record a git identity (`owner/name` or clean remote URL + branch + SHA). Planning only. A pointer that an Owner or Admin retired is refused and is not listed; do not register it again. | `provider`, `repositoryId`, `targetBranch`, `baseCommitSha` |
+| `get_source_control_rules` | Read what the project's people ask of agents on GitHub. `rules` says it in sentences; none means nothing beyond this guide | none |
+| `register_codebase_target` | Record a git identity (`owner/name` or clean remote URL + branch + SHA). Planning only. A pointer that an Owner or Admin retired is refused and is not listed; do not register it again. `state: Proposed` with a `note` means it waits for an Owner or Admin. | `provider`, `repositoryId`, `targetBranch`, `baseCommitSha` |
 | `propose_plan_expansion` | Suggest a child item for human review | `parentItemId`, `key`, `title`, `typeId`, `rationale` |
 | `propose_work_item` | Suggest one claimable unit of work against an approved outline item; a person creates it. Dependencies you name plus ones inferred from `depends_on` relations | `knowledgeItemId`, `key`, `title`, `description`, optional `dependsOn` |
 | `list_relations` | Read the recorded relations, each as a sentence with its reason and details, and what became of the ones you proposed | optional `itemId`, `relationTypeCode` |

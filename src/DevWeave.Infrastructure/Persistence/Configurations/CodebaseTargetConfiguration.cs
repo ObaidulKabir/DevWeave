@@ -44,7 +44,10 @@ public sealed class CodebaseTargetConfiguration : IEntityTypeConfiguration<Codeb
         builder.Property(t => t.State).HasConversion<int>();
         builder.Property(t => t.RetiredBy)
             .HasConversion(id => id == null ? (Guid?)null : id.Value, value => value == null ? null : new PrincipalId(value.Value));
+        builder.Property(t => t.AddedByAgent)
+            .HasConversion(id => id == null ? (Guid?)null : id.Value, value => value == null ? null : new PrincipalId(value.Value));
         builder.Ignore(t => t.IsRetired);
+        builder.Ignore(t => t.IsProposed);
 
         // One primary pointer for each repository of a project.
         builder.HasIndex(t => new { t.TenantId, t.ProjectId, t.Provider, t.RepositoryId })

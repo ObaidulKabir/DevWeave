@@ -17,6 +17,7 @@ using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
 using DevWeave.Domain.Relations;
+using DevWeave.Domain.SourceControl;
 using DevWeave.Domain.Specifications;
 
 namespace DevWeave.Application.Coordination;
@@ -57,6 +58,7 @@ public sealed class CoordinationService :
     private readonly IEntitlementEvaluator? _entitlements;
     private readonly IMembershipRepository? _tenantMemberships;
     private readonly ContinueUnaffectedWork _continueUnaffected;
+    private readonly SourceControlRules _rules;
 
     public CoordinationService(
         ICoordinationRepository repository,
@@ -80,6 +82,7 @@ public sealed class CoordinationService :
         IContextPackageRepository contexts,
         ISemanticConflictRepository semanticConflicts,
         ContinueUnaffectedWork continueUnaffected,
+        SourceControlRules rules,
         IEntitlementEvaluator? entitlements = null,
         IMembershipRepository? tenantMemberships = null)
     {
@@ -104,6 +107,7 @@ public sealed class CoordinationService :
         _contexts = contexts;
         _semanticConflicts = semanticConflicts;
         _continueUnaffected = continueUnaffected;
+        _rules = rules;
         _entitlements = entitlements;
         _tenantMemberships = tenantMemberships;
     }
@@ -337,6 +341,9 @@ public sealed class CoordinationService :
             if (target.IsRetired)
                 throw new ConflictException(
                     $"The repository pointer {target.RepositoryId} at {target.BaseCommitSha} is retired. Choose another one, or ask an Owner or Admin to restore it.");
+            if (target.IsProposed)
+                throw new ConflictException(
+                    $"An agent added the repository pointer {target.RepositoryId} at {target.BaseCommitSha}, and it waits until an Owner or Admin accepts it on Source control.");
             if (string.IsNullOrWhiteSpace(target.BaseCommitSha))
                 throw new ArgumentException("A codebase target is missing its pinned commit.");
             targets.Add(target);
@@ -1072,20 +1079,20 @@ public sealed class CoordinationService :
 
     public async Task<Guid> RegisterAsync(AuthorizedScope scope, string provider, string repositoryId, string targetBranch, string baseCommitSha, CancellationToken ct = default)
     {
-        var target = await FindOrRegisterAsync(scope, provider, repositoryId, targetBranch, baseCommitSha, ct);
+        var target = await FindOrRegisterAsync(scope, scope.ActorId, provider, repositoryId, targetBranch, baseCommitSha, ct);
         return target.IsRetired
             ? throw new ConflictException(
                 $"The repository pointer {target.RepositoryId} at {target.BaseCommitSha} was retired by an Owner or Admin. They can restore it, or register a newer commit instead.")
             : target.Id.Value;
     }
 
-    public async Task<Guid?> RegisterUnlessRetiredAsync(AuthorizedScope scope, string provider, string repositoryId, string targetBranch, string baseCommitSha, CancellationToken ct = default)
+    public async Task<Guid?> RegisterUnlessRetiredAsync(AuthorizedScope scope, PrincipalId proposedBy, string provider, string repositoryId, string targetBranch, string baseCommitSha, CancellationToken ct = default)
     {
-        var target = await FindOrRegisterAsync(scope, provider, repositoryId, targetBranch, baseCommitSha, ct);
+        var target = await FindOrRegisterAsync(scope, proposedBy, provider, repositoryId, targetBranch, baseCommitSha, ct);
         return target.IsRetired ? null : target.Id.Value;
     }
 
-    private async Task<CodebaseTarget> FindOrRegisterAsync(AuthorizedScope scope, string provider, string repositoryId, string targetBranch, string baseCommitSha, CancellationToken ct)
+    private async Task<CodebaseTarget> FindOrRegisterAsync(AuthorizedScope scope, PrincipalId addedBy, string provider, string repositoryId, string targetBranch, string baseCommitSha, CancellationToken ct)
     {
         // Validate reference shape through the provider adapter when the registered provider matches;
         // always persist only identifiers/SHAs, never source content.
@@ -1128,9 +1135,12 @@ public sealed class CoordinationService :
             resolvedBranch,
             resolvedSha);
 
+        if (await _rules.ForPointerOfAsync(scope.TenantId, scope.ProjectId, addedBy, ct) is { } mode)
+            target.AddedBy(addedBy, mode);
+
         // The first pointer of a repository is its primary one. Later ones wait until an Owner or Admin chooses them.
         var known = await _repository.ListCodebaseTargetsByProjectAsync(scope.TenantId, scope.ProjectId, ct);
-        if (!known.Any(other => other.IsPrimary && other.IsSameRepositoryAs(resolvedProvider, resolvedRepo)))
+        if (!target.IsProposed && !known.Any(other => other.IsPrimary && other.IsSameRepositoryAs(resolvedProvider, resolvedRepo)))
             target.MakePrimary();
 
         await _repository.AddCodebaseTargetAsync(target, ct);
@@ -1140,7 +1150,7 @@ public sealed class CoordinationService :
 
     public async Task<IReadOnlyList<CodebaseTargetView>> ListAsync(AuthorizedScope scope, CancellationToken ct = default)
     {
-        return (await ListWithRetiredAsync(scope, ct)).Where(target => target.State != nameof(CodebaseTargetState.Retired)).ToArray();
+        return (await ListWithRetiredAsync(scope, ct)).Where(target => target.State == nameof(CodebaseTargetState.Accepted)).ToArray();
     }
 
     public async Task<IReadOnlyList<CodebaseTargetView>> ListWithRetiredAsync(AuthorizedScope scope, CancellationToken ct = default)

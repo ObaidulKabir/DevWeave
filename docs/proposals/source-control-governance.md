@@ -1,6 +1,6 @@
 # Proposal: owner-chosen control over how agents use GitHub
 
-Status: proposal, decisions open · Date: 2026-12-10  
+Status: phases 2 and 3 accepted 2026-12-11 (ADR-003), some decisions open · Date: 2026-12-10  
 Serves: R1-D integration queue and backlog B3 (phases 1–3). Phase 4 is R2.  
 Approval: recorded as [ADR-003](../architecture/ADR-003-source-control-governance.md). It changes approval authority,
 so it needs Product Owner and Architecture approval before phases 2–4 (DEVW-ARCH-001 §4.1).
@@ -330,7 +330,9 @@ Each phase's pull request names what it serves, as `docs/version-policy.md` requ
    closes two policy gaps.
 2. **Watch** (R1-D, B3, after ADR-003 is approved):
    - Add the policy model and the Agent controls section.
-   - Watch for A, C, D and I, Watch for B (by lease state only), and On for E.
+   - Watch for A, C and I, Watch for B (by lease state only), and On for E.
+   - Watch for D moves to phase 3. A push event does not say whether a branch contains a commit. Only GitHub can be
+     asked, and DevWeave has no access of its own to ask with before the GitHub App.
    - This needs push events, which `feat/github-events` currently tells owners to untick.
    - Enforce for I: proposed pointers wait for the owner.
 3. **Enforce through GitHub** (R1-D, B3):

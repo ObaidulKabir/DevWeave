@@ -31,6 +31,7 @@ internal sealed class UnitOfWork : IUnitOfWork, ITransactionRunner, IConflictRec
                 or "IX_milestone_transitions_TenantId_ProjectId_MilestoneId_Version"
                 or "IX_artifacts_TenantId_ProjectId_Key_Version"
                 or "IX_codebase_targets_primary"
+                or "IX_source_control_policies_TenantId_ProjectId_Version"
         })
         {
             throw new ConflictException("The resource changed since it was read. Reload and retry with the current version.");

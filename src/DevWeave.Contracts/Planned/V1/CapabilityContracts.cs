@@ -65,7 +65,9 @@ public sealed record CodebaseTargetView(
     DateTimeOffset CreatedAt,
     string State = "Accepted",
     bool IsPrimary = false,
-    DateTimeOffset? RetiredAt = null);
+    DateTimeOffset? RetiredAt = null,
+    Guid? AddedByAgent = null,
+    bool NeedsLook = false);
 public sealed record CampaignDraft(Guid BaselineId, IReadOnlyList<Guid> CodebaseTargetIds,
     string Objective, string ExecutionMode, string IdempotencyKey);
 public sealed record RuntimeRegistration(Guid AgentPrincipalId, string RuntimeClass,

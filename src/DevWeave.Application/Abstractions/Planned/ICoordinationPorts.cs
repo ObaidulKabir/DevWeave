@@ -1,3 +1,4 @@
+using DevWeave.Domain.Identity;
 using DevWeave.Application.Planning;
 using DevWeave.Contracts.Planned.V1;
 using DevWeave.Domain.Coordination;
@@ -48,8 +49,9 @@ public interface ICodebaseRegistry
         string targetBranch, string baseCommitSha, CancellationToken ct = default);
     /// <summary>
     /// Registers a pointer unless an Owner or Admin retired the very same one. That one stays retired, and the answer is null.
+    /// When an agent proposed it, the project's rule for pointers of agents holds, also when a person approved the plan it was in.
     /// </summary>
-    Task<Guid?> RegisterUnlessRetiredAsync(AuthorizedScope scope, string provider, string repositoryId,
+    Task<Guid?> RegisterUnlessRetiredAsync(AuthorizedScope scope, PrincipalId proposedBy, string provider, string repositoryId,
         string targetBranch, string baseCommitSha, CancellationToken ct = default);
     /// <summary>The pointers a campaign can start from, the primary one of each repository first.</summary>
     Task<IReadOnlyList<CodebaseTargetView>> ListAsync(AuthorizedScope scope, CancellationToken ct = default);

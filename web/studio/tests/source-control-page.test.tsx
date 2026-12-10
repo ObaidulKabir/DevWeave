@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/lib/api';
 import { gitHubCommit, gitHubRepository, groupPointers, nextStage, webAddress, workRows } from '../src/lib/sourceControl';
-import type { ChangeSet, CodebaseTarget, IntegrationQueueItem, PullRequest, WorkItem, WorkPackageStatus } from '../src/lib/types';
+import type { ChangeSet, CodebaseTarget, IntegrationQueueItem, PullRequest, SourceControlRules, WorkItem, WorkPackageStatus } from '../src/lib/types';
 import { SourceControlPage } from '../src/pages/SourceControlPage';
 
 const apiFetch = vi.hoisted(() => vi.fn());
@@ -29,6 +29,12 @@ const pull = (over: Partial<PullRequest> = {}): PullRequest => ({
 const workPackage = (over: Partial<WorkPackageStatus> = {}) => ({
   id: 'w1', campaignId: 'k1', key: 'checkout', objective: 'Build checkout', status: 'Available', workItemIds: [], latestWorkthrough: null, ...over,
 }) as unknown as WorkPackageStatus;
+const rules = (over: Partial<SourceControlRules> = {}): SourceControlRules => ({
+  version: 0, history: [], controls: [
+    { control: 'AgentPointers', name: 'Agents add repositories', says: 'An agent can add a repository.', mode: 'Off', modes: ['Off', 'Watch', 'Enforce'], needs: null },
+    { control: 'MergeCheck', name: 'Merge only with DevWeave’s check', says: 'GitHub merges only then.', mode: 'Off', modes: ['Off'], needs: 'Needs the DevWeave GitHub App.' },
+  ], ...over,
+});
 const workItem = (over: Partial<WorkItem> = {}) => ({ id: 'i1', key: 'W-1', title: 'Place an order', pullRequests: [], ...over }) as unknown as WorkItem;
 
 afterEach(() => {
@@ -102,6 +108,7 @@ describe('the Source control page', () => {
       '/tenants/t1/integrations?projectId=p1': [{ id: 'n1', provider: 'github', scope: 'project:01c081ad-c101-464d-b59c-91e26cf1d793/repo:acme/shop', credentialReference: null, status: 'Connected', allowedMetadataFields: ['pull_request.number'] }],
       [`${PROJECT}/repositories`]: [{ id: 'g1', repository: 'acme/shop', path: '/x', connectedAt: '2026-12-07T10:00:00Z', lastHeardAt: '2026-12-10T10:00:00Z' }],
       [`${PROJECT}/work-items`]: [],
+      [`${PROJECT}/source-control/policy`]: rules(),
     };
     apiFetch.mockImplementation((path: string, init?: RequestInit) => {
       if (init?.method === 'POST') return Promise.resolve({ id: 'done' });
@@ -109,7 +116,7 @@ describe('the Source control page', () => {
     });
   });
 
-  it('brings everything together in five parts', async () => {
+  it('brings everything together in six parts', async () => {
     open();
     const repositories = within(await section('Repositories'));
     expect(repositories.getByRole('link', { name: 'acme/shop' }).getAttribute('href')).toBe('https://github.com/acme/shop');
@@ -133,7 +140,7 @@ describe('the Source control page', () => {
     expect(record.getByText(/so it is not shown/)).toBeTruthy();
 
     const parts = within(screen.getByRole('navigation', { name: 'On this page' })).getAllByRole('link');
-    expect(parts.map((link) => link.getAttribute('href'))).toEqual(['repositories', 'pins', 'work', 'integration', 'setup'].map((id) => `/source-control#${id}`));
+    expect(parts.map((link) => link.getAttribute('href'))).toEqual(['repositories', 'pins', 'work', 'integration', 'controls', 'setup'].map((id) => `/source-control#${id}`));
     parts.forEach((link) => expect(document.getElementById(link.getAttribute('href')!.split('#')[1])).toBeTruthy());
   });
 
@@ -160,6 +167,50 @@ describe('the Source control page', () => {
       [`${PROJECT}/coordination/codebase-targets/c3/restore`, undefined],
       [`${PROJECT}/coordination/codebase-targets`, { provider: 'github', repositoryId: 'acme/admin', targetBranch: 'main', baseCommitSha: NEW }],
     ]);
+  });
+
+  it('shows what an agent added, and lets a person accept or decline it', async () => {
+    answers[`${PROJECT}/coordination/codebase-targets?includeRetired=true`] = [pointer({ needsLook: true, addedByAgent: 'a1' }), pointer({ id: 'c2', baseCommitSha: NEW, isPrimary: false, state: 'Proposed', addedByAgent: 'a1' })];
+    open();
+    const repositories = within(await section('Repositories'));
+    const waiting = within(repositories.getByRole('list', { name: 'Waiting for you' }));
+    expect(waiting.getByText(/No campaign can start from it until/)).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: 'On this page' })).getByRole('link', { name: /^Repositories/ }).textContent).toContain('1 waiting for a person');
+    await press(() => waiting.getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    await press(() => repositories.getByRole('button', { name: 'Decline' }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    await press(() => repositories.getByRole('button', { name: 'It is right' }));
+    await waitFor(() => expect(posts().map(([path]) => path)).toEqual(['c2/accept', 'c2/retire', 'c1/accept'].map((rest) => `${PROJECT}/coordination/codebase-targets/${rest}`)));
+  });
+
+  it('changes a rule only with a reason, and shows who changed it before', async () => {
+    const after = rules({ version: 1, history: [{ version: 1, modes: { AgentPointers: 'Enforce' }, changedBy: 'me', changedAt: '2026-12-11T10:00:00Z', reason: 'We choose.' }] });
+    after.controls[0].mode = 'Enforce';
+    const usual = apiFetch.getMockImplementation()!;
+    const puts: unknown[] = [];
+    apiFetch.mockImplementation((path: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return usual(path, init);
+      puts.push([path, JSON.parse(String(init.body))]);
+      return puts.length === 1 ? Promise.reject(new ApiError(409, '', path, JSON.stringify({ error: 'Somebody else changed the rules in the meantime.' }))) : Promise.resolve(after);
+    });
+    open();
+    const controls = within(await section('Agent controls'));
+    const mode = await controls.findByLabelText('Agents add repositories') as HTMLSelectElement;
+    expect(controls.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(controls.getByText('1 more to come')).toBeTruthy();
+    expect(controls.getByText(/Needs the DevWeave GitHub App/)).toBeTruthy();
+
+    fireEvent.change(mode, { target: { value: 'Enforce' } });
+    expect((controls.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(controls.getByLabelText('Why do you change this?'), { target: { value: ' We choose. ' } });
+    await press(() => controls.getByRole('button', { name: 'Save' }));
+    expect((await controls.findByRole('alert')).textContent).toBe('Somebody else changed the rules in the meantime.');
+    await press(() => controls.getByRole('button', { name: 'Save' }));
+    expect(await controls.findByText('Version 1')).toBeTruthy();
+    expect(controls.getByText('Agents add repositories: Enforce')).toBeTruthy();
+    expect(controls.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(puts[1]).toEqual([`${PROJECT}/source-control/policy`, { expectedVersion: 0, modes: { AgentPointers: 'Enforce' }, reason: 'We choose.' }]);
   });
 
   it('records a step with a note, and asks before a decision that cannot be undone', async () => {

@@ -21,6 +21,7 @@ using DevWeave.Domain.Projects;
 using DevWeave.Domain.Relations;
 using DevWeave.Domain.Schema;
 using DevWeave.Domain.Schema.Templates;
+using DevWeave.Domain.SourceControl;
 using Microsoft.Extensions.Logging;
 
 namespace DevWeave.Mcp.Protocol;
@@ -44,6 +45,7 @@ public sealed class McpServer
     private readonly PlanImportService _planImport;
     private readonly ImplementationBundles _bundles;
     private readonly PullRequestReader _pullRequests;
+    private readonly SourceControlRules _sourceControlRules;
     private readonly ListWorkItems _listWorkItems;
     private readonly TransitionWorkItem _transitionWorkItem;
     private readonly ClaimNextReadyWorkItem _claimNextReadyWorkItem;
@@ -74,6 +76,7 @@ public sealed class McpServer
         PlanImportService planImport,
         ImplementationBundles bundles,
         PullRequestReader pullRequests,
+        SourceControlRules sourceControlRules,
         ListWorkItems listWorkItems,
         TransitionWorkItem transitionWorkItem,
         ClaimNextReadyWorkItem claimNextReadyWorkItem,
@@ -100,6 +103,7 @@ public sealed class McpServer
         _planImport = planImport;
         _bundles = bundles;
         _pullRequests = pullRequests;
+        _sourceControlRules = sourceControlRules;
         _listWorkItems = listWorkItems;
         _transitionWorkItem = transitionWorkItem;
         _claimNextReadyWorkItem = claimNextReadyWorkItem;
@@ -256,6 +260,7 @@ public sealed class McpServer
             "instead of starting over. Say in your report what you built and how you checked it, because that is what the person reads. " +
             "If the bundle has a pullRequestRule, follow it: the project listens to GitHub, and the person sees the tests of a pull request " +
             "only if it names the work. The answer to your report says which tests failed there. " +
+            "Projects can set rules for how agents use GitHub: read get_source_control_rules and follow what rules says. " +
             "C6 code — one execution agent, one live lease, one disjoint resourceScope, commit in git, never paste source here; " +
             "C7 test and C8 quality — run locally, claim in report_workthrough or report_work_item; you cannot verify or approve, " +
             "and neither can the person who built the work; " +
@@ -608,7 +613,9 @@ public sealed class McpServer
             ["idempotencyKey", "knowledge", "outline"]),
         NamedTool("list_codebase_targets", "List registered git repository pointers for this project (provider, repositoryId, branch, SHA, canonical ref, browse URL). isPrimary marks the one to start from when a repository has several. Pointers an Owner or Admin retired are left out. References only — DevWeave never stores clones or source. Planning and execution agents may call this.",
             new { }, Array.Empty<string>()),
-        NamedTool("register_codebase_target", "Record a git repository identity as a references-only codebase target. Accepts owner/name or a clean GitHub remote URL, plus branch and commit SHA. Never send clones, blobs, diffs, or source. Does not start a campaign. Idempotent for the same provider/repo/branch/SHA. The first pointer of a repository is its primary one; later ones wait until an Owner or Admin chooses them. A pointer they retired is refused: do not register it again. Requires WriteKnowledge.",
+        NamedTool("get_source_control_rules", "Read what this project's people ask of agents on GitHub: every control with its mode (Off, Watch or Enforce), and in rules what that means for you, one sentence each. No rules means nothing beyond the agent guide is asked. Read it before you register a repository. Only people change the rules",
+            new { }, Array.Empty<string>()),
+        NamedTool("register_codebase_target", "Record a git repository identity as a references-only codebase target. Accepts owner/name or a clean GitHub remote URL, plus branch and commit SHA. Never send clones, blobs, diffs, or source. Does not start a campaign. Idempotent for the same provider/repo/branch/SHA. The first pointer of a repository is its primary one; later ones wait until an Owner or Admin chooses them. A pointer they retired is refused: do not register it again. If the project accepts agents' pointers itself, the answer has state Proposed and a note: it waits for an Owner or Admin. Requires WriteKnowledge.",
             new
             {
                 provider = StringProp("Git host, for example github."),
@@ -778,6 +785,7 @@ public sealed class McpServer
             "answer_knowledge_question" => await AnswerKnowledgeQuestionFromArgsAsync(scope, args, ct),
             "propose_initial_plan" => await ProposeInitialPlanFromArgsAsync(scope, args, ct),
             "list_codebase_targets" => await ListCodebaseTargetsFromArgsAsync(scope, ct),
+            "get_source_control_rules" => await DescribeSourceControlRulesAsync(scope, ct),
             "register_codebase_target" => await RegisterCodebaseFromArgsAsync(scope, args, ct),
             "list_schemas" => await ListSchemasAsync(ct),
             "get_template" => KnowledgeTemplateView.Project(KnowledgeTemplateView.Require(RequireString(args, "typeId"))),
@@ -1013,9 +1021,40 @@ public sealed class McpServer
             args.GetProperty("targetBranch").GetString()!,
             args.GetProperty("baseCommitSha").GetString()!,
             ct);
-        var listed = await _codebases.ListAsync(scope, ct);
-        var target = listed.First(t => t.Id == id);
-        return target;
+        var target = (await _codebases.ListWithRetiredAsync(scope, ct)).First(t => t.Id == id);
+        return new
+        {
+            target.Id,
+            target.Provider,
+            target.RepositoryId,
+            target.TargetBranch,
+            target.BaseCommitSha,
+            target.CanonicalRef,
+            target.BrowseUrl,
+            target.CreatedAt,
+            target.State,
+            target.IsPrimary,
+            note = target.State == nameof(CodebaseTargetState.Proposed)
+                ? "It waits until an Owner or Admin accepts it on Source control. No campaign can start from it before that. Do not register it again: ask them to look."
+                : null,
+        };
+    }
+
+    private async Task<object> DescribeSourceControlRulesAsync(AuthorizedScope scope, CancellationToken ct)
+    {
+        var policy = await _sourceControlRules.CurrentAsync(scope.TenantId, scope.ProjectId!, ct);
+        return new
+        {
+            version = policy?.Version ?? 0,
+            changedAt = policy?.ChangedAt,
+            rules = AgentControls.ForAgents(policy),
+            controls = AgentControls.All.Select(info => new
+            {
+                control = info.Control.ToString(),
+                name = info.Name,
+                mode = (policy?.ModeOf(info.Control) ?? ControlMode.Off).ToString(),
+            }),
+        };
     }
 
     private async Task<object> ProposeBundleFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)

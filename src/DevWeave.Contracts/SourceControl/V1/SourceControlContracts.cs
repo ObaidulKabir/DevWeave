@@ -1,5 +1,26 @@
 namespace DevWeave.Contracts.SourceControl.V1;
 
+/// <summary>
+/// A project's rules for how agents use GitHub. Version is 0 when nobody ever set one; then every control is Off and the rest is
+/// null.
+/// </summary>
+public sealed record SourceControlRulesResponse(int Version, IReadOnlyList<AgentControlResponse> Controls,
+    IReadOnlyList<SourceControlRulesVersionResponse> History);
+
+/// <summary>
+/// One control. Modes lists what it can be set to today: Off, Watch or Enforce. Needs says what is missing for the others.
+/// </summary>
+public sealed record AgentControlResponse(string Control, string Name, string Says, string Mode, IReadOnlyList<string> Modes, string? Needs);
+
+/// <summary>An earlier or the present version, the newest first. Modes lists the controls that were not Off.</summary>
+public sealed record SourceControlRulesVersionResponse(int Version, IReadOnlyDictionary<string, string> Modes, Guid ChangedBy,
+    DateTimeOffset ChangedAt, string Reason);
+
+/// <summary>
+/// Changes the named controls and leaves the others. ExpectedVersion is the version the person was looking at, 0 for none.
+/// </summary>
+public sealed record ChangeSourceControlRulesRequest(int ExpectedVersion, IReadOnlyDictionary<string, string> Modes, string Reason);
+
 /// <summary>The repository as owner/name, or its address on github.com.</summary>
 public sealed record ConnectRepositoryRequest(string Repository);
 

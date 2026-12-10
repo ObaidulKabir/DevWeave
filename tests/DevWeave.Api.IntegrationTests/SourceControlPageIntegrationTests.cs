@@ -291,6 +291,117 @@ public sealed class SourceControlPageIntegrationTests : IClassFixture<IdentityTe
     }
 
     [Fact]
+    public async Task Owners_and_admins_set_the_rules_for_agents_and_every_version_stays_readable()
+    {
+        var seed = await SeedAsync();
+        var elsewhere = await SeedAsync();
+        using var owner = Person(seed, seed.ProjectOwner);
+        using var member = Person(seed, seed.Member);
+        using var stranger = Person(elsewhere, elsewhere.WorkspaceOwner);
+        using var agent = Agent(seed);
+
+        // Nobody set anything, so everything is off, and only what is built is offered.
+        var none = await RulesAsync(member, seed);
+        Assert.Equal(0, none.Version);
+        Assert.Equal(9, none.Controls.Count);
+        Assert.All(none.Controls, control => Assert.Equal("Off", control.Mode));
+        Assert.Equal(["Off", "Watch", "Enforce"], none.Controls.Single(control => control.Control == "AgentPointers").Modes);
+        Assert.All(none.Controls.Where(control => control.Modes.Count == 1), control => Assert.False(string.IsNullOrEmpty(control.Needs)));
+
+        Assert.Equal(HttpStatusCode.NotFound, (await SetAsync(member, seed, 0, "AgentPointers", "Watch")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await SetAsync(stranger, seed, 0, "AgentPointers", "Watch")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SetAsync(agent, seed, 0, "AgentPointers", "Watch")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"{seed.Route}/source-control/policy")).StatusCode);
+
+        using (var set = await SetAsync(owner, seed, 0, "AgentPointers", "Watch", "We want to see what agents add."))
+            Assert.Equal(HttpStatusCode.OK, set.StatusCode);
+        // Somebody who still looks at the version before does not overwrite this one.
+        using (var late = await SetAsync(owner, seed, 0, "AgentPointers", "Enforce"))
+            Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+        foreach (var (control, mode, reason) in new[]
+                 {
+                     ("AgentPointers", "Watch", "No change."), ("AgentPointers", "Enforce", " "), ("AgentPointers", "Enforce", "password=hunter2"),
+                     ("AgentPointers", "2", "A number."), ("Everything", "Watch", "No such control."), ("MergeCheck", "Enforce", "Not built."), ("PushAccess", "Watch", "Not built."),
+                 })
+        {
+            using var refused = await SetAsync(owner, seed, 1, control, mode, reason);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
+        using (var set = await SetAsync(owner, seed, 1, "AgentPointers", "Off", "Too much to look at."))
+            Assert.Equal(HttpStatusCode.OK, set.StatusCode);
+
+        var now = await RulesAsync(member, seed);
+        Assert.Equal([(2, "Too much to look at."), (1, "We want to see what agents add.")], now.History.Select(version => (version.Version, version.Reason)));
+        Assert.Empty(now.History[0].Modes);
+        Assert.Equal("Watch", now.History[1].Modes["AgentPointers"]);
+        Assert.Equal(seed.ProjectOwner.Id.Value, now.History[1].ChangedBy);
+        Assert.Equal(0, (await RulesAsync(stranger, elsewhere)).Version);
+        await InDatabaseAsync(async db => Assert.Equal(2, await db.AuditLogs.CountAsync(row => row.TenantId == seed.Tenant.Id && row.Action == "project.source_control_rules.changed")));
+    }
+
+    [Fact]
+    public async Task What_an_agent_adds_is_marked_or_waits_as_the_project_chose()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.ProjectOwner);
+        using var member = Person(seed, seed.Member);
+        using var agent = Agent(seed);
+        async Task<JsonElement> AddAsync(string sha, string repository = "acme/shop") => McpJson.Payload(await ToolAsync(agent, seed, "register_codebase_target",
+            new { provider = "github", repositoryId = repository, targetBranch = "main", baseCommitSha = sha }));
+        async Task<JsonElement> ToldAsync() => McpJson.Payload(await ToolAsync(agent, seed, "get_source_control_rules", new { }));
+
+        // Off: at once, and the first one is primary, as always.
+        Assert.Equal("Accepted", (await AddAsync(First, "acme/admin")).GetProperty("state").GetString());
+        Assert.Empty((await ToldAsync()).GetProperty("rules").EnumerateArray());
+        Assert.False(Assert.Single(await PointersAsync(owner, seed)).NeedsLook);
+
+        // Watch: at once as well, with a mark until somebody says it is fine.
+        (await SetAsync(owner, seed, 0, "AgentPointers", "Watch")).EnsureSuccessStatusCode();
+        var marked = (await AddAsync(Second, "acme/admin")).GetProperty("id").GetGuid();
+        var shown = (await PointersAsync(owner, seed)).Single(pointer => pointer.Id == marked);
+        Assert.Equal((true, seed.Agent.Id.Value), (shown.NeedsLook, shown.AddedByAgent));
+        Assert.False((await ChangeAsync(owner, seed, marked, "accept")).NeedsLook);
+
+        // Enforce: it waits. No campaign starts from it, agents are not shown it, and it is primary only once it is accepted.
+        (await SetAsync(owner, seed, 1, "AgentPointers", "Enforce")).EnsureSuccessStatusCode();
+        Assert.Contains("waits until an Owner or Admin accepts it", Assert.Single((await ToldAsync()).GetProperty("rules").EnumerateArray()).GetString());
+        var added = await AddAsync(First);
+        Assert.Equal("Proposed", added.GetProperty("state").GetString());
+        Assert.Contains("waits until an Owner or Admin", added.GetProperty("note").GetString());
+        var id = added.GetProperty("id").GetGuid();
+        Assert.Equal(id, (await AddAsync(First)).GetProperty("id").GetGuid());
+        Assert.DoesNotContain(await PointersAsync(owner, seed), pointer => pointer.Id == id);
+        Assert.False((await PointersAsync(owner, seed, withRetired: true)).Single(pointer => pointer.Id == id).IsPrimary);
+        var baseline = PlanBaseline.Lock(seed.Tenant.Id, seed.Project.Id, "Sell cakes", [Guid.NewGuid()], [], [], 1);
+        await InDatabaseAsync(async db => { db.Add(baseline); await db.SaveChangesAsync(); });
+        using (var refused = await owner.PostAsJsonAsync($"{seed.Coordination}/campaigns", new CampaignDraft(baseline.Id.Value, [id], "Build the shop", "Mediated", Guid.NewGuid().ToString()), Json))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            Assert.Contains("waits until an Owner or Admin accepts it", await refused.Content.ReadAsStringAsync());
+        }
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsync($"{seed.Coordination}/codebase-targets/{id}/primary", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await member.PostAsync($"{seed.Coordination}/codebase-targets/{id}/accept", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await agent.PostAsync($"{seed.Coordination}/codebase-targets/{id}/accept", null)).StatusCode);
+        var accepted = await ChangeAsync(owner, seed, id, "accept");
+        Assert.Equal(("Accepted", true), (accepted.State, accepted.IsPrimary));
+        using (var started = await owner.PostAsJsonAsync($"{seed.Coordination}/campaigns", new CampaignDraft(baseline.Id.Value, [id], "Build the shop", "Mediated", Guid.NewGuid().ToString()), Json))
+            Assert.Equal(HttpStatusCode.Created, started.StatusCode);
+
+        // Declining retires it, and then the agent is told no. The rule is not about people.
+        var declined = (await AddAsync(Second)).GetProperty("id").GetGuid();
+        Assert.Equal("Retired", (await ChangeAsync(owner, seed, declined, "retire")).State);
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsync($"{seed.Coordination}/codebase-targets/{declined}/accept", null)).StatusCode);
+        var byHand = await RegisterAsync(owner, seed, First, "acme/blog");
+        Assert.Equal((null, false), ((await PointersAsync(owner, seed)).Single(pointer => pointer.Id == byHand).AddedByAgent, (await PointersAsync(owner, seed)).Single(pointer => pointer.Id == byHand).NeedsLook));
+    }
+
+    private static async Task<SourceControlRulesResponse> RulesAsync(HttpClient client, Seed seed) =>
+        (await client.GetFromJsonAsync<SourceControlRulesResponse>($"{seed.Route}/source-control/policy", Json))!;
+
+    private static Task<HttpResponseMessage> SetAsync(HttpClient client, Seed seed, int version, string control, string mode, string reason = "Because we agreed on it.") =>
+        client.PutAsJsonAsync($"{seed.Route}/source-control/policy", new ChangeSourceControlRulesRequest(version, new Dictionary<string, string> { [control] = mode }, reason), Json);
+
+    [Fact]
     public async Task References_are_for_the_project_and_the_registry_is_for_workspace_admins_who_never_see_a_typed_credential()
     {
         var seed = await SeedAsync();

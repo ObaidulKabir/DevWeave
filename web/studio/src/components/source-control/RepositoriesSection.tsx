@@ -13,13 +13,14 @@ import { CommitLink } from './CommitLink';
 /** A project can also refer to a database or a service. Those have nothing to do with source control. */
 const CODE_REFERENCES: Record<string, string> = { Repository: 'Repository', Commit: 'Commit', PullRequest: 'Pull request', Pipeline: 'Pipeline', TestRun: 'Test run', Release: 'Release' };
 
-export function RepositoriesSection({ pointers, campaigns, references, integrations, base, onChanged, onConnections }: {
+export function RepositoriesSection({ pointers, campaigns, references, integrations, base, nameOf, onChanged, onConnections }: {
   /** Null when they could not be read. */
   pointers: CodebaseTarget[] | null;
   campaigns: Campaign[];
   references: ProjectReference[];
   integrations: IntegrationEntry[];
   base: string;
+  nameOf: (id?: string | null) => string;
   onChanged: () => Promise<void>;
   onConnections: (repositories: ConnectedRepository[]) => void;
 }) {
@@ -28,7 +29,7 @@ export function RepositoriesSection({ pointers, campaigns, references, integrati
   const groups = groupPointers(pointers ?? []);
   const codeReferences = references.filter((entry) => entry.type in CODE_REFERENCES);
 
-  async function change(id: string, action: 'retire' | 'restore' | 'primary') {
+  async function change(id: string, action: 'accept' | 'retire' | 'restore' | 'primary') {
     await act(id, () => apiFetch(`${base}/coordination/codebase-targets/${id}/${action}`, { method: 'POST' }));
     await onChanged();
   }
@@ -58,6 +59,23 @@ export function RepositoriesSection({ pointers, campaigns, references, integrati
                   <h3 className="break-words text-sm font-semibold">
                     {address ? <a className="text-[var(--signal)] hover:underline" href={address} target="_blank" rel="noreferrer">{group.repositoryId}</a> : `${group.provider}: ${group.repositoryId}`}
                   </h3>
+                  {group.waiting.length > 0 ? (
+                    <ul className="mt-2 space-y-2" aria-label="Waiting for you">
+                      {group.waiting.map((pointer) => (
+                        <li key={pointer.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm">
+                          <div className="min-w-0">
+                            <p className="break-words">{where(pointer)}</p>
+                            <p className="mt-0.5 text-xs">{nameOf(pointer.addedByAgent)} added this {formatWhen(pointer.createdAt)}. No campaign can start from it until an Owner or Admin accepts it.</p>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" className="btn btn-primary" disabled={!live || busy} onClick={() => void change(pointer.id, 'accept')}>Accept</button>
+                            <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'retire')}>Decline</button>
+                          </div>
+                          {refused(pointer.id)}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                   <ul className="mt-2 space-y-2">
                     {group.pointers.map((pointer) => (
                       <li key={pointer.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-[var(--line)] bg-white px-4 py-3 text-sm">
@@ -66,9 +84,13 @@ export function RepositoriesSection({ pointers, campaigns, references, integrati
                             {where(pointer)}
                             {pointer.isPrimary ? <span className="ml-2 rounded-full bg-teal-50 px-2 py-0.5 text-xs font-semibold text-[var(--signal)]">Primary</span> : null}
                           </p>
-                          <p className="mt-0.5 text-xs text-[var(--muted)]">Added {formatWhen(pointer.createdAt)}{usedBy(pointer.id)}</p>
+                          <p className="mt-0.5 text-xs text-[var(--muted)]">Added {formatWhen(pointer.createdAt)}{pointer.addedByAgent ? ` by ${nameOf(pointer.addedByAgent)}` : ''}{usedBy(pointer.id)}</p>
+                          {pointer.needsLook ? <p className="mt-0.5 text-xs font-semibold text-amber-800">An agent added this. Is it the right one?</p> : null}
                         </div>
                         <div className="flex flex-wrap gap-2">
+                          {pointer.needsLook ? (
+                            <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'accept')}>It is right</button>
+                          ) : null}
                           {pointer.isPrimary ? null : (
                             <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'primary')}>Make primary</button>
                           )}
@@ -78,9 +100,9 @@ export function RepositoriesSection({ pointers, campaigns, references, integrati
                       </li>
                     ))}
                   </ul>
-                  {group.pointers.length === 0 ? <p className="mt-1 text-sm text-[var(--muted)]">Everything here is retired, so no campaign can start from this repository.</p> : null}
+                  {group.pointers.length === 0 && group.waiting.length === 0 ? <p className="mt-1 text-sm text-[var(--muted)]">Everything here is retired, so no campaign can start from this repository.</p> : null}
                   {group.retired.length > 0 ? (
-                    <details className="mt-2 text-sm text-[var(--muted)]" open={group.pointers.length === 0}>
+                    <details className="mt-2 text-sm text-[var(--muted)]" open={group.pointers.length === 0 && group.waiting.length === 0}>
                       <summary className="cursor-pointer">{group.retired.length} retired</summary>
                       <ul className="mt-2 space-y-2">
                         {group.retired.map((pointer) => (

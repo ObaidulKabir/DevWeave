@@ -12,7 +12,7 @@ export function SetupSection({ pointers, connections, workItems }: {
   connections: ConnectedRepository[] | null;
   workItems: WorkItem[];
 }) {
-  const hasRepository = (pointers ?? []).some((pointer) => pointer.state !== 'Retired');
+  const hasRepository = (pointers ?? []).some((pointer) => (pointer.state ?? 'Accepted') === 'Accepted');
   const connected = connections ?? [];
   const heard = connected.filter((entry) => entry.lastHeardAt);
   const link = (hash: string, text: string) => <Link className="font-semibold text-[var(--signal)] hover:underline" to={`/source-control#${hash}`}>{text}</Link>;

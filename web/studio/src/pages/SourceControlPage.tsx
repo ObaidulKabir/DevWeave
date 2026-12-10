@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { ControlsSection } from '../components/source-control/ControlsSection';
 import { IntegrationSection } from '../components/source-control/IntegrationSection';
 import { PinsSection } from '../components/source-control/PinsSection';
 import { RepositoriesSection } from '../components/source-control/RepositoriesSection';
@@ -76,6 +77,7 @@ export function SourceControlPage() {
     place?.scrollIntoView?.({ block: 'start' });
   }, [there, hash]);
 
+  const proposed = (loaded?.pointers ?? []).filter((pointer) => pointer.state === 'Proposed').length;
   const waiting = (loaded?.queue ?? []).filter((item) => !isDecided(item.status)).length;
 
   return (
@@ -89,8 +91,8 @@ export function SourceControlPage() {
           {SOURCE_CONTROL_SECTIONS.map(([id, label]) => (
             <Link key={id} to={`/source-control#${id}`} className="rounded-full border border-[var(--line)] bg-white px-3 py-1.5 text-sm font-semibold text-[var(--ink-soft)] hover:bg-[var(--mist)]">
               {label}
-              {id === 'integration' && waiting > 0 ? (
-                <span className="ml-2 rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold leading-none text-white">{waiting}<span className="sr-only"> waiting for a person</span></span>
+              {(id === 'integration' ? waiting : id === 'repositories' ? proposed : 0) > 0 ? (
+                <span className="ml-2 rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold leading-none text-white">{id === 'integration' ? waiting : proposed}<span className="sr-only"> waiting for a person</span></span>
               ) : null}
             </Link>
           ))}
@@ -104,13 +106,14 @@ export function SourceControlPage() {
       ) : (
         <>
           <div id="repositories" className="scroll-mt-4">
-            <RepositoriesSection pointers={loaded.pointers} campaigns={loaded.campaigns ?? []} references={loaded.references} integrations={loaded.integrations} base={base} onChanged={load} onConnections={setConnections} />
+            <RepositoriesSection pointers={loaded.pointers} campaigns={loaded.campaigns ?? []} references={loaded.references} integrations={loaded.integrations} base={base} nameOf={nameOf} onChanged={load} onConnections={setConnections} />
           </div>
           <div id="pins" className="scroll-mt-4"><PinsSection campaigns={loaded.campaigns} /></div>
           <div id="work" className="scroll-mt-4">
             <WorkSection packages={loaded.packages} changeSets={loaded.changeSets} workItems={workItems} connected={connections ? connections.length > 0 : gitHub.connected} nameOf={nameOf} />
           </div>
           <div id="integration" className="scroll-mt-4"><IntegrationSection queue={loaded.queue} base={base} onChanged={load} /></div>
+          <div id="controls" className="scroll-mt-4"><ControlsSection base={base} nameOf={nameOf} /></div>
           <div id="setup" className="scroll-mt-4"><SetupSection pointers={loaded.pointers} connections={connections} workItems={workItems} /></div>
         </>
       )}

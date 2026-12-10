@@ -36,6 +36,17 @@ A branch name and a title are written by people, so they pass the same content p
 
 Either way GitHub gets 200, and DevWeave's answer says what did not pass and why.
 
+## Rules for agents
+
+Under **Source control > Agent controls** an Owner or Admin says how far each control goes: **Off**, **Watch** (DevWeave shows it and never blocks) or **Enforce**. Every project starts with everything off. A change needs a reason, makes a new version and is in the audit log; earlier versions stay readable. Agents read the rules with the tool `get_source_control_rules`.
+
+| Control | Today |
+| --- | --- |
+| Agents add repositories | Off, Watch or Enforce. Watch marks what an agent adds until somebody says it is right. With Enforce it waits until an Owner or Admin accepts it: no campaign starts from it and agents are not shown it. That also holds for repositories in a plan an agent proposed, after the plan is approved. What people add is never held back |
+| The others | Not built yet. Studio says what each one needs |
+
+The API is `GET` and `PUT /tenants/{tenantId}/projects/{projectId}/source-control/policy`.
+
 ## How a pull request finds its work
 
 Its branch name has to contain the key of the work, in capitals or not: `feature/w-12-checkout` names `W-12`. Where the repository lets DevWeave read titles, the title counts too: `W-12: check out` also names `W-12`. One pull request can name several pieces of work. The description does not count, because people mention other work there. A key that is only letters, such as `login`, goes in brackets: `[login] Remember me`. Git allows no brackets in a branch name, so such a key can only be named in a title, and only where titles are read.

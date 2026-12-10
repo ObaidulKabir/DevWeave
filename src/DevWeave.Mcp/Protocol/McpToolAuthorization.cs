@@ -57,6 +57,7 @@ public static class McpToolAuthorization
         ["get_message_delivery"] = [AgentCapability.ExecuteWorkflow],
         ["open_channel"] = [AgentCapability.ExecuteWorkflow],
         ["list_channels"] = [AgentCapability.ExecuteWorkflow],
+        ["get_source_control_rules"] = [AgentCapability.ReadKnowledge, AgentCapability.ExecuteWorkflow],
         ["register_runtime"] = [AgentCapability.ExecuteWorkflow],
         ["heartbeat_lease"] = [AgentCapability.ExecuteWorkflow],
         ["request_assignment"] = [AgentCapability.ExecuteWorkflow],

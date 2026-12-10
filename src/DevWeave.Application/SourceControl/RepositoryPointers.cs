@@ -10,8 +10,8 @@ using DevWeave.Domain.Projects;
 namespace DevWeave.Application.SourceControl;
 
 /// <summary>
-/// What an Owner or Admin does with the repository pointers that agents and people registered: retire one nobody should start from
-/// any more, bring it back, and say which one of a repository is the primary one. Each change is in the audit log. Campaigns keep
+/// What an Owner or Admin does with the repository pointers that agents and people registered: accept one an agent added, or decline
+/// it, which retires it, retire one nobody should start from any more, bring it back, and say which one of a repository is the primary one. Each change is in the audit log. Campaigns keep
 /// the commit they were pinned to, whatever happens here.
 /// </summary>
 public sealed class RepositoryPointers(
@@ -22,6 +22,19 @@ public sealed class RepositoryPointers(
     ITransactionRunner transactions,
     IUnitOfWork unitOfWork)
 {
+    /// <summary>For one that waits, and for one that is only marked because the project watches what agents add.</summary>
+    public Task<CodebaseTargetView> AcceptAsync(TenantId tenantId, ProjectId projectId, PrincipalId actor, CodebaseTargetId id, CancellationToken ct = default) =>
+        ChangeAsync(tenantId, projectId, actor, id, "project.codebase_target.accepted", async (pointer, token) =>
+        {
+            if (pointer.IsRetired)
+                throw new ConflictException("This repository pointer is retired. Restore it instead.");
+            pointer.Accept();
+            // As when a person adds it: the first usable one of a repository is its primary one.
+            var known = await coordination.ListCodebaseTargetsByProjectAsync(tenantId, projectId, token);
+            if (!known.Any(other => other.IsPrimary && other.IsSameRepositoryAs(pointer.Provider, pointer.RepositoryId)))
+                pointer.MakePrimary();
+        }, ct);
+
     public Task<CodebaseTargetView> RetireAsync(TenantId tenantId, ProjectId projectId, PrincipalId actor, CodebaseTargetId id, CancellationToken ct = default) =>
         ChangeAsync(tenantId, projectId, actor, id, "project.codebase_target.retired", (pointer, _) =>
         {
@@ -41,6 +54,8 @@ public sealed class RepositoryPointers(
         {
             if (pointer.IsRetired)
                 throw new ConflictException("This repository pointer is retired. Restore it before you make it the primary one.");
+            if (pointer.IsProposed)
+                throw new ConflictException("Accept this repository pointer before you make it the primary one.");
             foreach (var other in await coordination.ListCodebaseTargetsByProjectAsync(tenantId, projectId, token))
                 if (other.IsPrimary && other.Id != pointer.Id && other.IsSameRepositoryAs(pointer.Provider, pointer.RepositoryId))
                     other.StopBeingPrimary();
@@ -83,5 +98,7 @@ public sealed class RepositoryPointers(
         target.CreatedAt,
         target.State.ToString(),
         target.IsPrimary,
-        target.RetiredAt);
+        target.RetiredAt,
+        target.AddedByAgent?.Value,
+        target.NeedsLook);
 }

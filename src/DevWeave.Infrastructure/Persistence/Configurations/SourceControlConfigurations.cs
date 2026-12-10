@@ -1,8 +1,10 @@
+using System.Text.Json;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Integrations;
 using DevWeave.Domain.Projects;
 using DevWeave.Domain.SourceControl;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
@@ -37,6 +39,37 @@ internal sealed class RepositoryConnectionConfiguration : IEntityTypeConfigurati
             .HasPrincipalKey(project => new { project.Id, project.TenantId })
             .OnDelete(DeleteBehavior.Restrict);
     }
+}
+
+internal sealed class SourceControlPolicyConfiguration : IEntityTypeConfiguration<SourceControlPolicy>
+{
+    public void Configure(EntityTypeBuilder<SourceControlPolicy> builder)
+    {
+        builder.ToTable("source_control_policies");
+        builder.HasKey(policy => policy.Id);
+        builder.Property(policy => policy.Id).ValueGeneratedNever();
+        builder.Property(policy => policy.TenantId).HasConversion(id => id.Value, value => new TenantId(value));
+        builder.Property(policy => policy.ProjectId).HasConversion(id => id.Value, value => new ProjectId(value));
+        builder.Property(policy => policy.ChangedBy).HasConversion(id => id.Value, value => new PrincipalId(value));
+        builder.Property(policy => policy.Reason).HasMaxLength(SourceControlPolicy.MaxReason);
+        // By name, so that a row can be read without this code: {"AgentPointers": "Watch"}.
+        builder.Property(policy => policy.Modes).HasColumnType("jsonb").HasConversion(
+            modes => Write(modes), json => Read(json),
+            new ValueComparer<IReadOnlyDictionary<AgentControl, ControlMode>>(
+                (one, other) => Write(one!) == Write(other!), modes => Write(modes).GetHashCode(StringComparison.Ordinal), modes => Read(Write(modes))));
+        // Two people who change the same version cannot both win.
+        builder.HasIndex(policy => new { policy.TenantId, policy.ProjectId, policy.Version }).IsUnique();
+        builder.HasOne<Project>().WithMany()
+            .HasForeignKey(policy => new { policy.ProjectId, policy.TenantId })
+            .HasPrincipalKey(project => new { project.Id, project.TenantId })
+            .OnDelete(DeleteBehavior.Restrict);
+    }
+
+    private static string Write(IReadOnlyDictionary<AgentControl, ControlMode> modes) =>
+        JsonSerializer.Serialize(modes.OrderBy(entry => entry.Key).ToDictionary(entry => entry.Key.ToString(), entry => entry.Value.ToString()));
+
+    private static IReadOnlyDictionary<AgentControl, ControlMode> Read(string json) =>
+        JsonSerializer.Deserialize<Dictionary<string, string>>(json)!.ToDictionary(entry => Enum.Parse<AgentControl>(entry.Key), entry => Enum.Parse<ControlMode>(entry.Value));
 }
 
 internal sealed class PullRequestConfiguration : IEntityTypeConfiguration<PullRequest>

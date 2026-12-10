@@ -1,6 +1,7 @@
 # ADR-003: Owner-chosen control over how agents use GitHub
 
-Status: Proposed  
+Status: Accepted for phases 2 and 3 on 2026-12-11, by the project owner as Product Owner and Architecture. Phase 4
+(push access, R2) is not accepted yet; it waits until R1 is recorded closed.  
 Date: 2026-12-10  
 Deciders: Product Owner and Architecture. DEVW-ARCH-001 §4.1 requires both, because this changes approval authority.  
 Review date: when R1-D is recorded closed, or 2027-03-10, whichever comes first.  

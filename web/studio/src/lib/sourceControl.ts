@@ -6,6 +6,7 @@ export const SOURCE_CONTROL_SECTIONS = [
   ['pins', 'Pinned commits'],
   ['work', 'Work in GitHub'],
   ['integration', 'Integration'],
+  ['controls', 'Agent controls'],
   ['setup', 'Set up'],
 ] as const;
 
@@ -38,6 +39,8 @@ export interface PointerGroup {
   /** The primary one first, then the newest. */
   pointers: CodebaseTarget[];
   retired: CodebaseTarget[];
+  /** What an agent added and an Owner or Admin has to accept first. */
+  waiting: CodebaseTarget[];
 }
 
 /** One entry for each repository, however its name was written. */
@@ -45,14 +48,15 @@ export function groupPointers(pointers: CodebaseTarget[]): PointerGroup[] {
   const groups = new Map<string, PointerGroup>();
   for (const pointer of pointers) {
     const key = `${pointer.provider}:${pointer.repositoryId}`.toLowerCase();
-    const group = groups.get(key) ?? { key, provider: pointer.provider, repositoryId: pointer.repositoryId, pointers: [], retired: [] };
-    (pointer.state === 'Retired' ? group.retired : group.pointers).push(pointer);
+    const group = groups.get(key) ?? { key, provider: pointer.provider, repositoryId: pointer.repositoryId, pointers: [], retired: [], waiting: [] };
+    (pointer.state === 'Retired' ? group.retired : pointer.state === 'Proposed' ? group.waiting : group.pointers).push(pointer);
     groups.set(key, group);
   }
   const newest = (a: CodebaseTarget, b: CodebaseTarget) => b.createdAt.localeCompare(a.createdAt);
   for (const group of groups.values()) {
     group.pointers.sort((a, b) => Number(b.isPrimary ?? false) - Number(a.isPrimary ?? false) || newest(a, b));
     group.retired.sort(newest);
+    group.waiting.sort(newest);
   }
   return [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
 }

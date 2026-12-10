@@ -168,11 +168,32 @@ export interface CodebaseTarget {
   canonicalRef: string;
   browseUrl?: string | null;
   createdAt: string;
-  /** Accepted, or Retired by an Owner or Admin. No campaign starts from a retired one. */
+  /** Accepted, Proposed while it waits for an Owner or Admin, or Retired by one. A campaign only starts from an accepted one. */
   state?: string;
   /** The one to start from when a repository has several. */
   isPrimary?: boolean;
   retiredAt?: string | null;
+  /** The agent that added it, when DevWeave knows one did. */
+  addedByAgent?: string | null;
+  /** The project watches what agents add, and nobody said yet that this one is fine. */
+  needsLook?: boolean;
+}
+
+/** One thing a project can ask of agents. With one mode only, the others are not built yet, and needs says what is missing. */
+export interface AgentControl {
+  control: string;
+  name: string;
+  says: string;
+  mode: string;
+  modes: string[];
+  needs?: string | null;
+}
+
+export interface SourceControlRules {
+  /** 0 when nobody ever set a rule. */
+  version: number;
+  controls: AgentControl[];
+  history: { version: number; modes: Record<string, string>; changedBy: string; changedAt: string; reason: string }[];
 }
 
 /** A commit an agent reported for a work package. DevWeave has not checked it with the git host. */

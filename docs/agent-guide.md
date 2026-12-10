@@ -102,6 +102,9 @@ control plane: decisions, grants, leases, and claims. Humans supervise in Studio
 
 Two products on two machines are two runtimes. They do not share a lease. A retry uses the same
 idempotency key. A move to a new device starts at case C0 and does not heartbeat a lease held on the old device.
+A runtime belongs to the agent that registered it. On the REST coordination routes, a runtime id another
+agent registered is refused with HTTP 403 and `error`, and `POST /coordination/runtimes` registers the
+runtime in your own name (leave `agentPrincipalId` out or send your own id).
 
 ### Writing design: templates, versions, facets and relations
 

@@ -1,15 +1,16 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { apiFetch } from '../lib/api';
 import { relationWords, useRelationPhrases, useRelationTypes, useTemplates } from '../lib/catalogue';
 import { categoryRank, knowledgeKind } from '../lib/knowledgeKind';
+import { gapWidth, planRoutes, routeLines, type Box, type RoutedLine } from '../lib/relationRoutes';
 import { isSpecific, optionKey, optionSentence, relationOptions, type RelationOption } from '../lib/relations';
 import type { KnowledgeItem, Relationship } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
-import { KnowledgeKindMark } from './KnowledgeKindMark';
 
 /**
  * The knowledge relation board: each column is a category and the cards in it are its knowledge items.
  * Click one item, then the other, then the sentence that is true. That writes the relationship immediately.
+ * Each saved relation is a line from the side of one card to the side of the other, coloured by what it says.
  */
 export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => void }) {
   const { tenantId, project, live, busy, run, refresh, knowledge, relationships } = useWorkspace();
@@ -21,9 +22,12 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
   const [showGeneral, setShowGeneral] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
-  const [lines, setLines] = useState<RelationLine[]>([]);
+  const [lines, setLines] = useState<RoutedLine[]>([]);
+  const [hoverItem, setHoverItem] = useState<string | null>(null);
+  const [hoverEdge, setHoverEdge] = useState<string | null>(null);
+  const [hoverGroup, setHoverGroup] = useState<string | null>(null);
+  const [pinnedGroup, setPinnedGroup] = useState<string | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
-  const markerId = useId().replace(/:/g, '');
 
   const active = relationships.filter((edge) => edge.status === 'Active');
   const source = knowledge.find((item) => item.id === sourceId) ?? null;
@@ -51,12 +55,34 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
   const specific = options.filter((option) => isSpecific(option.type));
   const general = options.filter((option) => !isSpecific(option.type));
   const existing = source && target ? between(active, source.id, target.id) : [];
-  const pairKey = existing.map((edge) => edge.id).join('|');
   const linked = active.filter(
     (edge) => knowledge.some((item) => item.id === edge.sourceItemId) && knowledge.some((item) => item.id === edge.targetItemId),
   );
-  const linkedKey = linked.map((edge) => edge.id).join('|');
-  const aligned = useRef('');
+  const linkedKey = linked.map((edge) => `${edge.id}:${edge.sourceItemId}:${edge.targetItemId}:${edge.relationTypeCode}`).join('|');
+  const columnKey = columns.map((column) => column.items.map((item) => item.id).join(',')).join('|');
+
+  const colours = useMemo(() => relationColours(linked), [linkedKey]);
+  const legend = useMemo(() => {
+    const entries = new Map<string, { group: string; colour: string; label: string; count: number }>();
+    for (const edge of linked) {
+      const { group, colour } = colours.get(edge.relationTypeCode) ?? { group: OTHER_GROUP, colour: OTHER_LINE };
+      const label = group === OTHER_GROUP ? 'other relations' : edgePhrase(edge, phrases);
+      const entry = entries.get(group) ?? { group, colour, label, count: 0 };
+      entry.count += 1;
+      entries.set(group, entry);
+    }
+    return [...entries.values()].sort((a, b) => Number(a.group === OTHER_GROUP) - Number(b.group === OTHER_GROUP));
+  }, [linkedKey, colours, phrases]);
+
+  const plan = useMemo(() => {
+    const columnOf = new Map<string, number>();
+    columns.forEach((column, index) => column.items.forEach((item) => columnOf.set(item.id, index)));
+    return planRoutes(
+      linked.map((edge) => ({ id: edge.id, sourceId: edge.sourceItemId, targetId: edge.targetItemId })),
+      (id) => columnOf.get(id),
+      columns.length,
+    );
+  }, [linkedKey, columnKey]);
 
   useEffect(() => {
     setShowGeneral(false);
@@ -64,68 +90,55 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
-    const draw = (align: boolean) => {
-      if (!canvas || linked.length === 0) {
+    if (!canvas) return;
+    let stopped = false;
+    const draw = () => {
+      if (stopped) return;
+      if (plan.edges.length === 0) {
         setLines((current) => (current.length === 0 ? current : []));
         return;
       }
       const origin = canvas.getBoundingClientRect();
-      const box = (id: string) => {
-        const card = [...canvas.querySelectorAll<HTMLElement>('[data-knowledge-id]')].find((entry) => entry.dataset.knowledgeId === id);
-        if (!card) return null;
-        const rect = card.getBoundingClientRect();
-        return {
-          left: rect.left - origin.left,
-          right: rect.right - origin.left,
-          top: rect.top - origin.top,
-          cx: rect.left - origin.left + rect.width / 2,
-        };
+      const place = (element: Element): Box => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left - origin.left, right: rect.right - origin.left, top: rect.top - origin.top, bottom: rect.bottom - origin.top };
       };
-      const next = linked.flatMap((edge, index) => {
-        const from = box(edge.sourceItemId);
-        const to = box(edge.targetItemId);
-        if (!from || !to) return [];
-        const laneY = laneCenter(index);
-        const x1 = from.cx;
-        const y1 = from.top;
-        const x2 = to.cx;
-        const y2 = to.top;
-        const chosen = !source || !target || between([edge], source.id, target.id).length > 0;
-        return [
-          {
-            id: edge.id,
-            d: relationCurve(x1, y1, x2, y2, laneY),
-            phrase: edgePhrase(edge, phrases),
-            sentence: lineSentence(edge, knowledge, phrases),
-            x: (x1 + x2) / 2,
-            y: laneY,
-            emphasized: chosen,
-            minX: Math.min(from.left, to.left),
-            maxX: Math.max(from.right, to.right),
-          },
-        ];
-      });
+      const cards = new Map<string, Box>();
+      canvas.querySelectorAll<HTMLElement>('[data-knowledge-id]').forEach((card) => cards.set(card.dataset.knowledgeId!, place(card)));
+      const gaps = new Map<number, { left: number; right: number }>();
+      canvas.querySelectorAll<HTMLElement>('[data-gap]').forEach((gap) => gaps.set(Number(gap.dataset.gap), place(gap)));
+      const next = routeLines(plan, { cards, gaps, laneY: (lane) => laneY(lane, plan.lanes) });
       setLines((current) => (sameLines(current, next) ? current : next));
-      const scroller = canvas.parentElement;
-      const alignKey = `${linkedKey}:${pairKey}`;
-      if (!align || !scroller || aligned.current === alignKey || next.length === 0) return;
-      aligned.current = alignKey;
-      const shown = next.filter((line) => line.emphasized);
-      const span = shown.length > 0 ? shown : next;
-      reveal(scroller, Math.min(...span.map((line) => line.minX)), Math.max(...span.map((line) => line.maxX)));
     };
-    draw(true);
-    const frame = requestAnimationFrame(() => draw(false));
-    const scroller = canvas?.parentElement;
-    const onScroll = () => draw(false);
-    scroller?.addEventListener('scroll', onScroll);
-    window.addEventListener('resize', onScroll);
+    draw();
+    const frame = requestAnimationFrame(draw);
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => draw());
+      observer.observe(canvas);
+      canvas.querySelectorAll('[data-column]').forEach((column) => observer!.observe(column));
+    }
+    void document.fonts?.ready.then(draw);
     return () => {
+      stopped = true;
       cancelAnimationFrame(frame);
-      scroller?.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
+      observer?.disconnect();
     };
-  }, [linkedKey, pairKey, source, target, knowledge, phrases, fullscreen]);
+  }, [plan, phrases, templates, fullscreen]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const scroller = canvas?.parentElement;
+    if (!canvas || !scroller || !sourceId || !targetId) return;
+    const origin = canvas.getBoundingClientRect();
+    const edges = [sourceId, targetId].flatMap((id) => {
+      const card = [...canvas.querySelectorAll<HTMLElement>('[data-knowledge-id]')].find((entry) => entry.dataset.knowledgeId === id);
+      if (!card) return [];
+      const rect = card.getBoundingClientRect();
+      return [rect.left - origin.left, rect.right - origin.left];
+    });
+    if (edges.length > 0) reveal(scroller, Math.min(...edges), Math.max(...edges));
+  }, [sourceId, targetId]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -141,6 +154,39 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
     };
   }, [fullscreen]);
 
+  const groupOf = (edge: Relationship) => colours.get(edge.relationTypeCode)?.group ?? OTHER_GROUP;
+  const colourOf = (edge: Relationship) => colours.get(edge.relationTypeCode)?.colour ?? OTHER_LINE;
+  const touching = (id: string) => linked.filter((edge) => edge.sourceItemId === id || edge.targetItemId === id);
+
+  // The lines in focus: what the pointer is on, then a chosen colour, then the chosen cards. Null leaves every line as it is.
+  const hovered = hoverEdge
+    ? linked.filter((edge) => edge.id === hoverEdge)
+    : hoverItem
+      ? touching(hoverItem)
+      : hoverGroup
+        ? linked.filter((edge) => groupOf(edge) === hoverGroup)
+        : pinnedGroup
+          ? linked.filter((edge) => groupOf(edge) === pinnedGroup)
+          : null;
+  const focusEdges = hovered ?? (source && target ? existing : source ? touching(source.id) : null);
+  const focus = focusEdges ? new Set(focusEdges.map((edge) => edge.id)) : null;
+  const lit = hovered
+    ? new Set([...hovered.flatMap((edge) => [edge.sourceItemId, edge.targetItemId]), ...(hoverItem ? [hoverItem] : [])])
+    : null;
+  const edgeById = new Map(linked.map((edge) => [edge.id, edge]));
+  const drawn = lines.filter((line) => edgeById.has(line.id));
+  const ordered = [...drawn].sort((a, b) => Number(focus?.has(a.id) ?? false) - Number(focus?.has(b.id) ?? false));
+  const labels = focus
+    ? placeLabels(
+        drawn
+          .filter((line) => focus.has(line.id))
+          .map((line) => {
+            const edge = edgeById.get(line.id)!;
+            return { id: line.id, x: line.label.x, y: line.label.y, text: edgePhrase(edge, phrases), colour: colourOf(edge) };
+          }),
+      )
+    : [];
+
   function clickItem(item: KnowledgeItem) {
     onOpen?.(item.id);
     if (!source || source.id === item.id) {
@@ -155,13 +201,24 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
       setNote(`${item.key} connects to… click the other knowledge item.`);
       return;
     }
-    setTargetId(item.id);
-    const recorded = between(active, source.id, item.id);
+    choosePair(source, item);
+  }
+
+  function choosePair(from: KnowledgeItem, to: KnowledgeItem) {
+    setSourceId(from.id);
+    setTargetId(to.id);
+    const recorded = between(active, from.id, to.id);
     setNote(
       recorded.length > 0
-        ? `${source.key} and ${item.key} are already connected. The line between the cards is that relation.`
+        ? `${from.key} and ${to.key} are already connected. The line between the cards is that relation.`
         : 'Choose the sentence that is true.',
     );
+  }
+
+  function clickLine(edge: Relationship) {
+    const from = knowledge.find((item) => item.id === edge.sourceItemId);
+    const to = knowledge.find((item) => item.id === edge.targetItemId);
+    if (from && to) choosePair(from, to);
   }
 
   async function connect(option: RelationOption) {
@@ -246,8 +303,11 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
                 {existing.map((edge) => {
                   const sentence = pairSentence(edge, source, target, phrases);
                   return (
-                    <li key={edge.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2">
-                      <p className="text-sm font-semibold text-teal-950">{sentence}</p>
+                    <li key={edge.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2">
+                      <p className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                        <LineSwatch colour={colourOf(edge)} />
+                        {sentence}
+                      </p>
                       <button
                         type="button"
                         className="btn btn-ghost px-2 py-1 text-xs"
@@ -281,120 +341,208 @@ export function KnowledgeRelationBoard({ onOpen }: { onOpen?: (id: string) => vo
         </div>
       ) : null}
 
+      {legend.length > 0 ? (
+        <div className="mt-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="Relation lines">
+          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Lines</span>
+          {legend.map((entry) => (
+            <button
+              key={entry.group}
+              type="button"
+              aria-pressed={pinnedGroup === entry.group}
+              title={pinnedGroup === entry.group ? 'Show every line again' : `Show only the lines that say “${entry.label}”`}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold text-[var(--ink)] transition-colors ${
+                pinnedGroup === entry.group ? 'border-[var(--ink)] bg-white shadow-sm' : 'border-[var(--line)] bg-white/70 hover:bg-white'
+              }`}
+              onMouseEnter={() => setHoverGroup(entry.group)}
+              onMouseLeave={() => setHoverGroup(null)}
+              onFocus={() => setHoverGroup(entry.group)}
+              onBlur={() => setHoverGroup(null)}
+              onClick={() => setPinnedGroup((current) => (current === entry.group ? null : entry.group))}
+            >
+              <LineSwatch colour={entry.colour} />
+              {entry.label}
+              <span className="font-medium text-[var(--muted)]">{entry.count}</span>
+            </button>
+          ))}
+          <span className="ml-1 text-xs text-[var(--muted)]">Point at a card or a line to read it. Click a line to open both items.</span>
+        </div>
+      ) : null}
+
       {!live && knowledge.length === 0 ? (
         <p className="mt-4 text-sm text-[var(--muted)]">Sign in to connect the knowledge items.</p>
       ) : (
-        <div className={fullscreen ? 'mt-4 min-h-0 flex-1 overflow-auto pb-1' : 'mt-4 overflow-x-auto pb-1'}>
+        <div className={fullscreen ? 'mt-3 min-h-0 flex-1 overflow-auto pb-2' : 'mt-3 overflow-x-auto pb-2'}>
           <div
             ref={canvasRef}
-            className="relative flex min-h-full gap-3"
-            style={linked.length > 0 ? { paddingTop: laneBandHeight(linked.length) } : undefined}
+            className="relative flex min-h-full min-w-full items-start"
+            style={plan.lanes > 0 ? { paddingTop: laneBandHeight(plan.lanes) } : undefined}
           >
-          {columns.map((column) => (
-            <div
-              key={column.category}
-              className={`min-w-56 shrink-0 rounded-2xl border border-[var(--line)] bg-white p-3 ${fullscreen ? 'min-h-full' : ''}`}
-              style={{ borderTopWidth: 3, borderTopColor: column.accent }}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <h4 className="text-sm font-semibold">{column.category}</h4>
-                <span className="text-xs text-[var(--muted)]">{column.items.length}</span>
-              </div>
-              <ul className="mt-2 space-y-2">
-                {column.items.map((item) => {
-                  const reachable = !source || types.length === 0 || item.id === source.id || relationOptions(types, source, item, relationships).length > 0 || between(active, source.id, item.id).length > 0;
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        data-knowledge-id={item.id}
-                        aria-pressed={item.id === sourceId || item.id === targetId}
-                        onMouseDown={(event) => event.preventDefault()}
-                        className={`w-full rounded-xl border bg-white px-3 py-2 text-left ${
-                          item.id === sourceId
-                            ? 'border-[#0b5f59] ring-2 ring-[#0b5f59]/30'
-                            : item.id === targetId
-                              ? 'border-[#b45309] ring-2 ring-[#b45309]/30'
-                              : 'border-[#c9d4e3]'
-                        } ${reachable ? '' : 'opacity-40'}`}
-                        onClick={() => clickItem(item)}
-                      >
-                        <span className="font-mono text-[11px] text-[var(--muted)]">{item.key} · knowledge</span>
-                        <span className="mt-1 block">
-                          <KnowledgeKindMark typeId={item.typeId} templates={templates} />
-                        </span>
-                        <span className="mt-1 block text-sm font-semibold">{item.title}</span>
-                        {active
-                          .filter((edge) => edge.sourceItemId === item.id || edge.targetItemId === item.id)
-                          .map((edge) => {
-                            const withSelected = source && target && between([edge], source.id, target.id).length > 0;
-                            return (
-                              <span
-                                key={edge.id}
-                                className={`mt-1 block text-xs font-semibold text-[#0b5f59] ${withSelected ? 'rounded-lg bg-teal-50 px-2 py-1' : ''}`}
-                              >
-                                {connectionLine(edge, item, knowledge, phrases)}
+            {columns.map((column, index) => (
+              <ColumnWithGap key={column.category} gap={index === 0 ? null : index} tracks={plan.gapTracks[index] ?? 0}>
+                <div
+                  data-column={index}
+                  className="min-w-60 max-w-80 flex-1 basis-60 rounded-2xl border border-[var(--line)] bg-[#f8fafc]/90 p-2.5"
+                  style={{ borderTopWidth: 3, borderTopColor: column.accent }}
+                >
+                  <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
+                    <h4 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: column.accent }} aria-hidden="true" />
+                      <span className="truncate">{column.category}</span>
+                    </h4>
+                    <span className="rounded-full border border-[var(--line)] bg-white px-2 py-px text-[11px] font-semibold text-[var(--muted)]">
+                      {column.items.length}
+                    </span>
+                  </div>
+                  <ul className="mt-2.5 space-y-2.5">
+                    {column.items.map((item) => {
+                      const reachable = !source || types.length === 0 || item.id === source.id || relationOptions(types, source, item, relationships).length > 0 || between(active, source.id, item.id).length > 0;
+                      const faded = source ? !reachable : lit ? !lit.has(item.id) : false;
+                      const kind = knowledgeKind(item.typeId, templates);
+                      const own = active.filter((edge) => edge.sourceItemId === item.id || edge.targetItemId === item.id);
+                      const chosen = item.id === sourceId || item.id === targetId;
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            data-knowledge-id={item.id}
+                            aria-pressed={chosen}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onMouseEnter={() => setHoverItem(item.id)}
+                            onMouseLeave={() => setHoverItem(null)}
+                            onFocus={() => setHoverItem(item.id)}
+                            onBlur={() => setHoverItem(null)}
+                            className={`block w-full rounded-xl border bg-white px-3 py-2.5 text-left shadow-[0_1px_2px_rgba(11,19,32,0.06)] transition-[opacity,box-shadow,border-color] duration-150 hover:shadow-[0_4px_14px_rgba(11,19,32,0.10)] ${
+                              item.id === sourceId
+                                ? 'border-[#0b5f59] ring-2 ring-[#0b5f59]/30'
+                                : item.id === targetId
+                                  ? 'border-[#b45309] ring-2 ring-[#b45309]/30'
+                                  : lit?.has(item.id)
+                                    ? 'border-[#8a9bb2]'
+                                    : 'border-[#d5deea]'
+                            } ${faded ? (source ? 'opacity-40' : 'opacity-55') : ''}`}
+                            style={{ borderLeftWidth: 4, borderLeftColor: chosen ? undefined : kind.accent }}
+                            onClick={() => clickItem(item)}
+                          >
+                            <span className="flex items-baseline justify-between gap-2">
+                              <span className="min-w-0 truncate font-mono text-[11px] font-medium text-[var(--muted)]" title={item.key}>
+                                {item.key}
                               </span>
-                            );
-                          })}
-                      </button>
-                    </li>
+                              <span className="max-w-[55%] shrink-0 truncate text-[10px] font-semibold uppercase tracking-wide text-[var(--muted)]" title={kind.useFor ?? kind.name}>
+                                {kind.name}
+                              </span>
+                            </span>
+                            <span className="mt-1 block text-sm font-semibold leading-snug text-[var(--ink)]">{item.title}</span>
+                            {own.length > 0 ? (
+                              <span className="mt-2 block space-y-0.5 border-t border-dashed border-[#d5deea] pt-1.5">
+                                {own.map((edge) => (
+                                  <span
+                                    key={edge.id}
+                                    title={lineSentence(edge, knowledge, phrases)}
+                                    className={`-mx-1.5 flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs ${
+                                      focus?.has(edge.id) ? 'bg-[#eef2f7] font-semibold text-[var(--ink)]' : 'text-[var(--ink-soft)]'
+                                    }`}
+                                  >
+                                    <LineSwatch colour={colourOf(edge)} incoming={edge.sourceItemId !== item.id} />
+                                    <span className="min-w-0 truncate">{connectionLine(edge, item, knowledge, phrases)}</span>
+                                  </span>
+                                ))}
+                              </span>
+                            ) : null}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              </ColumnWithGap>
+            ))}
+            {(plan.gapTracks[columns.length] ?? 0) > 0 ? (
+              <div data-gap={columns.length} className="shrink-0 self-stretch" style={{ width: gapWidth(plan.gapTracks[columns.length]) }} aria-hidden="true" />
+            ) : null}
+            {drawn.length > 0 ? (
+              <svg
+                className="pointer-events-none absolute left-0 top-0 z-10 h-full w-full overflow-visible"
+                role="img"
+                aria-label={drawn.map((line) => lineSentence(edgeById.get(line.id)!, knowledge, phrases)).join('. ')}
+              >
+                {ordered.map((line) => {
+                  const edge = edgeById.get(line.id)!;
+                  const colour = colourOf(edge);
+                  const state = !focus ? 'rest' : focus.has(line.id) ? 'focus' : 'dim';
+                  return (
+                    <g key={line.id} opacity={state === 'dim' ? 0.14 : 1} style={{ transition: 'opacity 150ms' }}>
+                      <path d={line.d} fill="none" stroke="#ffffff" strokeWidth={state === 'focus' ? 7 : 6} strokeLinejoin="round" />
+                      <path d={line.d} fill="none" stroke={colour} strokeWidth={state === 'focus' ? 2.75 : 2} strokeLinejoin="round" />
+                      <circle cx={line.start.x} cy={line.start.y} r={3.25} fill="#ffffff" stroke={colour} strokeWidth={2} />
+                      <path d={arrowHead(line.end)} fill={colour} stroke="#ffffff" strokeWidth={1} strokeLinejoin="round" />
+                      <path
+                        d={line.d}
+                        fill="none"
+                        stroke="transparent"
+                        strokeWidth={14}
+                        style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+                        onMouseEnter={() => setHoverEdge(line.id)}
+                        onMouseLeave={() => setHoverEdge(null)}
+                        onClick={() => clickLine(edge)}
+                      >
+                        <title>{lineSentence(edge, knowledge, phrases)}</title>
+                      </path>
+                    </g>
                   );
                 })}
-              </ul>
-            </div>
-          ))}
-          {lines.length > 0 ? (
-            <svg
-              className="pointer-events-none absolute left-0 top-0 z-10 h-full w-full overflow-visible"
-              role="img"
-              aria-label={lines.map((line) => line.sentence).join('. ')}
-            >
-              <defs>
-                <marker id={markerId} markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
-                  <path d="M2 2 L9 6 L2 10" fill="none" stroke="#0f766e" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
-                </marker>
-              </defs>
-              {[...lines].sort((left, right) => Number(left.emphasized) - Number(right.emphasized)).map((line) => {
-                const chip = labelChip(line.phrase, line.x, line.y);
-                return (
-                  <g key={line.id}>
-                    <path d={line.d} fill="none" stroke="#f4f7fb" strokeWidth={line.emphasized ? 7 : 5.5} strokeLinecap="round" strokeLinejoin="round" />
-                    <path
-                      d={line.d}
-                      fill="none"
-                      stroke={line.emphasized ? '#0b5f59' : '#0f766e'}
-                      strokeWidth={line.emphasized ? 2.35 : 1.7}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeOpacity={line.emphasized ? 1 : 0.45}
-                      markerEnd={`url(#${markerId})`}
+                {labels.map((label) => (
+                  <g key={label.id}>
+                    <rect
+                      x={label.x - label.width / 2}
+                      y={label.y - CHIP_HEIGHT / 2}
+                      width={label.width}
+                      height={CHIP_HEIGHT}
+                      rx={CHIP_HEIGHT / 2}
+                      fill="#ffffff"
+                      stroke={label.colour}
+                      strokeWidth={1.75}
+                      style={{ filter: 'drop-shadow(0 1px 2px rgba(11,19,32,0.14))' }}
                     />
-                    <g opacity={line.emphasized ? 1 : 0.55}>
-                      <title>{line.sentence}</title>
-                      <rect x={chip.x} y={chip.y} width={chip.width} height={chip.height} rx={11} fill="#f0fdfa" stroke={line.emphasized ? '#0f766e' : '#99f6e4'} />
-                      <text
-                        x={line.x}
-                        y={line.y}
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        fill="#0f766e"
-                        fontFamily="Sora, system-ui, sans-serif"
-                        fontSize={11}
-                        fontWeight={700}
-                      >
-                        {line.phrase}
-                      </text>
-                    </g>
+                    <text
+                      x={label.x}
+                      y={label.y}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fill="#0b1320"
+                      fontFamily="Sora, system-ui, sans-serif"
+                      fontSize={10.5}
+                      fontWeight={600}
+                    >
+                      {label.text}
+                    </text>
                   </g>
-                );
-              })}
-            </svg>
-          ) : null}
+                ))}
+              </svg>
+            ) : null}
           </div>
         </div>
       )}
     </section>
+  );
+}
+
+/** A column, with the gap on its left that the lines beside it run down. */
+function ColumnWithGap({ gap, tracks, children }: { gap: number | null; tracks: number; children: ReactNode }) {
+  return (
+    <>
+      {gap === null ? null : <div data-gap={gap} className="shrink-0 self-stretch" style={{ width: gapWidth(tracks) }} aria-hidden="true" />}
+      {children}
+    </>
+  );
+}
+
+/** A short stroke in a relation's colour; the arrow points the way the relation reads. */
+function LineSwatch({ colour, incoming = false }: { colour: string; incoming?: boolean }) {
+  return (
+    <svg width="18" height="8" viewBox="0 0 18 8" className="shrink-0" aria-hidden="true" style={incoming ? { transform: 'scaleX(-1)' } : undefined}>
+      <line x1="1.5" y1="4" x2="12" y2="4" stroke={colour} strokeWidth="2" />
+      <path d="M11 0.8 L17 4 L11 7.2 Z" fill={colour} />
+    </svg>
   );
 }
 
@@ -419,75 +567,82 @@ function SentenceButton({
   );
 }
 
-interface RelationLine {
-  id: string;
-  d: string;
-  phrase: string;
-  sentence: string;
-  x: number;
-  y: number;
-  emphasized: boolean;
-  minX: number;
-  maxX: number;
+/**
+ * Eight line colours that stay apart side by side, colour-blind readers included (checked with the data-viz palette
+ * validator against white). A relation keeps its colour as others are added: colours go to relations in the order
+ * they were first recorded, and every relation past the eighth is drawn in slate.
+ */
+const LINE_COLOURS = ['#2563eb', '#ea580c', '#0d9488', '#7c3aed', '#a16207', '#db2777', '#15803d', '#0891b2'];
+const OTHER_LINE = '#64748b';
+const OTHER_GROUP = '__other';
+
+function relationColours(edges: Relationship[]): Map<string, { group: string; colour: string }> {
+  const order = edges
+    .map((edge, index) => ({ edge, index }))
+    .sort((a, b) => (a.edge.createdAt ?? '').localeCompare(b.edge.createdAt ?? '') || a.index - b.index);
+  const colours = new Map<string, { group: string; colour: string }>();
+  for (const { edge } of order) {
+    if (colours.has(edge.relationTypeCode)) continue;
+    const slot = colours.size;
+    colours.set(
+      edge.relationTypeCode,
+      slot < LINE_COLOURS.length ? { group: edge.relationTypeCode, colour: LINE_COLOURS[slot] } : { group: OTHER_GROUP, colour: OTHER_LINE },
+    );
+  }
+  return colours;
 }
 
-function sameLines(current: RelationLine[], next: RelationLine[]): boolean {
-  return current.length === next.length && current.every((line, index) => {
-    const other = next[index];
-    return line.id === other.id && line.d === other.d && line.phrase === other.phrase && line.sentence === other.sentence && line.emphasized === other.emphasized;
-  });
+function sameLines(current: RoutedLine[], next: RoutedLine[]): boolean {
+  return current.length === next.length && current.every((line, index) => line.id === next[index].id && line.d === next[index].d);
 }
 
+/** Scroll sideways only as far as it takes to show both cards. */
 function reveal(scroller: HTMLElement, minX: number, maxX: number) {
   const view = scroller.clientWidth;
   if (view <= 0) return;
   const pad = 28;
+  const from = scroller.scrollLeft;
+  if (minX - pad >= from && maxX + pad <= from + view) return;
   const span = maxX - minX;
   const left = span + pad * 2 <= view ? Math.max(0, minX - pad) : Math.max(0, minX + span / 2 - view / 2);
   if (Math.abs(scroller.scrollLeft - left) > 2) scroller.scrollLeft = left;
 }
 
-const LANE_TOP = 16;
-const LANE_PITCH = 36;
+const LANE_TOP = 14;
+const LANE_PITCH = 12;
 
-function laneCenter(index: number) {
-  return LANE_TOP + index * LANE_PITCH + LANE_PITCH / 2;
+/** Lane 0 runs nearest the cards; later lanes stack above it. */
+function laneY(lane: number, lanes: number) {
+  return LANE_TOP + (lanes - 1 - lane) * LANE_PITCH;
 }
 
-function laneBandHeight(count: number) {
-  return LANE_TOP + count * LANE_PITCH + 12;
+function laneBandHeight(lanes: number) {
+  return LANE_TOP + (lanes - 1) * LANE_PITCH + 22;
 }
 
-function labelChip(phrase: string, x: number, y: number) {
-  const width = Math.max(48, phrase.length * 6.7 + 22);
-  const height = 22;
-  return { x: x - width / 2, y: y - height / 2, width, height };
+function arrowHead(end: RoutedLine['end']) {
+  const back = end.x - end.direction * 8;
+  return `M ${end.x} ${end.y} L ${back} ${end.y - 4.5} L ${back} ${end.y + 4.5} Z`;
 }
 
-/**
- * Rounded run above the cards: up from the source, across its own lane, down to the target.
- * A short span falls back to a single curve so the corners never cross.
- */
-function relationCurve(x1: number, y1: number, x2: number, y2: number, laneY: number) {
-  const gap = Math.abs(x2 - x1);
-  const rise = Math.min(Math.abs(y1 - laneY), Math.abs(y2 - laneY));
-  const radius = Math.min(14, gap / 2 - 0.5, rise / 2 - 0.5);
-  if (!(radius >= 6)) {
-    return `M ${x1} ${y1} C ${x1} ${laneY}, ${x2} ${laneY}, ${x2} ${y2}`;
+const CHIP_HEIGHT = 18;
+
+/** Label chips for the lines in focus, moved down where two would overlap. */
+function placeLabels(items: { id: string; x: number; y: number; text: string; colour: string }[]) {
+  const placed: { id: string; x: number; y: number; text: string; colour: string; width: number }[] = [];
+  for (const item of [...items].sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const width = Math.max(40, item.text.length * 6.1 + 16);
+    let y = item.y;
+    for (let tries = 0; tries <= placed.length; tries += 1) {
+      const clash = placed.find(
+        (other) => Math.abs(other.x - item.x) < (other.width + width) / 2 + 4 && Math.abs(other.y - y) < CHIP_HEIGHT + 3,
+      );
+      if (!clash) break;
+      y = clash.y + CHIP_HEIGHT + 3;
+    }
+    placed.push({ ...item, y, width });
   }
-  const sign = x2 >= x1 ? 1 : -1;
-  const yIn = laneY + (y1 > laneY ? radius : -radius);
-  const yOut = laneY + (y2 > laneY ? radius : -radius);
-  const sweepIn = (y1 > laneY) === (sign > 0) ? 1 : 0;
-  const sweepOut = (y2 > laneY) === (sign > 0) ? 1 : 0;
-  return [
-    `M ${x1} ${y1}`,
-    `L ${x1} ${yIn}`,
-    `A ${radius} ${radius} 0 0 ${sweepIn} ${x1 + sign * radius} ${laneY}`,
-    `L ${x2 - sign * radius} ${laneY}`,
-    `A ${radius} ${radius} 0 0 ${sweepOut} ${x2} ${yOut}`,
-    `L ${x2} ${y2}`,
-  ].join(' ');
+  return placed;
 }
 
 function edgePhrase(edge: Relationship, phrases: Map<string, { phrase: string; inversePhrase: string | null }>): string {
@@ -502,6 +657,12 @@ function between(edges: Relationship[], left: string, right: string): Relationsh
   );
 }
 
+/** A long generated key (spec.auth.protocol.project.7c48…) says less than the item's title. */
+function shortName(item: KnowledgeItem | undefined, fallback: string): string {
+  if (!item) return fallback;
+  return item.key.length <= 16 ? item.key : item.title;
+}
+
 function connectionLine(
   edge: Relationship,
   item: KnowledgeItem,
@@ -509,8 +670,7 @@ function connectionLine(
   phrases: Map<string, { phrase: string; inversePhrase: string | null }>,
 ): string {
   const otherId = edge.sourceItemId === item.id ? edge.targetItemId : edge.sourceItemId;
-  const other = knowledge.find((entry) => entry.id === otherId);
-  const key = other?.key ?? otherId.slice(0, 8);
+  const key = shortName(knowledge.find((entry) => entry.id === otherId), otherId.slice(0, 8));
   const known = phrases.get(edge.relationTypeCode);
   const phrase = known?.phrase ?? relationWords(edge.relationTypeCode);
   if (edge.sourceItemId === item.id) return `${phrase} ${key}`;

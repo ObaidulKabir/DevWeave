@@ -80,6 +80,11 @@ use `propose_initial_plan` and Owner Plan import for that.
   - **Planning**: `ReadKnowledge` + `WriteKnowledge` (optional `TraverseRelations`) for outline/spec/`propose_initial_plan` and Work item status (`list_work_items`, `report_work_item`, `update_work_item_plan_state`).
   - **Execution**: `ReadKnowledge` + `AssembleContext` + `ExecuteWorkflow` for runtimes, leases, and change sets.
 - Tools are capability-gated: a planning key cannot take leases; an execution key cannot submit plan imports.
+- The REST coordination routes (`/tenants/{tenantId}/projects/{projectId}/coordination/...`) hold an agent to
+  the same grants on that project as the matching tool. Every route needs `ExecuteWorkflow`, except that
+  registering a codebase target needs `WriteKnowledge`, and listing codebase targets needs `ReadKnowledge`
+  or `ExecuteWorkflow`. A refusal is HTTP 403 with `error`, `reason` (`not-granted`, `other-project`,
+  `pending-approval`, `expired` or `revoked`), `requiredCapabilities`, `activeCapabilities` and `hint`.
 - Your grant's classification ceiling limits which knowledge you can see.
 
 Example call:

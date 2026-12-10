@@ -59,6 +59,10 @@ which the API was turning into HTTP 500:
 | List codebase targets without `ReadKnowledge` or `ExecuteWorkflow` | This agent is not allowed to read codebase targets. |
 | List channels without `ExecuteWorkflow` | This agent is not allowed to read these channels. |
 
+Since 2026-12-10 the last two refusals come from the grant check that now covers every coordination route,
+so their text is the shared one, for example `GET /coordination/channels requires an active ExecuteWorkflow
+grant for this project.` See "Access you need" in [agent-guide.md](agent-guide.md).
+
 ## Workthrough after a plan change
 
 `report_workthrough` checks that the caller held a lease on the package before it checks whether the

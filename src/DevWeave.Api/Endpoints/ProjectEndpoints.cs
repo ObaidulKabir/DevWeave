@@ -3,6 +3,7 @@ using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Application.Lifecycle;
 using DevWeave.Application.ProjectGraph;
 using DevWeave.Application.Projects;
+using DevWeave.Application.SourceControl;
 using DevWeave.Api.Security;
 using DevWeave.Contracts.Lifecycle.V1;
 using DevWeave.Contracts.Planned.V1;
@@ -34,6 +35,8 @@ public static class ProjectEndpoints
         group.MapPut("/projects/{projectId:guid}/solo-approval", SetSoloApprovalAsync);
         group.MapDelete("/projects/{projectId:guid}", DeleteProjectAsync);
         group.MapPost("/projects/{projectId:guid}/references", AddProjectReferenceAsync);
+        group.MapGet("/projects/{projectId:guid}/references", ListProjectReferencesAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapPost("/projects/{projectId:guid}/members", GrantProjectMembershipAsync);
         group.MapPost("/projects/{projectId:guid}/members/{membershipId:guid}/revoke", RevokeProjectMembershipAsync);
         group.MapGet("/projects/{projectId:guid}/metrics", GetProjectMetricsAsync);
@@ -196,6 +199,20 @@ public static class ProjectEndpoints
             return Results.Created(
                 $"/tenants/{tenantId}/projects/{projectId}/references/{reference.Id}",
                 Map(reference));
+        }
+        catch (NotFoundException)
+        {
+            return Results.NotFound();
+        }
+    }
+
+    private static async Task<IResult> ListProjectReferencesAsync(
+        Guid tenantId, Guid projectId, HttpContext http, SourceControlReader reader, CancellationToken ct)
+    {
+        try
+        {
+            var references = await reader.ListReferencesAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), ct);
+            return Results.Ok(references.Select(Map).ToArray());
         }
         catch (NotFoundException)
         {

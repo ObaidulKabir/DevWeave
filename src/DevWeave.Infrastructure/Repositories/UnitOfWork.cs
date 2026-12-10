@@ -30,6 +30,7 @@ internal sealed class UnitOfWork : IUnitOfWork, ITransactionRunner, IConflictRec
             ConstraintName: "IX_work_item_transitions_TenantId_ProjectId_WorkItemId_Version"
                 or "IX_milestone_transitions_TenantId_ProjectId_MilestoneId_Version"
                 or "IX_artifacts_TenantId_ProjectId_Key_Version"
+                or "IX_codebase_targets_primary"
         })
         {
             throw new ConflictException("The resource changed since it was read. Reload and retry with the current version.");

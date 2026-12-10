@@ -1,5 +1,6 @@
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
+using DevWeave.Application.SourceControl;
 using DevWeave.Api.Security;
 using DevWeave.Contracts.Planned.V1;
 using DevWeave.Domain.Identity;
@@ -15,6 +16,7 @@ public static class IntegrationEndpoints
         var group = endpoints.MapGroup("/tenants/{tenantId:guid}")
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
 
+        group.MapGet("/integrations", ListAsync);
         group.MapPost("/integrations", ConnectAsync);
         group.MapPost("/integrations/{integrationId:guid}/rotate", RotateCredentialAsync);
         group.MapDelete("/integrations/{integrationId:guid}", DisconnectAsync);
@@ -24,6 +26,18 @@ public static class IntegrationEndpoints
         group.MapPost("/integrations/{integrationId:guid}/events", AcceptEventAsync);
 
         return endpoints;
+    }
+
+    /// <summary>For workspace Owners and Admins. With projectId, only the entries whose scope is that project.</summary>
+    private static async Task<IResult> ListAsync(
+        Guid tenantId, HttpContext http, SourceControlReader reader, CancellationToken ct, Guid? projectId = null)
+    {
+        try
+        {
+            return Results.Ok(await reader.ListIntegrationsAsync(new(tenantId),
+                projectId is { } id ? new ProjectId(id) : null, AuthenticatedPrincipal.GetId(http), ct));
+        }
+        catch (NotFoundException) { return Results.NotFound(); }
     }
 
     private static async Task<IResult> ConnectAsync(

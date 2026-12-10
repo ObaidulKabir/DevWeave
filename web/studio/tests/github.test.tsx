@@ -147,7 +147,7 @@ describe('connecting a repository', () => {
       }
       if (init?.method === 'DELETE') repositories = [];
       if (init?.method === 'PUT') {
-        repositories = repositories.map((entry) => ({ ...entry, pullRequestTitles: JSON.parse(String(init.body)).pullRequestTitles }));
+        repositories = repositories.map((entry) => ({ ...entry, ...JSON.parse(String(init.body)) }));
         return Promise.resolve(repositories[0]);
       }
       return Promise.resolve(repositories);
@@ -180,12 +180,17 @@ describe('connecting a repository', () => {
 
     fireEvent.click(titles);
     await waitFor(() => expect((screen.getByRole('checkbox', { name: /Read pull request titles/ }) as HTMLInputElement).checked).toBe(true));
-    expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/p1/repositories/r1/allowed-data', { method: 'PUT', body: JSON.stringify({ pullRequestTitles: true }) });
+    expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/p1/repositories/r1/allowed-data', { method: 'PUT', body: JSON.stringify({ pullRequestTitles: true, changedPaths: false }) });
 
     fireEvent.click(screen.getByRole('checkbox', { name: /Read pull request titles/ }));
     await waitFor(() => expect((screen.getByRole('checkbox', { name: /Read pull request titles/ }) as HTMLInputElement).checked).toBe(false));
     expect(apiFetch).toHaveBeenLastCalledWith('/tenants/t1/projects/p1/repositories');
-    expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/p1/repositories/r1/allowed-data', { method: 'PUT', body: JSON.stringify({ pullRequestTitles: false }) });
+    expect(apiFetch).toHaveBeenCalledWith('/tenants/t1/projects/p1/repositories/r1/allowed-data', { method: 'PUT', body: JSON.stringify({ pullRequestTitles: false, changedPaths: false }) });
+
+    // The names of changed files are a choice of their own, and making it leaves the other one alone.
+    fireEvent.click(screen.getByRole('checkbox', { name: /Read the names of changed files/ }));
+    await waitFor(() => expect((screen.getByRole('checkbox', { name: /Read the names of changed files/ }) as HTMLInputElement).checked).toBe(true));
+    expect((screen.getByRole('checkbox', { name: /Read pull request titles/ }) as HTMLInputElement).checked).toBe(false);
   });
 
   it('asks before it stops something that works', async () => {

@@ -9,6 +9,7 @@ using DevWeave.Application.Abstractions;
 using DevWeave.Contracts.Lifecycle.V1;
 using DevWeave.Contracts.SourceControl.V1;
 using DevWeave.Domain.Agents;
+using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Integrations;
 using DevWeave.Domain.Knowledge;
@@ -23,6 +24,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using IntegrationStatus = DevWeave.Domain.Integrations.IntegrationStatus;
 
 namespace DevWeave.Api.IntegrationTests.Integrations;
 
@@ -215,6 +217,7 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
         [
             "pull_request.number", "pull_request.state", "pull_request.head.ref", "pull_request.head.sha", "pull_request.updated_at",
             "check_run.name", "check_run.status", "check_run.conclusion", "check_run.html_url", "status.context", "status.state", "status.target_url",
+            "push.ref", "push.after", "push.commits.id", "push.commits.distinct", "repository.pushed_at",
         ];
 
         var first = await EntryAsync(id);
@@ -394,6 +397,135 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
     }
 
     [Fact]
+    public async Task What_agents_push_is_compared_with_the_rules_the_project_chose()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var member = Person(seed, seed.Member);
+        using var agent = Agent(seed);
+        var first = await CreateWorkAsync(owner, seed, "W-1");
+        await CreateWorkAsync(owner, seed, "W-2");
+        var rulesPath = $"{seed.Route}/source-control/policy";
+        async Task<HttpStatusCode> SetAsync(int version, params (string Control, string Mode)[] modes) => (await owner.PutAsJsonAsync(rulesPath,
+            new ChangeSourceControlRulesRequest(version, modes.ToDictionary(entry => entry.Control, entry => entry.Mode), "We want to see it."))).StatusCode;
+        async Task<SourceControlFindingResponse[]> FindingsAsync() =>
+            (await member.GetFromJsonAsync<SourceControlFindingResponse[]>($"{seed.Route}/source-control/findings", Json))!;
+        async Task<JsonElement> CallAsync(string name, object arguments)
+        {
+            using var response = await agent.PostAsJsonAsync($"{seed.Route}/mcp/rpc", new JsonRpcRequest("2.0", 1, McpMethods.CallTool, new { name, arguments }));
+            return McpJson.Payload(await response.Content.ReadFromJsonAsync<JsonElement>()).Clone();
+        }
+
+        // A rule about pushes needs a repository that tells about them, and one about files needs their names.
+        Assert.Equal(HttpStatusCode.BadRequest, await SetAsync(0, ("LeaseBranch", "Watch")));
+        var connected = await ConnectAsync(owner, seed, "acme/shop");
+        var gitHub = new GitHub(_server.CreateClient(), connected.Repository.Path, connected.Secret, "acme/shop");
+        Assert.Equal(HttpStatusCode.BadRequest, await SetAsync(0, ("LeaseScope", "Watch")));
+        Assert.Equal(HttpStatusCode.BadRequest, await SetAsync(0, ("LeaseBranch", "Enforce")));
+
+        // Without a rule nothing of a push is kept, except that GitHub sends them.
+        var (status, says) = await gitHub.AnswerAsync("push", Push("feature/w-1", '1', ["src/Pay/Card.cs"]));
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        Assert.Contains("no rule about pushes", says);
+        Assert.NotNull(Assert.Single((await owner.GetFromJsonAsync<RepositoryResponse[]>(seed.Repositories, Json))!).LastPushAt);
+
+        using (var allowed = await owner.PutAsJsonAsync($"{seed.Repositories}/{connected.Repository.Id}/allowed-data", new AllowedRepositoryDataRequest(false, true)))
+            Assert.True((await allowed.Content.ReadFromJsonAsync<RepositoryResponse>(Json))!.ChangedPaths);
+        // Somebody who only knows about titles does not take the file names away.
+        Assert.True((await AllowTitlesAsync(owner, seed, connected.Repository.Id, false)).ChangedPaths);
+        Assert.Equal(HttpStatusCode.OK, await SetAsync(0, ("LeaseBranch", "Watch"), ("LiveLease", "Watch"), ("LeaseScope", "Watch"), ("ChangeSetsFromGitHub", "Watch")));
+
+        // The agent takes a lease. It is told its branch and the rules.
+        var campaign = ExecutionCampaign.Create(seed.Tenant.Id, seed.Project.Id, Guid.NewGuid(), "Build the shop", "Mediated");
+        var package = WorkPackage.Create(seed.Tenant.Id, seed.Project.Id, campaign.Id, campaign.BaselineId, "checkout", "Build checkout", scopeWorkItemIds: [first.Id]);
+        var pointer = CodebaseTarget.Register(seed.Tenant.Id, seed.Project.Id, "github", "Acme/Shop", "main", Head);
+        await InDatabaseAsync(async db => { db.AddRange(campaign, package, pointer); await db.SaveChangesAsync(); });
+        var runtime = await CallAsync("register_runtime", new { runtimeClass = "test", protocolVersion = McpServer.ProtocolVersion, capabilities = new[] { "code.write" }, attestationRef = "a" });
+        agent.DefaultRequestHeaders.Add("X-Runtime-Id", runtime.GetProperty("id").GetGuid().ToString());
+        async Task<(string Branch, Guid Id, long Fence)> LeaseAsync(string scope)
+        {
+            var lease = await CallAsync("request_assignment", new { workPackageId = package.Id.Value, resourceScope = scope, expiresAt = DateTimeOffset.UtcNow.AddMinutes(30).ToString("O"), idempotencyKey = Guid.NewGuid().ToString() });
+            Assert.Equal(4, lease.GetProperty("rules").GetArrayLength());
+            return (lease.GetProperty("branch").GetString()!, lease.GetProperty("id").GetGuid(), lease.GetProperty("fence").GetInt64());
+        }
+        var (branch, leaseId, fence) = await LeaseAsync("src/Shop, tests/Shop");
+        Assert.StartsWith("devweave/W-1-", branch);
+        Assert.DoesNotContain(fence.ToString(), branch);
+        Assert.Contains("push to the branch of your lease instead", (await CallAsync("get_implementation_bundle", new { key = "W-1" })).GetProperty("pullRequestRule").GetString());
+
+        // What keeps to the rules is recorded as a change set and not as a finding. Files that came with a merge are not the agent's.
+        (status, says) = await gitHub.AnswerAsync("push", Push(branch, '2', ["src/Shop/Cart.cs"], merged: ["src/Pay/Card.cs"]));
+        Assert.Equal((HttpStatusCode.OK, "Taken. This push keeps to the rules."), (status, says));
+        Assert.Empty(await FindingsAsync());
+        async Task<ChangeSetResponse[]> ChangeSetsAsync() => (await member.GetFromJsonAsync<ChangeSetResponse[]>($"{seed.Route}/coordination/change-sets", Json))!;
+        var recorded = Assert.Single(await ChangeSetsAsync());
+        Assert.Equal(("GitHub", new string('2', 40), "acme/shop"), (recorded.Origin, recorded.CommitSha, recorded.RepositoryId!.ToLowerInvariant()));
+        Assert.Equal(["src/Shop/Cart.cs"], recorded.ChangedPaths);
+
+        // The agent reports the same commit, in short, and another one that never reached GitHub.
+        await CallAsync("submit_change_set", new { workPackageId = package.Id.Value, codebaseTargetId = pointer.Id.Value, providerRef = "github:pr/1", commitSha = "2222222" });
+        await CallAsync("submit_change_set", new { workPackageId = package.Id.Value, codebaseTargetId = pointer.Id.Value, providerRef = "github:pr/1", commitSha = "9999999" });
+        await InDatabaseAsync(db => db.Database.ExecuteSqlAsync($"""UPDATE change_sets SET "RecordedAt" = now() - interval '10 minutes' WHERE "ProjectId" = {seed.Project.Id.Value} AND "Origin" = 1"""));
+        await InDatabaseAsync(db => db.Database.ExecuteSqlAsync($"""UPDATE source_control_policies SET "ChangedAt" = now() - interval '1 hour' WHERE "ProjectId" = {seed.Project.Id.Value}"""));
+        Assert.Equal([("2222222", "Confirmed"), ("9999999", "NotSeen")],
+            (await ChangeSetsAsync()).Where(row => row.Origin == "Agent").OrderBy(row => row.CommitSha).Select(row => (row.CommitSha, row.OnGitHub)));
+        // It arrives late, and then it is confirmed as well. GitHub telling about it twice changes nothing.
+        foreach (var _ in new[] { 1, 2 })
+            await gitHub.SendAsync("push", Push(branch, '9', ["src/Shop/Cart.cs"]));
+        Assert.All((await ChangeSetsAsync()).Where(row => row.Origin == "Agent"), row => Assert.Equal("Confirmed", row.OnGitHub));
+        Assert.Equal(2, (await ChangeSetsAsync()).Count(row => row.Origin == "GitHub"));
+
+        // Files outside the scope, and leased work on another branch. Work nobody holds a lease on is not looked at.
+        foreach (var _ in new[] { 1, 2 })
+            await gitHub.SendAsync("push", Push(branch, '3', ["src/Pay/Card.cs", "src/Shop/Cart.cs"]));
+        await gitHub.SendAsync("push", Push("feature/w-1-quick", '4', ["src/Shop/Cart.cs"]));
+        await gitHub.SendAsync("push", Push("feature/w-2", '5', ["src/Pay/Card.cs"]));
+        await gitHub.SendAsync("push", Push("main", '6', ["src/Pay/Card.cs"]));
+        await gitHub.SendAsync("push", Push("devweave/W-1-00000000", '7'));
+        var found = await FindingsAsync();
+        Assert.Equal([("LeaseBranch", "devweave/W-1-00000000"), ("LeaseBranch", "feature/w-1-quick"), ("LeaseScope", branch)],
+            found.Select(row => (row.Control, row.Branch)).Order());
+        var outside = found.Single(row => row.Control == "LeaseScope");
+        Assert.Equal(("Flagged", "checkout", seed.Agent.Id.Value, "acme/shop"), (outside.Outcome, outside.PackageKey, outside.AgentId, outside.Repository));
+        Assert.Contains("1 file outside the scope of the lease (src/Shop, tests/Shop): src/Pay/Card.cs", outside.Says);
+        Assert.Contains(branch, found.Single(row => row.Branch == "feature/w-1-quick").Says);
+
+        // A scope in words cannot be compared, and DevWeave says so instead of guessing.
+        var (words, _, _) = await LeaseAsync("the order page");
+        await gitHub.SendAsync("push", Push(words, '8', ["src/Pay/Card.cs"]));
+        Assert.Equal("Unknown", (await FindingsAsync()).Single(row => row.Branch == words).Outcome);
+
+        // After the lease has ended. A push from before that only arrives late is fine.
+        await CallAsync("release_lease", new { leaseId, expectedFence = fence });
+        await InDatabaseAsync(db => db.Database.ExecuteSqlAsync($"""UPDATE task_leases SET "EndedAt" = now() - interval '20 minutes' WHERE "Id" = {leaseId}"""));
+        await gitHub.SendAsync("push", Push(branch, 'a', ["src/Shop/Cart.cs"], at: DateTimeOffset.UtcNow.AddMinutes(-25)));
+        Assert.DoesNotContain(await FindingsAsync(), row => row.Control == "LiveLease");
+        await gitHub.SendAsync("push", Push(branch, 'b', ["src/Shop/Cart.cs"]));
+        Assert.Contains("after the lease had ended", (await FindingsAsync()).Single(row => row.Control == "LiveLease").Says);
+
+        // The agent reads what was noticed about its work. Nobody else does.
+        var told = (await CallAsync("get_work_status", new { workPackageId = package.Id.Value })).GetProperty("findings").EnumerateArray().Select(row => row.GetProperty("control").GetString()).ToArray();
+        Assert.Contains("LeaseScope", told);
+        Assert.Contains("LiveLease", told);
+        var elsewhere = await SeedAsync();
+        using var stranger = Person(elsewhere, elsewhere.Owner);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"{seed.Route}/source-control/findings")).StatusCode);
+        Assert.Equal("[]", await stranger.GetStringAsync($"{elsewhere.Route}/source-control/findings"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await agent.GetAsync($"{seed.Route}/source-control/findings")).StatusCode);
+
+        // File names that are no longer allowed are forgotten everywhere, and a branch name with a secret in it is never kept.
+        using (var forbidden = await owner.PutAsJsonAsync($"{seed.Repositories}/{connected.Repository.Id}/allowed-data", new AllowedRepositoryDataRequest(false, false)))
+            Assert.False((await forbidden.Content.ReadFromJsonAsync<RepositoryResponse>(Json))!.ChangedPaths);
+        Assert.All(await ChangeSetsAsync(), row => Assert.Empty(row.ChangedPaths));
+        Assert.DoesNotContain(await FindingsAsync(), row => row.Says.Contains("Card.cs", StringComparison.Ordinal));
+        (_, says) = await gitHub.AnswerAsync("push", Push("devweave/W-1-AKIAABCDEFGHIJKLMNOP", 'c'));
+        Assert.Contains("nothing of it is kept", says);
+        Assert.DoesNotContain(await FindingsAsync(), row => row.Branch.Contains("AKIA", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.Accepted, await gitHub.SendAsync("push", new { @ref = "refs/tags/v1", after = Head, commits = Array.Empty<object>() }));
+        Assert.Equal(HttpStatusCode.Unauthorized, await gitHub.SendAsync("push", Push(branch, 'd'), signature: null));
+    }
+
+    [Fact]
     public void A_secret_can_only_be_read_with_the_key_it_was_kept_under()
     {
         var protector = new AesSecretProtector("a signing key of at least 32 characters");
@@ -417,6 +549,18 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
         },
     };
 
+    private static object Push(string branch, char commit, string[]? files = null, DateTimeOffset? at = null, string[]? merged = null) => new
+    {
+        @ref = $"refs/heads/{branch}", after = new string(commit, 40), deleted = false, forced = false,
+        // What is merged from another branch comes along as a commit that is not new.
+        commits = new object[]
+        {
+            new { id = new string('f', 40), distinct = false, message = "Merge", added = merged ?? [], removed = Array.Empty<string>(), modified = Array.Empty<string>() },
+            new { id = new string(commit, 40), distinct = true, message = "Nothing in here counts.", added = files ?? [], removed = Array.Empty<string>(), modified = Array.Empty<string>() },
+        },
+        pushed_at = (at ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds(),
+    };
+
     private static object Check(string name, long id, string status, string? conclusion) => new
     {
         action = status == "completed" ? "completed" : "created",
@@ -434,7 +578,10 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
         public async Task<(HttpStatusCode Status, string Says)> AnswerAsync(string kind, object message, bool asForm = false, string? signature = Right)
         {
             var body = JsonSerializer.SerializeToNode(message)!.AsObject();
-            body["repository"] = JsonSerializer.SerializeToNode(new { id = 1, full_name = Repository });
+            // GitHub puts the time of a push on the repository.
+            var pushedAt = body["pushed_at"]?.GetValue<long>();
+            body.Remove("pushed_at");
+            body["repository"] = JsonSerializer.SerializeToNode(new { id = 1, full_name = Repository, pushed_at = pushedAt });
             var bytes = Encoding.UTF8.GetBytes(asForm ? $"payload={WebUtility.UrlEncode(body.ToJsonString())}" : body.ToJsonString());
             using var request = new HttpRequestMessage(HttpMethod.Post, Path) { Content = new ByteArrayContent(bytes) };
             request.Content.Headers.ContentType = new MediaTypeHeaderValue(asForm ? "application/x-www-form-urlencoded" : "application/json");

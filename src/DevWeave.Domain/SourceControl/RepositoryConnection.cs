@@ -34,13 +34,21 @@ public sealed class RepositoryConnection
     /// </summary>
     public bool PullRequestTitles { get; private set; }
 
+    /// <summary>
+    /// Whether DevWeave may keep the names of the files a push changed. Off until an Owner or Admin allows it. What is in the
+    /// files is never read, whatever this says.
+    /// </summary>
+    public bool ChangedPaths { get; private set; }
+    /// <summary>When GitHub last told about a push. Null means the webhook probably does not send pushes.</summary>
+    public DateTimeOffset? LastPushAt { get; private set; }
+
     public bool IsConnected => ProtectedSecret is not null;
 
     /// <summary>How the integration registry names the provider of every GitHub connection.</summary>
     public const string Provider = "github";
 
-    /// <summary>What a message may tell DevWeave and DevWeave keeps, in the names GitHub uses. The title only when it is allowed.</summary>
-    public static IReadOnlyList<string> MetadataFields(bool pullRequestTitles) =>
+    /// <summary>What a message may tell DevWeave and DevWeave keeps, in the names GitHub uses. Titles and file names only when they are allowed.</summary>
+    public static IReadOnlyList<string> MetadataFields(bool pullRequestTitles, bool changedPaths = false) =>
     [
         "pull_request.number",
         "pull_request.state",
@@ -54,7 +62,13 @@ public sealed class RepositoryConnection
         "status.context",
         "status.state",
         "status.target_url",
+        "push.ref",
+        "push.after",
+        "push.commits.id",
+        "push.commits.distinct",
+        "repository.pushed_at",
         .. pullRequestTitles ? new[] { "pull_request.title" } : [],
+        .. changedPaths ? new[] { "push.commits.added", "push.commits.modified", "push.commits.removed" } : [],
     ];
 
     /// <summary>The scope of its registry entry: which project hears about which repository.</summary>
@@ -65,7 +79,7 @@ public sealed class RepositoryConnection
     /// <summary>Where the registry entry's credential is: the encrypted secret on this connection, not in a vault.</summary>
     public string CredentialReference => $"repository-connection:{Id.Value}";
 
-    public IReadOnlyList<string> AllowedMetadataFields => MetadataFields(PullRequestTitles);
+    public IReadOnlyList<string> AllowedMetadataFields => MetadataFields(PullRequestTitles, ChangedPaths);
 
     private RepositoryConnection() { }
 
@@ -85,6 +99,7 @@ public sealed class RepositoryConnection
         ConnectedBy = actor;
         ConnectedAt = DateTimeOffset.UtcNow;
         LastHeardAt = null;
+        LastPushAt = null;
     }
 
     /// <summary>Stops listening. What GitHub said before stays.</summary>
@@ -92,7 +107,13 @@ public sealed class RepositoryConnection
 
     public void ListedAs(IntegrationId integrationId) => IntegrationId = integrationId;
 
-    public void AllowData(bool pullRequestTitles) => PullRequestTitles = pullRequestTitles;
+    public void AllowData(bool pullRequestTitles, bool changedPaths)
+    {
+        PullRequestTitles = pullRequestTitles;
+        ChangedPaths = changedPaths;
+    }
 
     public void Heard(DateTimeOffset at) => LastHeardAt = at;
+
+    public void HeardPush(DateTimeOffset at) => LastPushAt = at;
 }

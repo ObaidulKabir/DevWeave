@@ -405,6 +405,9 @@ public sealed class AuthorizePlanRebaseDecisionTests
         public Task<ChangeSet?> GetChangeSetByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default) => Unsupported<ChangeSet?>();
         public Task AddOfferAsync(ParticipationOffer offer, CancellationToken ct = default) => Unsupported();
         public Task<ParticipationOffer?> GetOfferByIdAsync(TenantId tenantId, ParticipationOfferId id, CancellationToken ct = default) => Unsupported<ParticipationOffer?>();
+        public Task<List<ChangeSet>> ListChangeSetsOfPackageAsync(TenantId tenantId, ProjectId projectId, WorkPackageId workPackageId, CancellationToken ct = default) => Unsupported<List<ChangeSet>>();
+        public Task<TaskLease?> GetLeaseByBranchAsync(TenantId tenantId, ProjectId projectId, string branch, CancellationToken ct = default) => Unsupported<TaskLease?>();
+        public Task<List<TaskLease>> ListLiveLeasesAsync(TenantId tenantId, ProjectId projectId, DateTimeOffset at, CancellationToken ct = default) => Unsupported<List<TaskLease>>();
         public Task AddQueueItemAsync(IntegrationQueueItem item, CancellationToken ct = default) => Unsupported();
         public Task<IntegrationQueueItem?> GetQueueItemByIdAsync(TenantId tenantId, IntegrationQueueItemId id, CancellationToken ct = default) => Unsupported<IntegrationQueueItem?>();
         public Task<List<IntegrationQueueItem>> ListQueueItemsByProjectAsync(TenantId tenantId, ProjectId projectId, int limit, CancellationToken ct = default) => Unsupported<List<IntegrationQueueItem>>();

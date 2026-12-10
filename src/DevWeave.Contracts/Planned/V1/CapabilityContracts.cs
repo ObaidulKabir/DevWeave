@@ -86,7 +86,7 @@ public sealed record PackageDraft(Guid CampaignId, Guid BaselineId, string Objec
 public sealed record LeaseRequest(Guid WorkPackageId, Guid RuntimeId, string ResourceScope,
     DateTimeOffset ExpiresAt, long ExpectedFence, string IdempotencyKey);
 public sealed record LeaseView(Guid Id, Guid WorkPackageId, Guid RuntimeId, string ResourceScope,
-    long Fence, DateTimeOffset ExpiresAt, string State);
+    long Fence, DateTimeOffset ExpiresAt, string State, string? Branch = null);
 public sealed record ChangeSetDraft(Guid WorkPackageId, Guid CodebaseTargetId, string ProviderRef,
     string CommitSha, IReadOnlyList<string> ChangedPathMetadata);
 public sealed record WorkspaceDraft(Guid WorkPackageId, string BaseCommitSha);

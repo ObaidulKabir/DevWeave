@@ -1,10 +1,11 @@
-import type { ChangeSet, CodebaseTarget, PullRequest, WorkItem, WorkPackageStatus, Workthrough } from './types';
+import type { ChangeSet, CodebaseTarget, PullRequest, SourceControlRules, WorkItem, WorkPackageStatus, Workthrough } from './types';
 
 /** The parts of the Source control page, in order. Other pages link to them as /source-control#work. */
 export const SOURCE_CONTROL_SECTIONS = [
   ['repositories', 'Repositories'],
   ['pins', 'Pinned commits'],
   ['work', 'Work in GitHub'],
+  ['noticed', 'What DevWeave noticed'],
   ['integration', 'Integration'],
   ['controls', 'Agent controls'],
   ['setup', 'Set up'],
@@ -59,6 +60,16 @@ export function groupPointers(pointers: CodebaseTarget[]): PointerGroup[] {
     group.waiting.sort(newest);
   }
   return [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
+/** The rules that need GitHub to tell about pushes. */
+const ABOUT_PUSHES = ['LeaseBranch', 'LiveLease', 'LeaseScope', 'ChangeSetsFromGitHub'];
+export const watchesPushes = (rules: SourceControlRules): boolean => rules.controls.some((control) => ABOUT_PUSHES.includes(control.control) && control.mode !== 'Off');
+
+/** A commit that an agent reported and GitHub confirmed is there once, as the agent's: that is the one to integrate. */
+export function withoutDoubles(changeSets: ChangeSet[]): ChangeSet[] {
+  const confirmed = changeSets.filter((entry) => entry.onGitHub === 'Confirmed');
+  return changeSets.filter((entry) => entry.origin !== 'GitHub' || !confirmed.some((report) => report.workPackageId === entry.workPackageId && entry.commitSha.toLowerCase().startsWith(report.commitSha.toLowerCase())));
 }
 
 /** A work package or a planned work item, with everything known about it on the git host. */

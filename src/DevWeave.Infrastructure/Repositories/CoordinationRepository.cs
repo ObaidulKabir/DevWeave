@@ -407,6 +407,18 @@ public sealed class CoordinationRepository : ICoordinationRepository
             .Where(c => c.TenantId == tenantId && c.ProjectId == projectId && ids.Contains(c.Id))
             .ToListAsync(ct);
 
+    public Task<List<ChangeSet>> ListChangeSetsOfPackageAsync(TenantId tenantId, ProjectId projectId, WorkPackageId workPackageId, CancellationToken ct = default) =>
+        _context.ChangeSets.Where(c => c.TenantId == tenantId && c.ProjectId == projectId && c.WorkPackageId == workPackageId).ToListAsync(ct);
+
+    public Task<TaskLease?> GetLeaseByBranchAsync(TenantId tenantId, ProjectId projectId, string branch, CancellationToken ct = default) =>
+        _context.TaskLeases.AsNoTracking().FirstOrDefaultAsync(l => l.TenantId == tenantId && l.ProjectId == projectId && l.Branch == branch, ct);
+
+    public Task<List<TaskLease>> ListLiveLeasesAsync(TenantId tenantId, ProjectId projectId, DateTimeOffset at, CancellationToken ct = default) =>
+        _context.TaskLeases.AsNoTracking()
+            .Where(l => l.TenantId == tenantId && l.ProjectId == projectId && l.Status == LeaseStatus.Active && l.ExpiresAt > at)
+            .OrderBy(l => l.CreatedAt)
+            .ToListAsync(ct);
+
     public async Task<ChangeSet?> GetChangeSetByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default)
     {
         return await _context.ChangeSets

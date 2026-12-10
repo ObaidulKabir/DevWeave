@@ -23,6 +23,13 @@ public sealed class TaskLease
     public DateTimeOffset ExpiresAt { get; private set; }
     public LeaseStatus Status { get; private set; }
     public DateTimeOffset CreatedAt { get; }
+    /// <summary>The branch its holder pushes to. Null for leases from before leases had one.</summary>
+    public string? Branch { get; private set; }
+    /// <summary>When it was released, revoked or found to have run out. Null while it is active.</summary>
+    public DateTimeOffset? EndedAt { get; private set; }
+
+    /// <summary>When it ended or will end. Null for a lease that ended before DevWeave kept the time.</summary>
+    public DateTimeOffset? EndsAt => EndedAt ?? (Status == LeaseStatus.Active ? ExpiresAt : null);
 
     private TaskLease(
         LeaseId id,
@@ -70,6 +77,8 @@ public sealed class TaskLease
             DateTimeOffset.UtcNow);
     }
 
+    public void WorksOn(string branch) => Branch = branch;
+
     public void Renew(long expectedFence, DateTimeOffset newExpiry)
     {
         if (Fence != expectedFence)
@@ -87,6 +96,7 @@ public sealed class TaskLease
             throw new InvalidOperationException("Fencing token mismatch.");
 
         Status = LeaseStatus.Released;
+        End();
     }
 
     /// <summary>
@@ -99,6 +109,7 @@ public sealed class TaskLease
             throw new InvalidOperationException("Lease is not active.");
 
         Status = LeaseStatus.Expired;
+        End();
     }
 
     /// <summary>
@@ -111,5 +122,13 @@ public sealed class TaskLease
             throw new InvalidOperationException("Lease is not active.");
 
         Status = LeaseStatus.Revoked;
+        End();
+    }
+
+    /// <summary>One that ran out some time ago ended then, not when somebody noticed.</summary>
+    private void End()
+    {
+        var now = DateTimeOffset.UtcNow;
+        EndedAt = ExpiresAt < now ? ExpiresAt : now;
     }
 }

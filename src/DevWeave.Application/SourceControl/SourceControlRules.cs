@@ -15,6 +15,7 @@ namespace DevWeave.Application.SourceControl;
 /// </summary>
 public sealed class SourceControlRules(
     ISourceControlPolicyRepository policies,
+    ISourceControlRepository sourceControl,
     IPrincipalRepository principals,
     IProjectMembershipRepository memberships,
     IMembershipRepository tenantMemberships,
@@ -29,6 +30,20 @@ public sealed class SourceControlRules(
     {
         await ProjectWorkAuthorization.EnsureCanReadAsync(principals, memberships, tenantId, projectId, actor, ct, tenantMemberships);
         return await policies.ListAsync(tenantId, projectId, MaxHistory, ct);
+    }
+
+    /// <summary>
+    /// Each control with the modes this project can choose now. The one it has stays in the list, also when something it needs has
+    /// gone since.
+    /// </summary>
+    public async Task<IReadOnlyList<AgentControlInfo>> OfferedAsync(TenantId tenantId, ProjectId projectId, SourceControlPolicy? current, CancellationToken ct = default)
+    {
+        var connections = await sourceControl.ListConnectionsAsync(tenantId, projectId, ct);
+        return AgentControls.All.Select(info => AgentControls.MissingFor(info.Control, connections) is not { } missing ? info : info with
+        {
+            Modes = info.Modes.Where(mode => mode == ControlMode.Off || mode == current?.ModeOf(info.Control)).ToArray(),
+            Needs = missing,
+        }).ToArray();
     }
 
     /// <summary>The rules in force, or null when every control is off. For callers that already checked who asks.</summary>
@@ -49,13 +64,14 @@ public sealed class SourceControlRules(
         IReadOnlyDictionary<AgentControl, ControlMode> changes, string reason, CancellationToken ct = default)
     {
         await ProjectWorkAuthorization.EnsureMemberAsync(memberships, tenantId, projectId, actor, reviewerOnly: true, ct, tenantMemberships);
+        var previous = await policies.GetCurrentAsync(tenantId, projectId, ct);
+        var offered = await OfferedAsync(tenantId, projectId, previous, ct);
         foreach (var (control, mode) in changes)
         {
-            var info = AgentControls.Of(control);
+            var info = offered.Single(known => known.Control == control);
             if (!info.Modes.Contains(mode))
                 throw new ArgumentException($"\"{info.Name}\" cannot be set to {mode}. {info.Needs}".TrimEnd());
         }
-        var previous = await policies.GetCurrentAsync(tenantId, projectId, ct);
         if ((previous?.Version ?? 0) != expectedVersion)
             throw new ConflictException("Somebody else changed the rules in the meantime. Look at them again before you change them.");
         if (changes.All(change => (previous?.ModeOf(change.Key) ?? ControlMode.Off) == change.Value))

@@ -42,6 +42,10 @@ public sealed class TaskLeaseConfiguration : IEntityTypeConfiguration<TaskLease>
         builder.Property(l => l.ExpiresAt);
         builder.Property(l => l.CreatedAt);
 
+        builder.Property(l => l.Branch).HasMaxLength(255);
+        builder.Ignore(l => l.EndsAt);
+        builder.HasIndex(l => new { l.TenantId, l.ProjectId, l.Branch });
+
         builder.HasIndex(l => new { l.WorkPackageId, l.ResourceScope })
             .IsUnique()
             .HasFilter("\"Status\" = 'Active'");

@@ -70,6 +70,7 @@ public static class DependencyInjection
         services.AddScoped<SourceControl.PullRequestReader>();
         services.AddScoped<SourceControl.RepositoryPointers>();
         services.AddScoped<SourceControl.SourceControlRules>();
+        services.AddScoped<SourceControl.WatchPushes>();
         services.AddScoped<SourceControl.SourceControlReader>();
         services.AddScoped<DevWeave.Application.Assistant.AssistantService>();
         services.AddScoped<DevWeave.Application.Knowledge.KnowledgeNeighbourhood>();

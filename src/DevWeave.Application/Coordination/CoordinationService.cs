@@ -59,6 +59,7 @@ public sealed class CoordinationService :
     private readonly IMembershipRepository? _tenantMemberships;
     private readonly ContinueUnaffectedWork _continueUnaffected;
     private readonly SourceControlRules _rules;
+    private readonly ISourceControlRepository _sourceControl;
 
     public CoordinationService(
         ICoordinationRepository repository,
@@ -83,6 +84,7 @@ public sealed class CoordinationService :
         ISemanticConflictRepository semanticConflicts,
         ContinueUnaffectedWork continueUnaffected,
         SourceControlRules rules,
+        ISourceControlRepository sourceControl,
         IEntitlementEvaluator? entitlements = null,
         IMembershipRepository? tenantMemberships = null)
     {
@@ -108,6 +110,7 @@ public sealed class CoordinationService :
         _semanticConflicts = semanticConflicts;
         _continueUnaffected = continueUnaffected;
         _rules = rules;
+        _sourceControl = sourceControl;
         _entitlements = entitlements;
         _tenantMemberships = tenantMemberships;
     }
@@ -395,7 +398,7 @@ public sealed class CoordinationService :
 
     public async Task<LeaseView> AcquireAsync(AuthorizedScope scope, LeaseRequest request, CancellationToken ct = default)
     {
-        await RequireOpenPackageAsync(scope, request.WorkPackageId, "leased", ct);
+        var package = await RequireOpenPackageAsync(scope, request.WorkPackageId, "leased", ct);
         if (await _repository.IsTargetKilledAsync(scope.TenantId, KillSwitchTargetType.Runtime, request.RuntimeId, ct) ||
             await _repository.IsTargetKilledAsync(scope.TenantId, KillSwitchTargetType.AgentPrincipal, scope.ActorId.Value, ct))
             throw new ConflictException("This runtime or agent has been stopped by a kill switch and cannot take new work.");
@@ -427,6 +430,12 @@ public sealed class CoordinationService :
             request.ResourceScope,
             DateTimeOffset.UtcNow.Ticks, // Fencing token
             request.ExpiresAt - DateTimeOffset.UtcNow);
+
+        var keys = new List<string>();
+        foreach (var id in package.ScopeWorkItemIds)
+            if (await _work.GetWorkItemAsync(scope.TenantId, scope.ProjectId!, new WorkItemId(id), ct) is { } item)
+                keys.Add(item.Key);
+        lease.WorksOn(LeaseBranches.NameFor(lease.Id, keys, package.Key));
 
         await _repository.AddLeaseAsync(lease, ct);
         await _uow.SaveChangesAsync(ct);
@@ -1201,6 +1210,10 @@ public sealed class CoordinationService :
             draft.ProviderRef,
             draft.CommitSha,
             draft.ChangedPathMetadata);
+        // Agents push first and report afterwards, so GitHub has often told about this commit already.
+        if ((await _repository.ListChangeSetsOfPackageAsync(scope.TenantId, scope.ProjectId!, changeSet.WorkPackageId, ct))
+            .FirstOrDefault(known => known.Origin == ChangeSetOrigin.GitHub && changeSet.IsCommit(known.CommitSha)) is { } pushed)
+            changeSet.SeenOnGitHub(pushed.RecordedAt);
 
         await _repository.AddChangeSetAsync(changeSet, ct);
         await _uow.SaveChangesAsync(ct);
@@ -1697,8 +1710,13 @@ public sealed class CoordinationService :
             assignment?.SnapshotRevisionIds,
             decision?.ContinuationWorkPackageId?.Value,
             drift,
-            await DescribeIntegrationsAsync(scope, package.Id, ct));
+            await DescribeIntegrationsAsync(scope, package.Id, ct),
+            (await _sourceControl.ListFindingsAsync(scope.TenantId, scope.ProjectId!, package.Id, NewestFindings, ct))
+                .Select(finding => new WorkFindingView(finding.Control.ToString(), finding.Outcome.ToString(), finding.Says, finding.Branch, finding.CommitSha, finding.SeenAt))
+                .ToArray());
     }
+
+    private const int NewestFindings = 10;
 
     /// <summary>The newest first. Older ones only tell what was put right since.</summary>
     private async Task<IReadOnlyList<WorkIntegrationView>> DescribeIntegrationsAsync(AuthorizedScope scope, WorkPackageId packageId, CancellationToken ct)
@@ -1850,5 +1868,6 @@ public sealed class CoordinationService :
         l.ResourceScope,
         l.Fence,
         l.ExpiresAt,
-        l.Status.ToString());
+        l.Status.ToString(),
+        l.Branch);
 }

@@ -11,6 +11,8 @@ public static class RepositoryEndpoints
 {
     /// <summary>GitHub's messages about pull requests and tests are far smaller. Anybody may call the address, so there is a limit.</summary>
     private const int MaxMessageBytes = 1_000_000;
+    /// <summary>A push lists its commits with the files each one changed, so it can be larger.</summary>
+    private const int MaxPushBytes = 5_000_000;
 
     public static IEndpointRouteBuilder MapRepositoryEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -64,7 +66,7 @@ public static class RepositoryEndpoints
         try
         {
             var connection = await repositories.AllowDataAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(repositoryId),
-                request.PullRequestTitles, ct);
+                request.PullRequestTitles, request.ChangedPaths, ct);
             return Results.Ok(Map(connection));
         }
         catch (NotFoundException) { return Results.NotFound(); }
@@ -73,8 +75,8 @@ public static class RepositoryEndpoints
     private static async Task<IResult> ReceiveAsync(Guid tenantId, Guid projectId, Guid repositoryId, HttpRequest request,
         ReceiveGitHubMessage receive, CancellationToken ct)
     {
-        if (await ReadAsync(request, ct) is not { } body)
-            return Answer(StatusCodes.Status413PayloadTooLarge, "This message is too large. DevWeave only needs pull requests, check runs and statuses.");
+        if (await ReadAsync(request, request.Headers["X-GitHub-Event"] == "push" ? MaxPushBytes : MaxMessageBytes, ct) is not { } body)
+            return Answer(StatusCodes.Status413PayloadTooLarge, "This message is too large. DevWeave only needs pull requests, check runs, statuses and pushes of an ordinary size.");
         var reply = await receive.ExecuteAsync(new(tenantId), new(projectId), new(repositoryId), request.Headers["X-GitHub-Event"],
             request.Headers["X-Hub-Signature-256"], request.ContentType, body, ct);
         return Answer(reply.Answer switch
@@ -91,16 +93,16 @@ public static class RepositoryEndpoints
     }
 
     /// <summary>The message exactly as it was sent, because that is what is signed. Null when it is too large.</summary>
-    private static async Task<byte[]?> ReadAsync(HttpRequest request, CancellationToken ct)
+    private static async Task<byte[]?> ReadAsync(HttpRequest request, int most, CancellationToken ct)
     {
-        if (request.ContentLength > MaxMessageBytes)
+        if (request.ContentLength > most)
             return null;
         using var buffer = new MemoryStream();
         var part = new byte[16 * 1024];
         int read;
         while ((read = await request.Body.ReadAsync(part, ct)) > 0)
         {
-            if (buffer.Length + read > MaxMessageBytes)
+            if (buffer.Length + read > most)
                 return null;
             buffer.Write(part, 0, read);
         }
@@ -109,5 +111,5 @@ public static class RepositoryEndpoints
 
     private static RepositoryResponse Map(RepositoryConnection connection) => new(connection.Id.Value, connection.Repository,
         $"/tenants/{connection.TenantId.Value}/projects/{connection.ProjectId.Value}/repositories/{connection.Id.Value}/github",
-        connection.ConnectedAt, connection.LastHeardAt, connection.PullRequestTitles);
+        connection.ConnectedAt, connection.LastHeardAt, connection.PullRequestTitles, connection.ChangedPaths, connection.LastPushAt);
 }

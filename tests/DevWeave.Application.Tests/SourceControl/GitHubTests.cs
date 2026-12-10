@@ -47,6 +47,35 @@ public sealed class GitHubTests
     }
 
     [Fact]
+    public void A_push_is_read_without_what_people_wrote_in_their_commits()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var (head, older) = (new string('a', 40), new string('b', 40));
+        JsonElement Message(string reference, bool deleted = false, object? pushedAt = null) => JsonSerializer.SerializeToElement(new
+        {
+            @ref = reference, after = deleted ? new string('0', 40) : head, deleted, repository = new { full_name = "acme/shop", pushed_at = pushedAt ?? now.AddHours(-1).ToUnixTimeSeconds() },
+            commits = new object[]
+            {
+                new { id = older, distinct = false, message = "Merge main", added = new[] { "a.cs" }, removed = Array.Empty<string>(), modified = Array.Empty<string>() },
+                new { id = head, distinct = true, message = "password=hunter2", added = new[] { "b.cs" }, removed = new[] { "c.cs" }, modified = new[] { "d.cs" } },
+                new { id = "not a commit" },
+            },
+        });
+
+        var push = GitHubMessages.Push(Message("refs/heads/feature/w-1"), now)!;
+        Assert.Equal(("feature/w-1", head, true), (push.Branch, push.HeadSha, push.Complete));
+        Assert.InRange(push.At, now.AddMinutes(-61), now.AddMinutes(-59));
+        Assert.Equal([(older, false, "a.cs"), (head, true, "b.cs,d.cs,c.cs")], push.Commits.Select(commit => (commit.Sha, commit.Distinct, string.Join(',', commit.Paths))));
+
+        // A tag and a deleted branch are no push to a branch, and a time that has not come yet is not believed.
+        Assert.Null(GitHubMessages.Push(Message("refs/tags/v1"), now));
+        Assert.Null(GitHubMessages.Push(Message("refs/heads/feature/w-1", deleted: true), now));
+        Assert.Null(GitHubMessages.Push(JsonSerializer.SerializeToElement(new { @ref = "refs/heads/x" }), now));
+        foreach (var odd in new object[] { now.AddDays(1).ToUnixTimeSeconds(), long.MaxValue, -5, "2026-12-11" })
+            Assert.Equal(now, GitHubMessages.Push(Message("refs/heads/x", pushedAt: odd), now)!.At);
+    }
+
+    [Fact]
     public void A_message_is_read_as_json_or_as_the_form_github_offers_first()
     {
         const string json = "{\"repository\":{\"full_name\":\"acme/shop\"},\"title\":\"50% & more + ক\"}";

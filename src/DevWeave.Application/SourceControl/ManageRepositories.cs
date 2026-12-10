@@ -70,19 +70,24 @@ public sealed class ManageRepositories(
         return new ConnectedRepository(connection, secret);
     }
 
-    /// <summary>Says what GitHub may tell DevWeave about pull requests besides numbers, states, branches and tests: for now, their titles.</summary>
+    /// <summary>
+    /// Says what GitHub may tell DevWeave about pull requests besides numbers, states, branches and tests: their titles, and the names of
+    /// the files a push changed. What is not given stays as it is.
+    /// </summary>
     public async Task<RepositoryConnection> AllowDataAsync(TenantId tenantId, ProjectId projectId, PrincipalId actor, RepositoryConnectionId id,
-        bool pullRequestTitles, CancellationToken ct = default)
+        bool pullRequestTitles, bool? changedPaths = null, CancellationToken ct = default)
     {
         await ProjectWorkAuthorization.EnsureMemberAsync(memberships, tenantId, projectId, actor, reviewerOnly: true, ct, tenantMemberships);
         var connection = await sourceControl.GetConnectionAsync(tenantId, projectId, id, ct);
         if (connection is not { IsConnected: true })
             throw new NotFoundException("The repository is not connected to this project.");
-        connection.AllowData(pullRequestTitles);
+        connection.AllowData(pullRequestTitles, changedPaths ?? connection.ChangedPaths);
         await RegistryEntryAsync(connection, ct);
         // Titles that were kept while it was allowed are not kept any longer either.
         if (!pullRequestTitles)
             await sourceControl.ForgetTitlesAsync(connection, ct);
+        if (!connection.ChangedPaths)
+            await sourceControl.ForgetChangedPathsAsync(connection, ct);
         await RecordAsync(connection, actor, "project.repository.allowed_data_changed", ct);
         return connection;
     }
@@ -123,6 +128,7 @@ public sealed class ManageRepositories(
                 repository = connection.Repository,
                 integrationId = connection.IntegrationId?.Value,
                 pullRequestTitles = connection.PullRequestTitles,
+                changedPaths = connection.ChangedPaths,
             })), ct);
         await unitOfWork.SaveChangesAsync(ct);
     }

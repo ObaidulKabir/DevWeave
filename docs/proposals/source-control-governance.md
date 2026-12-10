@@ -105,7 +105,7 @@ Server). So DevWeave has these ways to govern:
 
 | # | Control | Watch | Enforce | Enforce needs |
 | --- | --- | --- | --- | --- |
-| A | **Push to the lease's branch.** Each lease works on its own branch, `devweave/<work key>-<fence>`, for example `devweave/W-12-f3` (MCO-BR-07) | Flags agent pushes and pull requests from any other branch | GitHub branch rules let agents create and update only `devweave/**`. People keep full access | Rulesets. Agents' GitHub accounts must not be repository admins |
+| A | **Push to the lease's branch.** Each lease works on its own branch, `devweave/<work key>-<start of the lease's id>`, for example `devweave/W-12-1f3a9c2e` (MCO-BR-07). Not the fence: anybody can read a branch name, and the fence is what lets a holder renew | Flags agent pushes and pull requests from any other branch | GitHub branch rules let agents create and update only `devweave/**`. People keep full access | Rulesets. Agents' GitHub accounts must not be repository admins |
 | B | **Push only while holding a live lease** | Flags a push to a lease branch after its lease expired, was released or was stopped | No live lease, no token (control H) | Control H, so R2 |
 | C | **Stay inside the lease's scope.** Changed paths must sit inside the lease's `resourceScope` | Flags each push that changes paths outside it | The merge check fails until the out-of-scope changes are gone | Changed paths allowed, and control F |
 | D | **Start from the pinned commit.** The branch must contain the campaign's pinned commit | Flags a branch that does not | The merge check fails | Control F |
@@ -212,7 +212,8 @@ page. It shows the same records.
   summary of the rules. `get_implementation_bundle` carries the same summary.
 - **New pointers:** with control I on Enforce, `register_codebase_target` answers that the pointer waits for the
   owner on Source control, and `list_codebase_targets` lists accepted pointers only.
-- **Findings and refusals** reach the agent on its work's channel, with what to fix. Watch findings are advice;
+- **Findings and refusals** reach the agent in `findings` of `get_work_status`, with what to fix. (Not on the work's
+  channel: every message there has a sender with a runtime, and DevWeave has none.) Watch findings are advice;
   Enforce refusals say what blocks the merge.
 - **Text from GitHub** shown to an agent (pull-request titles, check names) is marked as data from GitHub, not
   instructions, and has already passed the content policy.

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { workRows } from '../../lib/sourceControl';
+import { withoutDoubles, workRows } from '../../lib/sourceControl';
 import type { ChangeSet, WorkItem, WorkPackageStatus } from '../../lib/types';
 import { whenWords } from '../../lib/workStatus';
 import { Panel } from '../Panel';
@@ -19,9 +19,9 @@ export function WorkSection({ packages, changeSets, workItems, connected, nameOf
   connected: boolean | null;
   nameOf: (id?: string | null) => string;
 }) {
-  const rows = workRows(packages, changeSets ?? [], workItems);
+  const rows = workRows(packages, withoutDoubles(changeSets ?? []), workItems);
   return (
-    <Panel title="Work in GitHub" subtitle="Commits are what agents reported, and DevWeave has not checked them. Pull requests and their tests come from GitHub itself.">
+    <Panel title="Work in GitHub" subtitle="Commits are what agents reported, unless it says that GitHub confirmed them. Pull requests and their tests come from GitHub itself.">
       {changeSets === null ? (
         <p className="px-5 pt-5 text-sm text-[var(--danger)]" role="alert">The reported commits could not be read. Reload the page to try again.</p>
       ) : null}
@@ -56,8 +56,12 @@ export function WorkSection({ packages, changeSets, workItems, connected, nameOf
                       Commit <CommitLink sha={entry.commitSha} href={entry.commitUrl} />
                       {entry.repositoryId ? ` in ${entry.repositoryId}` : ', in a repository this project does not list'}
                       {entry.pullRequestUrl ? <>, <PullRequestLink href={entry.pullRequestUrl} /></>
+                        : entry.origin === 'GitHub' ? ', pushed to the branch of the lease'
                         : entry.providerRef ? <>, reported as <span className="break-all font-mono text-xs">{entry.providerRef}</span></> : null}
                       <span className="text-[var(--muted)]">, {whenWords(entry.recordedAt)}</span>
+                      {entry.origin === 'GitHub' ? <span className="ml-2 rounded-full bg-teal-50 px-2 py-0.5 text-xs font-semibold text-[var(--signal)]">From GitHub</span>
+                        : entry.onGitHub === 'Confirmed' ? <span className="ml-2 rounded-full bg-teal-50 px-2 py-0.5 text-xs font-semibold text-[var(--signal)]">Confirmed by GitHub</span>
+                        : entry.onGitHub === 'NotSeen' ? <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">Not seen on the lease’s branch</span> : null}
                       {entry.changedPaths.length > 0 ? (
                         <details className="text-xs text-[var(--muted)]">
                           <summary className="cursor-pointer">{entry.changedPaths.length} changed {entry.changedPaths.length === 1 ? 'file' : 'files'}</summary>

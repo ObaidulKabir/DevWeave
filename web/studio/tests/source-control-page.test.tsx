@@ -2,8 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/lib/api';
-import { gitHubCommit, gitHubRepository, groupPointers, nextStage, webAddress, workRows } from '../src/lib/sourceControl';
-import type { ChangeSet, CodebaseTarget, IntegrationQueueItem, PullRequest, SourceControlRules, WorkItem, WorkPackageStatus } from '../src/lib/types';
+import { gitHubCommit, gitHubRepository, groupPointers, nextStage, webAddress, withoutDoubles, workRows } from '../src/lib/sourceControl';
+import type { ChangeSet, CodebaseTarget, IntegrationQueueItem, PullRequest, SourceControlFinding, SourceControlRules, WorkItem, WorkPackageStatus } from '../src/lib/types';
 import { SourceControlPage } from '../src/pages/SourceControlPage';
 
 const apiFetch = vi.hoisted(() => vi.fn());
@@ -74,6 +74,14 @@ describe('what the page works out by itself', () => {
     ]);
   });
 
+  it('shows a commit once when an agent reported it and GitHub confirmed it', () => {
+    const report = changeSet({ id: 'agent', commitSha: NEW.slice(0, 7), origin: 'Agent', onGitHub: 'Confirmed' });
+    const pushed = changeSet({ id: 'pushed', origin: 'GitHub' });
+    const other = changeSet({ id: 'other', origin: 'GitHub', commitSha: OLD });
+    expect(withoutDoubles([report, pushed, other]).map((entry) => entry.id)).toEqual(['agent', 'other']);
+    expect(withoutDoubles([changeSet({ id: 'agent', origin: 'Agent', onGitHub: 'NotSeen' }), pushed]).map((entry) => entry.id)).toEqual(['agent', 'pushed']);
+  });
+
   it('knows which step usually comes next', () => {
     expect(['Queued', 'Processing', 'Reviewed', 'Tested', 'Merged', 'Verified'].map(nextStage)).toEqual(['Reviewed', 'Reviewed', 'Tested', 'Merged', 'Verified', 'Accept']);
   });
@@ -109,6 +117,7 @@ describe('the Source control page', () => {
       [`${PROJECT}/repositories`]: [{ id: 'g1', repository: 'acme/shop', path: '/x', connectedAt: '2026-12-07T10:00:00Z', lastHeardAt: '2026-12-10T10:00:00Z' }],
       [`${PROJECT}/work-items`]: [],
       [`${PROJECT}/source-control/policy`]: rules(),
+      [`${PROJECT}/source-control/findings`]: [],
     };
     apiFetch.mockImplementation((path: string, init?: RequestInit) => {
       if (init?.method === 'POST') return Promise.resolve({ id: 'done' });
@@ -116,7 +125,7 @@ describe('the Source control page', () => {
     });
   });
 
-  it('brings everything together in six parts', async () => {
+  it('brings everything together in seven parts', async () => {
     open();
     const repositories = within(await section('Repositories'));
     expect(repositories.getByRole('link', { name: 'acme/shop' }).getAttribute('href')).toBe('https://github.com/acme/shop');
@@ -140,7 +149,7 @@ describe('the Source control page', () => {
     expect(record.getByText(/so it is not shown/)).toBeTruthy();
 
     const parts = within(screen.getByRole('navigation', { name: 'On this page' })).getAllByRole('link');
-    expect(parts.map((link) => link.getAttribute('href'))).toEqual(['repositories', 'pins', 'work', 'integration', 'controls', 'setup'].map((id) => `/source-control#${id}`));
+    expect(parts.map((link) => link.getAttribute('href'))).toEqual(['repositories', 'pins', 'work', 'noticed', 'integration', 'controls', 'setup'].map((id) => `/source-control#${id}`));
     parts.forEach((link) => expect(document.getElementById(link.getAttribute('href')!.split('#')[1])).toBeTruthy());
   });
 
@@ -198,7 +207,7 @@ describe('the Source control page', () => {
     const controls = within(await section('Agent controls'));
     const mode = await controls.findByLabelText('Agents add repositories') as HTMLSelectElement;
     expect(controls.queryByRole('button', { name: 'Save' })).toBeNull();
-    expect(controls.getByText('1 more to come')).toBeTruthy();
+    expect(controls.getByText('1 not available yet')).toBeTruthy();
     expect(controls.getByText(/Needs the DevWeave GitHub App/)).toBeTruthy();
 
     fireEvent.change(mode, { target: { value: 'Enforce' } });
@@ -211,6 +220,34 @@ describe('the Source control page', () => {
     expect(controls.getByText('Agents add repositories: Enforce')).toBeTruthy();
     expect(controls.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(puts[1]).toEqual([`${PROJECT}/source-control/policy`, { expectedVersion: 0, modes: { AgentPointers: 'Enforce' }, reason: 'We choose.' }]);
+  });
+
+  it('says what was noticed about pushes, and when GitHub does not tell about them', async () => {
+    const finding: SourceControlFinding = {
+      id: 'f1', control: 'LeaseScope', controlName: 'Stay inside the scope of the lease', mode: 'Watch', outcome: 'Flagged', says: 'Changed 1 file outside the scope of the lease (src/Shop): src/Pay/Card.cs.',
+      repository: 'acme/shop', branch: 'devweave/W-1-1f3a9c2e', commitSha: NEW, commitUrl: `https://github.com/acme/shop/commit/${NEW}`, workPackageId: 'w1', packageKey: 'checkout', agentId: 'a1', seenAt: '2026-12-11T10:00:00Z',
+    };
+    answers[`${PROJECT}/source-control/findings`] = [finding];
+    answers[`${PROJECT}/coordination/change-sets`] = [changeSet({ origin: 'Agent', onGitHub: 'NotSeen' }), changeSet({ id: 's2', origin: 'GitHub', commitSha: OLD, providerRef: 'github:branch/devweave/W-1-1f3a9c2e', pullRequestUrl: null })];
+    answers[`${PROJECT}/source-control/policy`] = rules({ controls: [{ control: 'LeaseScope', name: 'Stay inside the scope of the lease', says: 'Watch notes it.', mode: 'Watch', modes: ['Off', 'Watch'], needs: null }] });
+    open();
+    const noticed = within(await section('What DevWeave noticed'));
+    expect(noticed.getByText('Breaks a rule')).toBeTruthy();
+    expect(noticed.getByText(/outside the scope of the lease \(src\/Shop\)/)).toBeTruthy();
+    expect(noticed.getByRole('link', { name: NEW.slice(0, 7) }).getAttribute('href')).toBe(finding.commitUrl);
+    expect(noticed.getByRole('link', { name: 'checkout' }).getAttribute('href')).toBe('/source-control#package-w1');
+    const work = within(await section('Work in GitHub'));
+    expect(work.getByText('Not seen on the lease’s branch')).toBeTruthy();
+    expect(work.getByText('From GitHub')).toBeTruthy();
+    // The webhook was set up when DevWeave still asked to leave pushes out.
+    expect(await within(await section('Agent controls')).findByText(/GitHub has not told about any push yet/)).toBeTruthy();
+    cleanup();
+
+    answers[`${PROJECT}/source-control/findings`] = [];
+    answers[`${PROJECT}/source-control/policy`] = rules();
+    open();
+    expect(await within(await section('What DevWeave noticed')).findByText(/No rule about pushes is on/)).toBeTruthy();
+    expect(screen.queryByText(/GitHub has not told about any push yet/)).toBeNull();
   });
 
   it('records a step with a note, and asks before a decision that cannot be undone', async () => {

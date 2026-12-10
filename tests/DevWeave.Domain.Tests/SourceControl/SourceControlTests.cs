@@ -64,8 +64,12 @@ public sealed class SourceControlTests
         Assert.DoesNotContain("pull_request.title", _connection.AllowedMetadataFields);
         Assert.Contains("pull_request.head.sha", _connection.AllowedMetadataFields);
 
-        _connection.AllowData(pullRequestTitles: true);
+        _connection.AllowData(pullRequestTitles: true, changedPaths: false);
         Assert.Contains("pull_request.title", _connection.AllowedMetadataFields);
+        Assert.DoesNotContain("push.commits.added", _connection.AllowedMetadataFields);
+        _connection.AllowData(pullRequestTitles: false, changedPaths: true);
+        Assert.DoesNotContain("pull_request.title", _connection.AllowedMetadataFields);
+        Assert.Contains("push.commits.added", _connection.AllowedMetadataFields);
 
         var integration = Integration.Connect(_connection.TenantId, RepositoryConnection.Provider, _connection.IntegrationScope,
             _connection.CredentialReference, RepositoryConnection.MetadataFields(false));

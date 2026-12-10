@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ControlsSection } from '../components/source-control/ControlsSection';
+import { FindingsSection } from '../components/source-control/FindingsSection';
 import { IntegrationSection } from '../components/source-control/IntegrationSection';
 import { PinsSection } from '../components/source-control/PinsSection';
 import { RepositoriesSection } from '../components/source-control/RepositoriesSection';
@@ -8,7 +9,7 @@ import { SetupSection } from '../components/source-control/SetupSection';
 import { WorkSection } from '../components/source-control/WorkSection';
 import { apiFetch } from '../lib/api';
 import { isDecided, SOURCE_CONTROL_SECTIONS } from '../lib/sourceControl';
-import type { Campaign, ChangeSet, CodebaseTarget, ConnectedRepository, IntegrationEntry, IntegrationQueueItem, ProjectReference, WorkPackageStatus } from '../lib/types';
+import type { Campaign, ChangeSet, CodebaseTarget, ConnectedRepository, IntegrationEntry, IntegrationQueueItem, ProjectReference, SourceControlFinding, WorkPackageStatus } from '../lib/types';
 import { useFreshWork } from '../lib/useFreshWork';
 import { usePrincipalLabels } from '../lib/usePrincipalLabels';
 import { useWorkspace } from '../workspace/WorkspaceContext';
@@ -20,6 +21,7 @@ interface Loaded {
   packages: WorkPackageStatus[];
   changeSets: ChangeSet[] | null;
   queue: IntegrationQueueItem[] | null;
+  findings: SourceControlFinding[] | null;
   references: ProjectReference[];
   integrations: IntegrationEntry[];
 }
@@ -38,6 +40,7 @@ export function SourceControlPage() {
   const gitHub = useFreshWork();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [connections, setConnections] = useState<ConnectedRepository[] | null>(null);
+  const [watching, setWatching] = useState<boolean | null>(null);
   const base = `/tenants/${tenantId}/projects/${projectId}`;
   const ready = Boolean(live && tenantId && projectId);
   /** Counts the times the page asked. An answer that another question has overtaken is thrown away. */
@@ -46,24 +49,26 @@ export function SourceControlPage() {
   const load = useCallback(async () => {
     asked.current += 1;
     const turn = asked.current;
-    const [pointers, campaigns, changeSets, queue, references, integrations] = await Promise.all([
+    const [pointers, campaigns, changeSets, queue, findings, references, integrations] = await Promise.all([
       list<CodebaseTarget>(`${base}/coordination/codebase-targets?includeRetired=true`),
       list<Campaign>(`${base}/coordination/campaigns`),
       list<ChangeSet>(`${base}/coordination/change-sets`),
       list<IntegrationQueueItem>(`${base}/coordination/integration-queue`),
+      list<SourceControlFinding>(`${base}/source-control/findings`),
       list<ProjectReference>(`${base}/references`),
       // Only workspace Owners and Admins can read the registry. Everybody else does not see that part.
       list<IntegrationEntry>(`/tenants/${tenantId}/integrations?projectId=${projectId}`),
     ]);
     const packages = await Promise.all((campaigns ?? []).map((campaign) => list<WorkPackageStatus>(`${base}/coordination/campaigns/${campaign.id}/packages`)));
     if (turn !== asked.current) return;
-    setLoaded({ pointers, campaigns, packages: packages.flatMap((entry) => entry ?? []), changeSets, queue, references: references ?? [], integrations: integrations ?? [] });
+    setLoaded({ pointers, campaigns, packages: packages.flatMap((entry) => entry ?? []), changeSets, queue, findings, references: references ?? [], integrations: integrations ?? [] });
   }, [base, tenantId, projectId]);
 
   useEffect(() => {
     asked.current += 1;
     setLoaded(null);
     setConnections(null);
+    setWatching(null);
     if (ready) void load();
   }, [ready, load]);
 
@@ -112,8 +117,9 @@ export function SourceControlPage() {
           <div id="work" className="scroll-mt-4">
             <WorkSection packages={loaded.packages} changeSets={loaded.changeSets} workItems={workItems} connected={connections ? connections.length > 0 : gitHub.connected} nameOf={nameOf} />
           </div>
+          <div id="noticed" className="scroll-mt-4"><FindingsSection findings={loaded.findings} watching={watching} nameOf={nameOf} /></div>
           <div id="integration" className="scroll-mt-4"><IntegrationSection queue={loaded.queue} base={base} onChanged={load} /></div>
-          <div id="controls" className="scroll-mt-4"><ControlsSection base={base} nameOf={nameOf} /></div>
+          <div id="controls" className="scroll-mt-4"><ControlsSection base={base} connections={connections} nameOf={nameOf} onWatching={setWatching} /></div>
           <div id="setup" className="scroll-mt-4"><SetupSection pointers={loaded.pointers} connections={connections} workItems={workItems} /></div>
         </>
       )}

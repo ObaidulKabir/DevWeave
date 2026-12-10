@@ -2,6 +2,8 @@ using DevWeave.Api.Security;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.SourceControl;
 using DevWeave.Contracts.SourceControl.V1;
+using DevWeave.Domain.Identity;
+using DevWeave.Domain.Projects;
 using DevWeave.Domain.SourceControl;
 
 namespace DevWeave.Api.Endpoints.Integrations;
@@ -15,12 +17,19 @@ public static class SourceControlRulesEndpoints
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapGet("/policy", ReadAsync);
         group.MapPut("/policy", ChangeAsync);
+        group.MapGet("/findings", ListFindingsAsync);
         return endpoints;
     }
 
     private static async Task<IResult> ReadAsync(Guid tenantId, Guid projectId, HttpContext http, SourceControlRules rules, CancellationToken ct)
     {
-        try { return Results.Ok(Map(await rules.HistoryAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), ct))); }
+        try { return Results.Ok(await DescribeAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), rules, ct)); }
+        catch (NotFoundException) { return Results.NotFound(); }
+    }
+
+    private static async Task<IResult> ListFindingsAsync(Guid tenantId, Guid projectId, HttpContext http, SourceControlReader reader, CancellationToken ct)
+    {
+        try { return Results.Ok(await reader.ListFindingsAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), ct)); }
         catch (NotFoundException) { return Results.NotFound(); }
     }
 
@@ -31,7 +40,7 @@ public static class SourceControlRulesEndpoints
         {
             var actor = AuthenticatedPrincipal.GetId(http);
             await rules.ChangeAsync(new(tenantId), new(projectId), actor, request.ExpectedVersion, Read(request.Modes), request.Reason, ct);
-            return Results.Ok(Map(await rules.HistoryAsync(new(tenantId), new(projectId), actor, ct)));
+            return Results.Ok(await DescribeAsync(new(tenantId), new(projectId), actor, rules, ct));
         }
         catch (NotFoundException) { return Results.NotFound(); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
@@ -53,11 +62,12 @@ public static class SourceControlRulesEndpoints
         return read;
     }
 
-    private static SourceControlRulesResponse Map(IReadOnlyList<SourceControlPolicy> history)
+    private static async Task<SourceControlRulesResponse> DescribeAsync(TenantId tenantId, ProjectId projectId, PrincipalId actor, SourceControlRules rules, CancellationToken ct)
     {
+        var history = await rules.HistoryAsync(tenantId, projectId, actor, ct);
         var current = history.Count > 0 ? history[0] : null;
         return new(current?.Version ?? 0,
-            AgentControls.All.Select(info => new AgentControlResponse(info.Control.ToString(), info.Name, info.Says,
+            (await rules.OfferedAsync(tenantId, projectId, current, ct)).Select(info => new AgentControlResponse(info.Control.ToString(), info.Name, info.Says,
                 (current?.ModeOf(info.Control) ?? ControlMode.Off).ToString(), info.Modes.Select(mode => mode.ToString()).ToArray(), info.Needs)).ToArray(),
             history.Select(policy => new SourceControlRulesVersionResponse(policy.Version,
                 policy.Modes.ToDictionary(entry => entry.Key.ToString(), entry => entry.Value.ToString()),

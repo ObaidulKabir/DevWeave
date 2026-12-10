@@ -1,3 +1,4 @@
+using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Projects;
 using DevWeave.Domain.SourceControl;
@@ -26,4 +27,12 @@ public interface ISourceControlRepository
     Task<IReadOnlyList<CommitCheck>> ListChecksAsync(TenantId tenantId, ProjectId projectId, IReadOnlyCollection<string> shas, CancellationToken ct = default);
     /// <summary>Forgets tests of commits that are not the newest of any pull request. Every push to every branch brings some.</summary>
     Task ForgetChecksAsync(RepositoryConnection connection, DateTimeOffset heardBefore, CancellationToken ct = default);
+
+    void Add(SourceControlFinding finding);
+    /// <summary>Whether this was already noted about the same push.</summary>
+    Task<bool> HasFindingAsync(RepositoryConnection connection, AgentControl control, string branch, string commitSha, CancellationToken ct = default);
+    /// <summary>The newest first, of the project or of one work package.</summary>
+    Task<IReadOnlyList<SourceControlFinding>> ListFindingsAsync(TenantId tenantId, ProjectId projectId, WorkPackageId? workPackageId, int limit, CancellationToken ct = default);
+    /// <summary>Takes the names of changed files out of everything GitHub told, at once, when DevWeave may no longer keep them.</summary>
+    Task ForgetChangedPathsAsync(RepositoryConnection connection, CancellationToken ct = default);
 }

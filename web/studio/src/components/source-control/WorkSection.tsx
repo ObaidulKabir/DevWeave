@@ -35,6 +35,7 @@ export function WorkSection({ packages, changeSets, workItems, connected, nameOf
         <ul className="divide-y divide-[var(--line)]">
           {rows.map((row) => (
             <li key={row.id} id={row.packageId ? `package-${row.packageId}` : undefined} className="scroll-mt-4 px-5 py-4 text-sm" aria-label={row.title}>
+              {row.itemIds.map((id) => <span key={id} id={`item-${id}`} className="block scroll-mt-4" />)}
               <p className="break-words">
                 {row.packageId ? <span className="font-mono text-xs text-[var(--muted)]">{row.key}</span> : <Link className={`font-mono text-xs ${LINK}`} to={`/work?item=${row.id}`}>{row.key}</Link>}{' '}
                 <span className="font-semibold">{row.title}</span>

@@ -37,7 +37,7 @@ export function Row({
   active = false,
 }: {
   title: string;
-  subtitle?: string;
+  subtitle?: ReactNode;
   meta?: ReactNode;
   onClick?: () => void;
   active?: boolean;

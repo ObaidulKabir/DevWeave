@@ -90,7 +90,7 @@ function declinedLabel(detail: PlanImportDetail, key: string): string {
   }
   if (kind === 'codebase') {
     const target = (detail.payload.codebaseTargets ?? []).find((t) => t.ref === ref);
-    return target ? `Git pointer: ${target.provider}:${target.repositoryId}` : key;
+    return target ? `Repository: ${target.repositoryId} at ${target.baseCommitSha.slice(0, 7)}` : key;
   }
   return key;
 }
@@ -106,7 +106,6 @@ export function PlanImportPage() {
   // Items the owner has ticked for approval. Everything starts ticked; unticked items are declined.
   const [selK, setSelK] = useState<Set<string>>(new Set());
   const [selW, setSelW] = useState<Set<string>>(new Set());
-  const [selT, setSelT] = useState<Set<string>>(new Set());
 
   const base = tenantId && project ? `/tenants/${tenantId}/projects/${project.id}/plan-import-proposals` : null;
 
@@ -145,17 +144,15 @@ export function PlanImportPage() {
     if (!detail) return;
     setSelK(new Set(detail.payload.knowledge.map((k) => k.ref)));
     setSelW(new Set(detail.payload.workItems.map((w) => w.ref)));
-    setSelT(new Set((detail.payload.codebaseTargets ?? []).map((t) => t.ref)));
     // Reset only when a different proposal is opened or its status changes, not on every refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail?.id, detail?.status]);
 
   const everythingSelected = detail
     ? selK.size === detail.payload.knowledge.length &&
-      selW.size === detail.payload.workItems.length &&
-      selT.size === (detail.payload.codebaseTargets ?? []).length
+      selW.size === detail.payload.workItems.length
     : true;
-  const selectedCounts = detail ? countSelection(detail.payload, selK, selW, selT) : null;
+  const selectedCounts = detail ? countSelection(detail.payload, selK, selW) : null;
   const createdCounts = detail
     ? countCreated(detail.payload, detail.resultMapping)
     : { knowledge: 0, outline: 0, relations: 0, milestones: 0, workItems: 0, codebaseTargets: 0 };
@@ -163,6 +160,8 @@ export function PlanImportPage() {
   async function decide(action: 'approve' | 'reject') {
     if (!base || !selectedId) return;
     setMessage('');
+    // Every repository goes along. People decide about them on Source control.
+    const repositories = (detail?.payload.codebaseTargets ?? []).map((target) => target.ref);
     const partial = action === 'approve' && !everythingSelected;
     await run(async () => {
       const updated = await apiFetch<PlanImportDetail>(`${base}/${selectedId}/${action}`, {
@@ -171,7 +170,7 @@ export function PlanImportPage() {
           note: note.trim() || null,
           // Omitted for a full approval so the whole bundle is applied exactly as before.
           ...(partial
-            ? { knowledgeRefs: [...selK], workItemRefs: [...selW], codebaseTargetRefs: [...selT] }
+            ? { knowledgeRefs: [...selK], workItemRefs: [...selW], codebaseTargetRefs: repositories }
             : {}),
         }),
       });
@@ -237,7 +236,7 @@ export function PlanImportPage() {
                     <span className="text-sm font-semibold text-[var(--ink)]">{row.idempotencyKey}</span>
                     <span className="text-[11px] text-[var(--muted)]">
                       {row.knowledgeCount} knowledge · {row.workItemCount} work
-                      {(row.codebaseTargetCount ?? 0) > 0 ? ` · ${row.codebaseTargetCount} git` : ''} · {formatWhen(row.proposedAt)}
+                      {(row.codebaseTargetCount ?? 0) > 0 ? ` · ${row.codebaseTargetCount} ${row.codebaseTargetCount === 1 ? 'repository' : 'repositories'}` : ''} · {formatWhen(row.proposedAt)}
                     </span>
                   </button>
                 </li>
@@ -285,7 +284,6 @@ export function PlanImportPage() {
                     onClick={() => {
                       setSelK(new Set(detail.payload.knowledge.map((k) => k.ref)));
                       setSelW(new Set(detail.payload.workItems.map((w) => w.ref)));
-                      setSelT(new Set((detail.payload.codebaseTargets ?? []).map((t) => t.ref)));
                     }}
                   >
                     Select all
@@ -297,7 +295,6 @@ export function PlanImportPage() {
                     onClick={() => {
                       setSelK(new Set());
                       setSelW(new Set());
-                      setSelT(new Set());
                     }}
                   >
                     Select none
@@ -362,32 +359,14 @@ export function PlanImportPage() {
                 <p className="mt-1 text-sm text-[var(--muted)]">
                   {detail.payload.relations.length} relations · {detail.payload.milestones.length} milestones ·{' '}
                   {detail.payload.workItems.length} work items · {(detail.payload.workLinks ?? []).length} work links
-                  · {(detail.payload.codebaseTargets ?? []).length} git pointers
                 </p>
                 {(detail.payload.codebaseTargets ?? []).length > 0 ? (
-                  <ul className="mt-2 space-y-1 font-mono text-xs text-[var(--muted)]">
-                    {(detail.payload.codebaseTargets ?? []).map((target) => (
-                      <li key={target.ref} className="flex items-center gap-2">
-                        {detail.status === 'Proposed' ? (
-                          <input
-                            type="checkbox"
-                            aria-label={`Approve git pointer ${target.repositoryId}`}
-                            checked={selT.has(target.ref)}
-                            disabled={busy}
-                            onChange={(event) => {
-                              const next = new Set(selT);
-                              if (event.target.checked) next.add(target.ref);
-                              else next.delete(target.ref);
-                              setSelT(next);
-                            }}
-                          />
-                        ) : null}
-                        <span>
-                          {target.provider}:{target.repositoryId} @ {target.targetBranch} #{target.baseCommitSha.slice(0, 12)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                  <p className="mt-2 break-words text-sm text-[var(--muted)]">
+                    Where its code is: {(detail.payload.codebaseTargets ?? []).map((target) => `${target.repositoryId}, ${target.targetBranch} at ${target.baseCommitSha.slice(0, 7)}`).join('; ')}.{' '}
+                    {detail.status === 'Proposed' ? 'Approving adds this to ' : 'You find this on '}
+                    <Link className="font-semibold text-[var(--signal)] hover:underline" to="/source-control#repositories">Source control</Link>
+                    {detail.status === 'Proposed' ? ', where you can retire it.' : '.'}
+                  </p>
                 ) : null}
                 <ul className="mt-2 space-y-1 text-sm">
                   {detail.payload.workItems.map((item) => (
@@ -480,7 +459,7 @@ export function PlanImportPage() {
                   </h3>
                   {(detail.declinedRefs ?? []).length > 0 ? (
                     <div className="text-sm text-emerald-950">
-                      <p className="font-semibold">Declined and not created:</p>
+                      <p className="font-semibold">Not created, because it was declined or is retired:</p>
                       <ul className="mt-1 list-disc pl-5">
                         {(detail.declinedRefs ?? []).map((key) => (
                           <li key={key}>{declinedLabel(detail, key)}</li>

@@ -46,6 +46,11 @@ public interface ICodebaseRegistry
 {
     Task<Guid> RegisterAsync(AuthorizedScope scope, string provider, string repositoryId,
         string targetBranch, string baseCommitSha, CancellationToken ct = default);
+    /// <summary>
+    /// Registers a pointer unless an Owner or Admin retired the very same one. That one stays retired, and the answer is null.
+    /// </summary>
+    Task<Guid?> RegisterUnlessRetiredAsync(AuthorizedScope scope, string provider, string repositoryId,
+        string targetBranch, string baseCommitSha, CancellationToken ct = default);
     /// <summary>The pointers a campaign can start from, the primary one of each repository first.</summary>
     Task<IReadOnlyList<CodebaseTargetView>> ListAsync(AuthorizedScope scope, CancellationToken ct = default);
     Task<IReadOnlyList<CodebaseTargetView>> ListWithRetiredAsync(AuthorizedScope scope, CancellationToken ct = default);

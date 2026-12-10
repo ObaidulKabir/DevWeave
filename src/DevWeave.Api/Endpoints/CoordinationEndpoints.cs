@@ -18,8 +18,11 @@ public static class CoordinationEndpoints
 {
     public static IEndpointRouteBuilder MapCoordinationEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        // Agents need an active grant on this project for every route here, as they do for the matching
+        // MCP tools: ExecuteWorkflow unless a route names its own rule.
         var group = endpoints.MapGroup("/tenants/{tenantId:guid}/projects/{projectId:guid}/coordination")
-            .RequireAuthorization();
+            .RequireAuthorization()
+            .RequireAgentProjectGrant(AgentGrantRequirement.Of(AgentCapability.ExecuteWorkflow));
 
         group.MapGet("/baselines/preview", PreviewBaselineAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
@@ -31,8 +34,10 @@ public static class CoordinationEndpoints
         group.MapPost("/campaigns/suspend-drifted", SuspendDriftedCampaignsAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
 
-        group.MapPost("/codebase-targets", RegisterCodebaseTargetAsync);
-        group.MapGet("/codebase-targets", ListCodebaseTargetsAsync);
+        group.MapPost("/codebase-targets", RegisterCodebaseTargetAsync)
+            .RequireAgentGrant(AgentGrantRequirement.SameAsTool("register_codebase_target"));
+        group.MapGet("/codebase-targets", ListCodebaseTargetsAsync)
+            .RequireAgentGrant(AgentGrantRequirement.SameAsTool("list_codebase_targets"));
         group.MapPost("/change-sets", RecordChangeSetAsync);
 
         group.MapPost("/campaigns", CreateCampaignAsync)
@@ -192,27 +197,8 @@ public static class CoordinationEndpoints
         Guid projectId,
         HttpContext http,
         ICodebaseRegistry registry,
-        IAgentGrantRepository grants,
         CancellationToken ct)
     {
-        if (string.Equals(
-                http.User.FindFirst(AuthClaims.PrincipalType)?.Value,
-                "AiAgent",
-                StringComparison.Ordinal))
-        {
-            var tenant = new TenantId(tenantId);
-            var project = new ProjectId(projectId);
-            var actor = AuthenticatedPrincipal.GetId(http);
-            var now = DateTimeOffset.UtcNow;
-            var allowed = (await grants.ListForAgentAsync(tenant, actor, ct))
-                .Any(grant =>
-                    grant.IsActive(now) &&
-                    grant.CoversProject(project) &&
-                    grant.Capability is AgentCapability.ReadKnowledge or AgentCapability.ExecuteWorkflow);
-            if (!allowed)
-                return Results.Json(new { error = "This agent is not allowed to read codebase targets." }, statusCode: StatusCodes.Status403Forbidden);
-        }
-
         var targets = await registry.ListAsync(Scope(tenantId, projectId, http, "List codebase targets"), ct);
         return Results.Ok(targets);
     }
@@ -530,28 +516,9 @@ public static class CoordinationEndpoints
     private static async Task<IResult> ListChannelsAsync(
         Guid tenantId,
         Guid projectId,
-        HttpContext http,
         ICoordinationRepository repository,
-        IAgentGrantRepository grants,
         CancellationToken ct)
     {
-        if (string.Equals(
-                http.User.FindFirst(AuthClaims.PrincipalType)?.Value,
-                "AiAgent",
-                StringComparison.Ordinal))
-        {
-            var tenant = new TenantId(tenantId);
-            var project = new ProjectId(projectId);
-            var actor = AuthenticatedPrincipal.GetId(http);
-            var allowed = (await grants.ListForAgentAsync(tenant, actor, ct))
-                .Any(grant =>
-                    grant.IsActive(DateTimeOffset.UtcNow) &&
-                    grant.CoversProject(project) &&
-                    grant.Capability == AgentCapability.ExecuteWorkflow);
-            if (!allowed)
-                return Results.Json(new { error = "This agent is not allowed to read these channels." }, statusCode: StatusCodes.Status403Forbidden);
-        }
-
         var channels = await repository.ListChannelsByProjectAsync(
             new TenantId(tenantId), new ProjectId(projectId), ct);
         return Results.Ok(channels

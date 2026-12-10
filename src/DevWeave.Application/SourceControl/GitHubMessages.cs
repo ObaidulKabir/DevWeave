@@ -71,6 +71,26 @@ public static class GitHubMessages
         return new PullRequestFacts((int)Number(pullRequest, "number")!, title, branch, sha, state, updatedAt.ToUniversalTime());
     }
 
+    /// <summary>GitHub lists at most this many commits of one push.</summary>
+    private const int MostCommits = 2048;
+
+    /// <summary>
+    /// Something pushed to a branch. Null for a tag, for a branch that was deleted, and for what cannot be read. What people wrote
+    /// in their commits is in the message as well; it is not read.
+    /// </summary>
+    public static PushFacts? Push(JsonElement message, DateTimeOffset now)
+    {
+        const string branches = "refs/heads/";
+        if (Text(message, "ref") is not { } name || !name.StartsWith(branches, StringComparison.Ordinal) || name.Length - branches.Length is 0 or > 255 ||
+            IsTrue(message, "deleted") || Sha(message, "after") is not { } sha || Part(message, "commits") is not { ValueKind: JsonValueKind.Array } list)
+            return null;
+        var commits = list.EnumerateArray().Where(commit => Sha(commit, "id") is not null).Select(commit => new PushedCommit(Sha(commit, "id")!, !IsFalse(commit, "distinct"),
+            [.. Texts(commit, "added"), .. Texts(commit, "modified"), .. Texts(commit, "removed")])).ToArray();
+        // When it was pushed, by GitHub's clock: the message itself can come much later. A time that has not come yet is not believed.
+        var at = Number(Part(message, "repository"), "pushed_at") is { } seconds and > 0 and < 253402300800 ? DateTimeOffset.FromUnixTimeSeconds(seconds) : now;
+        return new PushFacts(name[branches.Length..], sha, at < now ? at : now, commits, list.GetArrayLength() < MostCommits);
+    }
+
     /// <summary>A test that runs on GitHub or in an app connected to it.</summary>
     public static CheckFacts? CheckRun(JsonElement message)
     {
@@ -107,6 +127,12 @@ public static class GitHubMessages
 
     private static long? Number(JsonElement? element, string name) =>
         Part(element, name) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var number) ? number : null;
+
+    private static IEnumerable<string> Texts(JsonElement element, string name) =>
+        Part(element, name) is { ValueKind: JsonValueKind.Array } list
+            ? list.EnumerateArray().Where(entry => entry.ValueKind == JsonValueKind.String).Select(entry => entry.GetString()!) : [];
+
+    private static bool IsFalse(JsonElement? element, string name) => Part(element, name) is { ValueKind: JsonValueKind.False };
 
     private static bool IsTrue(JsonElement? element, string name) => Part(element, name) is { ValueKind: JsonValueKind.True };
 

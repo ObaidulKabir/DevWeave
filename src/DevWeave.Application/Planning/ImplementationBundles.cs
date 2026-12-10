@@ -11,6 +11,7 @@ using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Projects;
 using DevWeave.Domain.Relations;
+using DevWeave.Domain.SourceControl;
 
 namespace DevWeave.Application.Planning;
 
@@ -68,6 +69,7 @@ public sealed class ImplementationBundles(
     IKnowledgeQuestionRepository questions,
     IPrincipalRepository principals,
     PullRequestReader pullRequests,
+    ISourceControlPolicyRepository policies,
     SpecificationService specifications,
     IContentInspector inspector)
 {
@@ -87,11 +89,13 @@ public sealed class ImplementationBundles(
             ?? throw new NotFoundException("Work item was not found in this project.");
         var (history, earlier) = await HistoryAsync(tenant, project, actor, workItemId, ct);
         var onGitHub = await pullRequests.ReadAsync(tenant, project, ct);
+        var leased = (await policies.GetCurrentAsync(tenant, project, ct))?.ModeOf(AgentControl.LeaseBranch) is ControlMode.Watch or ControlMode.Enforce
+            ? " " + PullRequestAdvice.LeaseBranchComesFirst : "";
         earlier = [.. earlier, .. PullRequestAdvice.Warnings(item, onGitHub.For(item.Id))];
         ImplementationBundle WithGitHub(ImplementationBundle bundle) => bundle with
         {
             PullRequests = onGitHub.For(item.Id),
-            PullRequestRule = onGitHub.Connected ? PullRequestAdvice.Rule(item, onGitHub.ReadsTitles) : null,
+            PullRequestRule = onGitHub.Connected ? PullRequestAdvice.Rule(item, onGitHub.ReadsTitles) + leased : null,
         };
         var links = (await plans.ListLinksAsync(tenant, project, ct)).Where(link => link.WorkItemId == workItemId).ToArray();
         var pinned = links.Where(link => readable.Items.ContainsKey(link.KnowledgeItemId))

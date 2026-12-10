@@ -196,7 +196,7 @@ export interface SourceControlRules {
   history: { version: number; modes: Record<string, string>; changedBy: string; changedAt: string; reason: string }[];
 }
 
-/** A commit an agent reported for a work package. DevWeave has not checked it with the git host. */
+/** A commit for a work package: one an agent reported, or one GitHub said was pushed. */
 export interface ChangeSet {
   id: string;
   workPackageId: string;
@@ -213,6 +213,10 @@ export interface ChangeSet {
   pullRequestUrl?: string | null;
   changedPaths: string[];
   recordedAt: string;
+  /** Agent, or GitHub when DevWeave recorded the push itself. */
+  origin?: string;
+  /** About an agent's report: Confirmed, NotSeen when GitHub should have told about it by now, or nothing when it was not compared. */
+  onGitHub?: string | null;
 }
 
 /** A change set an agent asked to integrate. Outcome is the note of its last step. */
@@ -321,6 +325,30 @@ export interface ConnectedRepository {
   lastHeardAt?: string | null;
   /** Whether DevWeave may keep pull request titles and find work by them. Off unless an Owner or Admin allows it. */
   pullRequestTitles?: boolean;
+  /** Whether DevWeave may keep the names of the files a push changed. Off unless an Owner or Admin allows it. */
+  changedPaths?: boolean;
+  /** When GitHub last told about a push. Without one, the webhook probably does not send pushes. */
+  lastPushAt?: string | null;
+}
+
+/** Something DevWeave noticed about a push while a rule was on. */
+export interface SourceControlFinding {
+  id: string;
+  control: string;
+  controlName: string;
+  mode: string;
+  /** Flagged, Unknown when DevWeave could not tell, or Blocked. */
+  outcome: string;
+  says: string;
+  repository: string;
+  branch: string;
+  commitSha: string;
+  commitUrl: string;
+  workPackageId?: string | null;
+  packageKey?: string | null;
+  /** Who holds or held the lease. It may have been somebody else who pushed. */
+  agentId?: string | null;
+  seenAt: string;
 }
 
 export interface Milestone {

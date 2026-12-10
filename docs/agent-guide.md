@@ -67,7 +67,8 @@ collections:
 | `list_codebase_targets` | `{ "codebaseTargets": [ { "id", "provider", "repositoryId", "targetBranch", "baseCommitSha", "canonicalRef", "browseUrl", "isPrimary" } ] }` |
 | `list_work_items` | `{ "workItems": [ { "id", "key", "plannedState", "reportedState", "verificationState", "approvalState", "version", ... } ] }` |
 | `list_work_packages` | `{ "workPackages": [ ... ] }` |
-| `get_work_status` | `{ "id", "key", "status", "canProgress", "blockedReason", ..., "integrations": [ { "queueItemId", "changeSetId", "commitSha", "status", "outcome", "requestedAt", "decidedAt" } ] }` |
+| `get_work_status` | `{ "id", "key", "status", "canProgress", "blockedReason", ..., "integrations": [ { "queueItemId", "changeSetId", "commitSha", "status", "outcome", "requestedAt", "decidedAt" } ], "findings": [ { "control", "outcome", "says", "branch", "commitSha", "seenAt" } ] }` |
+| `request_assignment` | `{ "id", "workPackageId", "runtimeId", "resourceScope", "fence", "expiresAt", "state", "branch", "rules": [ "..." ] }` |
 | `list_spec_topics` / `next_open_topics` | `{ "topics": [ ... ] }` |
 
 A JSON-RPC success omits `error`; a failure omits `result`. Coordination messages (Knowledge / Relations /
@@ -290,7 +291,7 @@ The control plane suspends old campaigns first. Affected work stays stopped unti
 1. `get_plan_status`. Ignore campaigns that are not `onCurrentPlan`.
 2. `list_work_packages` or `create_work_package` with `implementsRevisionIds`, `workItemIds`, and `specTopics`. Unscoped packages cannot be traced when the plan changes.
 3. `get_work_status`. Continue only when `canProgress` is true. Then `get_implementation_bundle` for each work item in the package, and read its warnings before you write code.
-4. `request_assignment` with a `resourceScope` that names the files or area you will touch. Keep `id` and `fence`.
+4. `request_assignment` with a `resourceScope` that names the files and folders you will touch, separated by commas, for example `src/Shop, tests/Shop`. Keep `id` and `fence`. `branch` is the branch of this lease; it already names the work. `rules`, when there are any, is what the project asks of you on GitHub. Where it asks for the branch of the lease, push there and open your pull request from it.
 5. Commit in git on that scope only. `heartbeat_lease` before `expiresAt`. If the renewal is refused, go to C5.
 6. `submit_change_set` with `codebaseTargetId`, `providerRef`, `commitSha`, and `changedPaths`.
 
@@ -427,7 +428,7 @@ calling `POST .../coordination/integration-queue/{id}/decide` gets HTTP 403.
 | --- | --- | --- |
 | `get_plan_status` | See the current plan version and each campaign's version (`onCurrentPlan`) | none |
 | `list_work_packages` | See a campaign's packages, scope, and whether each can progress | `campaignId` |
-| `get_work_status` | Check one package: `canProgress`, `blockedReason`, `onCurrentPlan`, and in `integrations` what became of the integrations you asked for | `workPackageId` |
+| `get_work_status` | Check one package: `canProgress`, `blockedReason`, `onCurrentPlan`, in `integrations` what became of the integrations you asked for, and in `findings` what DevWeave noticed about pushes for the package. Put right what is `Flagged` | `workPackageId` |
 | `create_work_package` | Create scoped work under a campaign's plan version | `campaignId`, `baselineId`, `objective`, optional `implementsRevisionIds`, `workItemIds`, `specTopics` |
 | `request_assignment` | Take an exclusive lease on part of a package | `workPackageId`, `resourceScope`, `expiresAt`, `idempotencyKey` |
 | `heartbeat_lease` | Renew your lease (refused once the plan moved on) | `leaseId`, `expectedFence`, `expiresAt` |

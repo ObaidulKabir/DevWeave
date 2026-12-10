@@ -403,6 +403,7 @@ public static class CoordinationEndpoints
             instruction = "Keep implementing the locked revision. A person must lock before execution follows the newer approved revision.",
         }),
         integrations = p.Integrations ?? Array.Empty<WorkIntegrationView>(),
+        findings = p.Findings ?? Array.Empty<WorkFindingView>(),
         latestWorkthrough = p.LatestWorkthrough is null ? null : new
         {
             id = p.LatestWorkthrough.Id,

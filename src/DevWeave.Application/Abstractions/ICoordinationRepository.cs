@@ -80,6 +80,12 @@ public interface ICoordinationRepository : IWorkPackageImpactSource
         TenantId tenantId, ProjectId projectId, WorkPackageId? workPackageId, int limit, CancellationToken ct = default);
     Task<List<ChangeSet>> ListChangeSetsByIdsAsync(
         TenantId tenantId, ProjectId projectId, IReadOnlyCollection<ChangeSetId> ids, CancellationToken ct = default);
+    /// <summary>Every change set of the package, to be changed.</summary>
+    Task<List<ChangeSet>> ListChangeSetsOfPackageAsync(TenantId tenantId, ProjectId projectId, WorkPackageId workPackageId, CancellationToken ct = default);
+    /// <summary>The lease a branch belongs to, also when it has ended.</summary>
+    Task<TaskLease?> GetLeaseByBranchAsync(TenantId tenantId, ProjectId projectId, string branch, CancellationToken ct = default);
+    /// <summary>The leases that are active and have not run out at this time.</summary>
+    Task<List<TaskLease>> ListLiveLeasesAsync(TenantId tenantId, ProjectId projectId, DateTimeOffset at, CancellationToken ct = default);
     Task<ChangeSet?> GetChangeSetByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default);
 
     // Offers

@@ -31,6 +31,7 @@ public sealed class ReceiveGitHubMessage(
     IWorkPlanningRepository work,
     ISecretProtector protector,
     IContentInspector inspector,
+    WatchPushes pushes,
     ITransactionRunner transactions,
     IUnitOfWork unitOfWork)
 {
@@ -61,12 +62,25 @@ public sealed class ReceiveGitHubMessage(
                 "pull_request" => await TakePullRequestAsync(connection, message, now, token),
                 "check_run" => await TakeCheckAsync(connection, GitHubMessages.CheckRun(message), now, token),
                 "status" => await TakeCheckAsync(connection, GitHubMessages.Status(message), now, token),
+                "push" => await TakePushAsync(connection, message, now, token),
                 _ => reply,
             };
             connection.Heard(now);
             await unitOfWork.SaveChangesAsync(token);
         }, ct);
         return reply;
+
+        async Task<GitHubReply> TakePushAsync(RepositoryConnection from, System.Text.Json.JsonElement about, DateTimeOffset at, CancellationToken token)
+        {
+            from.HeardPush(at);
+            if (await pushes.RulesAsync(from, token) is not { } rules)
+                return new(GitHubAnswer.NotNeeded, "This project has no rule about pushes, so DevWeave keeps nothing of it.");
+            if (GitHubMessages.Push(about, at) is not { } push)
+                return new(GitHubAnswer.NotNeeded, "DevWeave only looks at what is pushed to a branch.");
+            return await RefusedAsync(push.Branch, token) is { } refused
+                ? new(GitHubAnswer.Taken, $"Taken, but its branch name did not pass DevWeave's content policy ({refused}), so nothing of it is kept.")
+                : new(GitHubAnswer.Taken, await pushes.LookAsync(from, rules, push, token));
+        }
 
         async Task<GitHubReply> TakePullRequestAsync(RepositoryConnection from, System.Text.Json.JsonElement about, DateTimeOffset at, CancellationToken token)
         {

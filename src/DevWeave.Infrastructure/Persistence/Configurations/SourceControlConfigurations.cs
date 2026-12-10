@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Integrations;
 using DevWeave.Domain.Projects;
@@ -70,6 +71,34 @@ internal sealed class SourceControlPolicyConfiguration : IEntityTypeConfiguratio
 
     private static IReadOnlyDictionary<AgentControl, ControlMode> Read(string json) =>
         JsonSerializer.Deserialize<Dictionary<string, string>>(json)!.ToDictionary(entry => Enum.Parse<AgentControl>(entry.Key), entry => Enum.Parse<ControlMode>(entry.Value));
+}
+
+internal sealed class SourceControlFindingConfiguration : IEntityTypeConfiguration<SourceControlFinding>
+{
+    public void Configure(EntityTypeBuilder<SourceControlFinding> builder)
+    {
+        builder.ToTable("source_control_findings");
+        builder.HasKey(finding => finding.Id);
+        builder.Property(finding => finding.Id).ValueGeneratedNever();
+        builder.Property(finding => finding.TenantId).HasConversion(id => id.Value, value => new TenantId(value));
+        builder.Property(finding => finding.ProjectId).HasConversion(id => id.Value, value => new ProjectId(value));
+        builder.Property(finding => finding.ConnectionId).HasConversion(id => id.Value, value => new RepositoryConnectionId(value));
+        builder.Property(finding => finding.Control).HasConversion<int>();
+        builder.Property(finding => finding.Mode).HasConversion<int>();
+        builder.Property(finding => finding.Outcome).HasConversion<int>();
+        builder.Property(finding => finding.Branch).HasMaxLength(255);
+        builder.Property(finding => finding.CommitSha).HasMaxLength(64);
+        builder.Property(finding => finding.WorkPackageId).HasConversion(id => id == null ? (Guid?)null : id.Value, value => value == null ? null : new WorkPackageId(value.Value));
+        builder.Property(finding => finding.LeaseId).HasConversion(id => id == null ? (Guid?)null : id.Value, value => value == null ? null : new LeaseId(value.Value));
+        builder.Property(finding => finding.AgentId).HasConversion(id => id == null ? (Guid?)null : id.Value, value => value == null ? null : new PrincipalId(value.Value));
+        builder.Property(finding => finding.Says).HasMaxLength(SourceControlFinding.MaxSays);
+        builder.HasIndex(finding => new { finding.ConnectionId, finding.Control, finding.Branch, finding.CommitSha }).IsUnique();
+        builder.HasIndex(finding => new { finding.TenantId, finding.ProjectId, finding.SeenAt });
+        builder.HasOne<RepositoryConnection>().WithMany()
+            .HasForeignKey(finding => new { finding.ConnectionId, finding.TenantId, finding.ProjectId })
+            .HasPrincipalKey(connection => new { connection.Id, connection.TenantId, connection.ProjectId })
+            .OnDelete(DeleteBehavior.Cascade);
+    }
 }
 
 internal sealed class PullRequestConfiguration : IEntityTypeConfiguration<PullRequest>

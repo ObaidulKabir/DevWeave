@@ -412,14 +412,14 @@ public sealed class McpServer
         NamedTool("heartbeat_lease", "Renew an exclusive work-package lease fencing token",
             new { leaseId = UuidProp(), expectedFence = new { type = "integer" }, expiresAt = StringProp() },
             new[] { "leaseId", "expectedFence", "expiresAt" }),
-        NamedTool("request_assignment", "Acquire an exclusive lease for one disjoint resourceScope. One desktop agent and one device hold it. Another agent or device must choose a different scope or wait. Do not code before this succeeds.",
+        NamedTool("request_assignment", "Acquire an exclusive lease for one disjoint resourceScope. One desktop agent and one device hold it. Another agent or device must choose a different scope or wait. Do not code before this succeeds. Write resourceScope as files and folders separated by commas, for example src/Shop, tests/Shop. The answer names the branch of the lease, and in rules what the project asks of you on GitHub, if anything",
             new { workPackageId = UuidProp(), resourceScope = StringProp(), expiresAt = StringProp(), idempotencyKey = StringProp() },
             new[] { "workPackageId", "resourceScope", "expiresAt", "idempotencyKey" }),
         NamedTool("get_plan_status", "Current plan version, every campaign, and approvedRevisionDrift when a newer approved revision is not in the lock yet. Call at start-up and whenever a request is refused. A drift entry is not permission to implement the new revision",
             new { }, Array.Empty<string>()),
         NamedTool("list_work_packages", "List a campaign's work packages with status, declared scope and whether each can still progress (and why not)",
             new { campaignId = UuidProp() }, new[] { "campaignId" }),
-        NamedTool("get_work_status", "Check whether one work package can still progress. continuationWorkPackageId is the package to take a lease on when this one was continued. revisionDrift lists a newer approved revision that execution does not follow until a person locks. integrations lists the newest integrations asked for with this package's change sets: status, and in outcome the note of the last step, for a Rejected one the reason. Accepted means it still fits the plan, not that it is merged",
+        NamedTool("get_work_status", "Check whether one work package can still progress. continuationWorkPackageId is the package to take a lease on when this one was continued. revisionDrift lists a newer approved revision that execution does not follow until a person locks. integrations lists the newest integrations asked for with this package's change sets: status, and in outcome the note of the last step, for a Rejected one the reason. Accepted means it still fits the plan, not that it is merged. findings lists what DevWeave noticed about pushes for this package: put right what is Flagged",
             new { workPackageId = UuidProp() }, new[] { "workPackageId" }),
         NamedTool("create_work_package", "Create a work package under a campaign's plan version. Declare what it implements (approved knowledge revisions from that version, work items, specification topics) so plan changes can be traced to it",
             new
@@ -1333,7 +1333,20 @@ public sealed class McpServer
             DateTimeOffset.Parse(args.GetProperty("expiresAt").GetString()!),
             0,
             args.GetProperty("idempotencyKey").GetString()!);
-        return await _leases.AcquireAsync(scope, request, ct);
+        var lease = await _leases.AcquireAsync(scope, request, ct);
+        var rules = AgentControls.ForAgents(await _sourceControlRules.CurrentAsync(scope.TenantId, scope.ProjectId!, ct));
+        return new
+        {
+            lease.Id,
+            lease.WorkPackageId,
+            lease.RuntimeId,
+            lease.ResourceScope,
+            lease.Fence,
+            lease.ExpiresAt,
+            lease.State,
+            lease.Branch,
+            rules = rules.Count > 0 ? rules : null,
+        };
     }
 
     private async Task<object> CreatePackageFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)

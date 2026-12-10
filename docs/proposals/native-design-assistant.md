@@ -90,6 +90,9 @@ the designing agent answers, that answer is part of the record and the assistant
 Later, once these are trusted: suggesting how to break an item down (as expansion proposals) and suggesting work items
 (as work proposals). Both reuse the existing proposal flows, so the same human gates apply.
 
+Its possible role in source control, explaining findings and preparing decisions for people, is in
+[section 13 of the source-control proposal](source-control-governance.md#13-what-the-devweave-assistant-can-do-here).
+
 ### 4.4 What it may never do
 
 - Approve, reject, lock, accept a proposal or create work.

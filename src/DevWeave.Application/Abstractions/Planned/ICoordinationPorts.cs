@@ -243,7 +243,17 @@ public sealed record WorkPackageStatusView(
     IReadOnlyList<Guid>? SnapshotRevisionIds = null,
     Guid? ContinuationWorkPackageId = null,
     IReadOnlyList<ApprovedRevisionDrift>? RevisionDrift = null,
-    IReadOnlyList<WorkIntegrationView>? Integrations = null);
+    IReadOnlyList<WorkIntegrationView>? Integrations = null,
+    IReadOnlyList<WorkFindingView>? Findings = null);
+
+/// <summary>What DevWeave noticed about a push for the package while one of the project's rules was on. Advice, not a refusal.</summary>
+public sealed record WorkFindingView(
+    string Control,
+    string Outcome,
+    string Says,
+    string Branch,
+    string CommitSha,
+    DateTimeOffset SeenAt);
 
 /// <summary>
 /// What became of an integration that was asked for with one of the package's change sets. Outcome is the note of its last step:

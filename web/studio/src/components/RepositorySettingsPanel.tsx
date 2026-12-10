@@ -62,8 +62,9 @@ export function RepositorySettingsPanel({ onLoaded }: { onLoaded?: (repositories
     await load();
   }
 
-  async function allowTitles(id: string, pullRequestTitles: boolean) {
-    await act(id, () => apiFetch(`${base}/${id}/allowed-data`, { method: 'PUT', body: JSON.stringify({ pullRequestTitles }) }));
+  async function allow(entry: ConnectedRepository, change: { pullRequestTitles?: boolean; changedPaths?: boolean }) {
+    const body = { pullRequestTitles: entry.pullRequestTitles === true, changedPaths: entry.changedPaths === true, ...change };
+    await act(entry.id, () => apiFetch(`${base}/${entry.id}/allowed-data`, { method: 'PUT', body: JSON.stringify(body) }));
     await load();
   }
 
@@ -119,11 +120,20 @@ export function RepositorySettingsPanel({ onLoaded }: { onLoaded?: (repositories
                 </p>
               ) : null}
               <label className="mt-3 flex items-start gap-2 text-sm">
-                <input type="checkbox" className="mt-1" checked={entry.pullRequestTitles === true} disabled={!ready || busy} onChange={(event) => void allowTitles(entry.id, event.target.checked)} />
+                <input type="checkbox" className="mt-1" checked={entry.pullRequestTitles === true} disabled={!ready || busy} onChange={(event) => void allow(entry, { pullRequestTitles: event.target.checked })} />
                 <span>
                   <span className="font-semibold">Read pull request titles</span>
                   <span className="block text-[var(--muted)]">
                     DevWeave then keeps each title and finds work by it too. Otherwise only the branch name counts, and no title is kept.
+                  </span>
+                </span>
+              </label>
+              <label className="mt-3 flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-1" checked={entry.changedPaths === true} disabled={!ready || busy} onChange={(event) => void allow(entry, { changedPaths: event.target.checked })} />
+                <span>
+                  <span className="font-semibold">Read the names of changed files</span>
+                  <span className="block text-[var(--muted)]">
+                    Only the names, never what is in the files. DevWeave needs them to see whether an agent stays inside the scope of its lease. Turned off again, names that were kept are forgotten.
                   </span>
                 </span>
               </label>
@@ -178,7 +188,7 @@ function Steps({ repository, secret }: { repository: ConnectedRepository; secret
           <Paste label="Secret" value={secret} />
           <span className="text-xs text-[var(--muted)]">It is shown only now. If you lose it, set the repository up again.</span>
         </li>
-        <li>Choose <strong>Let me select individual events</strong>. Tick <strong>Pull requests</strong>, <strong>Check runs</strong> and <strong>Statuses</strong>, and untick <strong>Pushes</strong>.</li>
+        <li>Choose <strong>Let me select individual events</strong>. Tick <strong>Pull requests</strong>, <strong>Check runs</strong>, <strong>Statuses</strong> and <strong>Pushes</strong>. DevWeave keeps nothing of a push unless a rule under Agent controls needs it.</li>
         <li>Press <strong>Add webhook</strong>. GitHub writes at once, and this page shows it.</li>
       </ol>
     </div>

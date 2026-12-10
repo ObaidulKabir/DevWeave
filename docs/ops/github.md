@@ -8,7 +8,7 @@ You need to be an Owner or Admin of the project in DevWeave, and an admin of the
 
 1. In Studio, open **Source control**, write the repository as `owner/name` and press **Connect**.
 2. Studio shows an address and a secret. Open the link it gives you, and paste both into the new webhook.
-3. Choose content type `application/json`, then **Let me select individual events**: *Pull requests*, *Check runs* and *Statuses*. Untick *Pushes*.
+3. Choose content type `application/json`, then **Let me select individual events**: *Pull requests*, *Check runs*, *Statuses* and *Pushes*.
 4. Press **Add webhook**. GitHub writes at once, and Studio says **It works**.
 
 The secret is shown once. If you lose it, or somebody saw it, press **Set it up again**: the address stays the same, the old secret stops working, and you paste the new one into the webhook.
@@ -23,9 +23,11 @@ Under each repository, **Read pull request titles** decides whether DevWeave kee
 
 | Always taken from GitHub | Only with **Read pull request titles** |
 | --- | --- |
-| `pull_request.number`, `pull_request.state`, `pull_request.head.ref` (the branch name), `pull_request.head.sha`, `pull_request.updated_at`, `check_run.name`, `check_run.status`, `check_run.conclusion`, `check_run.html_url`, `status.context`, `status.state`, `status.target_url` | `pull_request.title` |
+| `pull_request.number`, `pull_request.state`, `pull_request.head.ref` (the branch name), `pull_request.head.sha`, `pull_request.updated_at`, `check_run.name`, `check_run.status`, `check_run.conclusion`, `check_run.html_url`, `status.context`, `status.state`, `status.target_url`, `push.ref` (the branch name), `push.after`, `push.commits.id`, `push.commits.distinct`, `repository.pushed_at` | `pull_request.title` |
 
-The same list is in the repository's integration registry entry. The API is `PUT /tenants/{tenantId}/projects/{projectId}/repositories/{id}/allowed-data` with `{ "pullRequestTitles": true }` or `false`.
+**Read the names of changed files** does the same for the names of the files a push changed (`push.commits.added`, `push.commits.modified`, `push.commits.removed`). It is off for every connection until somebody allows it. DevWeave needs the names to see whether an agent stays inside the scope of its lease. What is in the files is never sent or read. When you turn it off, the names DevWeave kept are taken out at once. What people write in a commit message is in GitHub's message as well; DevWeave does not read it.
+
+The same list is in the repository's integration registry entry. The API is `PUT /tenants/{tenantId}/projects/{projectId}/repositories/{id}/allowed-data` with `{ "pullRequestTitles": true, "changedPaths": true }` or `false`. Without `changedPaths`, that choice stays as it is.
 
 ## Content policy
 
@@ -42,10 +44,18 @@ Under **Source control > Agent controls** an Owner or Admin says how far each co
 
 | Control | Today |
 | --- | --- |
+| Push to the branch of the lease | Off or Watch. Every lease has a branch of its own, for example `devweave/W-12-1f3a9c2e`, and the agent is told it when it takes the lease. Watch notes a push for leased work that goes to another branch. GitHub does not say who is an agent, so a person's push for leased work can be noted too |
+| Push only while holding a live lease | Off or Watch. Watch notes a push to the branch of a lease that ended more than two minutes before |
+| Stay inside the scope of the lease | Off or Watch. Watch notes a push that changes files outside the ones the lease names. It needs the names of changed files, see below. Files that only came along with a merge do not count. When the scope is words instead of files and folders, DevWeave says that it cannot tell |
+| Take change sets from GitHub | Off or Watch. DevWeave records each push to the branch of a lease as a change set, and says about a commit an agent reported whether GitHub confirmed it |
 | Agents add repositories | Off, Watch or Enforce. Watch marks what an agent adds until somebody says it is right. With Enforce it waits until an Owner or Admin accepts it: no campaign starts from it and agents are not shown it. That also holds for repositories in a plan an agent proposed, after the plan is approved. What people add is never held back |
 | The others | Not built yet. Studio says what each one needs |
 
-The API is `GET` and `PUT /tenants/{tenantId}/projects/{projectId}/source-control/policy`.
+The rules about pushes need **Pushes** ticked in the webhook. A webhook that was set up before 2026-12-11 does not have it: open it at GitHub and tick it. Studio says so when a rule is on and GitHub has not told about a push. While no rule about pushes is on, DevWeave keeps nothing of them, except when the last one came.
+
+What breaks a rule is listed on Source control under **What DevWeave noticed**, and agents read it in `findings` of `get_work_status`. Nothing is blocked. The API is `GET /tenants/{tenantId}/projects/{projectId}/source-control/findings`.
+
+The API of the rules is `GET` and `PUT /tenants/{tenantId}/projects/{projectId}/source-control/policy`.
 
 ## How a pull request finds its work
 

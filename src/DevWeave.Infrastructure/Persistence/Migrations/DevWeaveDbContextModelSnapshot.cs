@@ -1002,6 +1002,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<int>("Origin")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uuid");
 
@@ -1011,6 +1014,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(255)");
 
                     b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("SeenOnGitHubAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("TenantId")
@@ -1542,7 +1548,14 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Branch")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
                     b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("EndedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset>("ExpiresAt")
@@ -1578,6 +1591,8 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.HasIndex("WorkPackageId", "ResourceScope")
                         .IsUnique()
                         .HasFilter("\"Status\" = 'Active'");
+
+                    b.HasIndex("TenantId", "ProjectId", "Branch");
 
                     b.ToTable("task_leases", (string)null);
                 });
@@ -5002,6 +5017,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("ChangedPaths")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTimeOffset>("ConnectedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -5012,6 +5030,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset?>("LastHeardAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("LastPushAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("ProjectId")
@@ -5043,6 +5064,68 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("repository_connections", (string)null);
+                });
+
+            modelBuilder.Entity("DevWeave.Domain.SourceControl.SourceControlFinding", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AgentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Branch")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("CommitSha")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("ConnectionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Control")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("LeaseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Mode")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Outcome")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Says")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset>("SeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("WorkPackageId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConnectionId", "TenantId", "ProjectId");
+
+                    b.HasIndex("TenantId", "ProjectId", "SeenAt");
+
+                    b.HasIndex("ConnectionId", "Control", "Branch", "CommitSha")
+                        .IsUnique();
+
+                    b.ToTable("source_control_findings", (string)null);
                 });
 
             modelBuilder.Entity("DevWeave.Domain.SourceControl.SourceControlPolicy", b =>
@@ -6119,6 +6202,16 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ProjectId", "TenantId")
                         .HasPrincipalKey("Id", "TenantId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DevWeave.Domain.SourceControl.SourceControlFinding", b =>
+                {
+                    b.HasOne("DevWeave.Domain.SourceControl.RepositoryConnection", null)
+                        .WithMany()
+                        .HasForeignKey("ConnectionId", "TenantId", "ProjectId")
+                        .HasPrincipalKey("Id", "TenantId", "ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

@@ -5,6 +5,7 @@ using DevWeave.Contracts.SourceControl.V1;
 using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.SourceControl;
 
 namespace DevWeave.Application.SourceControl;
 
@@ -14,6 +15,8 @@ namespace DevWeave.Application.SourceControl;
 /// </summary>
 public sealed class SourceControlReader(
     ICoordinationRepository coordination,
+    ISourceControlRepository sourceControl,
+    ISourceControlPolicyRepository policies,
     IProjectReferenceRepository references,
     IIntegrationRepository integrations,
     IPrincipalRepository principals,
@@ -22,6 +25,8 @@ public sealed class SourceControlReader(
 {
     /// <summary>The newest ones are what people look for, and a long project has thousands.</summary>
     public const int MaxRows = 200;
+    /// <summary>GitHub tells about a push within seconds. After this long it probably will not any more.</summary>
+    private static readonly TimeSpan GitHubTakes = TimeSpan.FromMinutes(5);
 
     public async Task<IReadOnlyList<ChangeSetResponse>> ListChangeSetsAsync(TenantId tenantId, ProjectId projectId, WorkPackageId? workPackageId,
         CancellationToken ct = default)
@@ -38,6 +43,25 @@ public sealed class SourceControlReader(
         return items.Select(item => new IntegrationQueueItemResponse(item.Id.Value, item.Status.ToString(), item.Outcome, item.CreatedAt, item.DecidedAt,
             described.GetValueOrDefault(item.ChangeSetId.Value))).ToArray();
     }
+
+    /// <summary>What DevWeave noticed about pushes, the newest first.</summary>
+    public async Task<IReadOnlyList<SourceControlFindingResponse>> ListFindingsAsync(TenantId tenantId, ProjectId projectId, PrincipalId actor, CancellationToken ct = default)
+    {
+        await ProjectWorkAuthorization.EnsureCanReadAsync(principals, memberships, tenantId, projectId, actor, ct, tenantMemberships);
+        var findings = await sourceControl.ListFindingsAsync(tenantId, projectId, null, MaxRows, ct);
+        var names = (await sourceControl.ListConnectionsAsync(tenantId, projectId, ct)).ToDictionary(connection => connection.Id, connection => connection.Repository);
+        var packages = (await coordination.ListWorkPackagesByIdsAsync(tenantId, projectId, findings.Select(finding => finding.WorkPackageId).OfType<WorkPackageId>().Distinct().ToArray(), ct))
+            .ToDictionary(package => package.Id, package => package.Key);
+        return findings.Select(finding => new SourceControlFindingResponse(finding.Id, finding.Control.ToString(), AgentControls.Of(finding.Control).Name, finding.Mode.ToString(),
+            finding.Outcome.ToString(), finding.Says, names[finding.ConnectionId], finding.Branch, finding.CommitSha,
+            $"https://github.com/{names[finding.ConnectionId]}/commit/{finding.CommitSha}", finding.WorkPackageId?.Value,
+            finding.WorkPackageId is { } package ? packages.GetValueOrDefault(package) : null, finding.AgentId?.Value, finding.SeenAt)).ToArray();
+    }
+
+    /// <summary>Since when DevWeave takes change sets from GitHub without a break, or null when it does not.</summary>
+    private async Task<DateTimeOffset?> ComparesSinceAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct) =>
+        (await policies.ListAsync(tenantId, projectId, SourceControlRules.MaxHistory, ct))
+            .TakeWhile(version => version.ModeOf(AgentControl.ChangeSetsFromGitHub) != ControlMode.Off).LastOrDefault()?.ChangedAt;
 
     public async Task<IReadOnlyList<ProjectReference>> ListReferencesAsync(TenantId tenantId, ProjectId projectId, PrincipalId actor, CancellationToken ct = default)
     {
@@ -68,6 +92,10 @@ public sealed class SourceControlReader(
         var pointers = (await coordination.ListCodebaseTargetsByProjectAsync(tenantId, projectId, ct)).ToDictionary(pointer => pointer.Id);
         var packages = (await coordination.ListWorkPackagesByIdsAsync(tenantId, projectId, changeSets.Select(changeSet => changeSet.WorkPackageId).Distinct().ToArray(), ct))
             .ToDictionary(package => package.Id);
+        var since = await ComparesSinceAsync(tenantId, projectId, ct);
+        // Where the webhook does not send pushes, a commit that was not seen says nothing about the agent.
+        var telling = since is null ? [] : (await sourceControl.ListConnectionsAsync(tenantId, projectId, ct))
+            .Where(connection => connection is { IsConnected: true, LastPushAt: not null }).Select(connection => connection.Repository).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return changeSets.Select(changeSet =>
         {
             var pointer = pointers.GetValueOrDefault(changeSet.CodebaseTargetId);
@@ -75,7 +103,11 @@ public sealed class SourceControlReader(
             return new ChangeSetResponse(changeSet.Id.Value, changeSet.WorkPackageId.Value, package?.Key, package?.Objective, package?.CampaignId.Value,
                 package?.ScopeWorkItemIds ?? [], pointer?.Provider, pointer?.RepositoryId, pointer?.TargetBranch, changeSet.CommitSha,
                 GitHubLinks.Commit(pointer?.Provider, pointer?.RepositoryId, changeSet.CommitSha), changeSet.ProviderRef,
-                GitHubLinks.PullRequest(pointer?.Provider, pointer?.RepositoryId, changeSet.ProviderRef), changeSet.ChangedPathMetadata, changeSet.RecordedAt);
+                GitHubLinks.PullRequest(pointer?.Provider, pointer?.RepositoryId, changeSet.ProviderRef), changeSet.ChangedPathMetadata, changeSet.RecordedAt,
+                changeSet.Origin.ToString(), changeSet.Origin != ChangeSetOrigin.Agent ? null
+                    : changeSet.SeenOnGitHubAt is not null ? "Confirmed"
+                    : pointer is not null && telling.Contains(pointer.RepositoryId) && changeSet.RecordedAt >= since && changeSet.RecordedAt < DateTimeOffset.UtcNow - GitHubTakes
+                        ? "NotSeen" : null);
         });
     }
 }

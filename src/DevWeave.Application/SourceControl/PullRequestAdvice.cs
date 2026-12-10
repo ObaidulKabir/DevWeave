@@ -36,6 +36,10 @@ public static class PullRequestAdvice
             : $"Put {mark} in the branch name of your pull request, for example feature/{mark}-checkout. This project does not let DevWeave read titles. {then}";
     }
 
+    /// <summary>Where the project watches or enforces the branches of leases, the two rules would otherwise say different things.</summary>
+    public const string LeaseBranchComesFirst =
+        "If you hold a lease on the work package this belongs to, push to the branch of your lease instead: its name already contains the work.";
+
     /// <summary>For whoever has the work now.</summary>
     public static IReadOnlyList<string> Warnings(WorkItem work, IReadOnlyList<PullRequestView> pullRequests)
     {

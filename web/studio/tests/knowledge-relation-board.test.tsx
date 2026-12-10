@@ -122,6 +122,24 @@ describe('knowledge relation board', () => {
     expect(supportsLines.getAttribute('aria-pressed')).toBe('false');
   });
 
+  it('brings a card’s lines forward once the pointer settles, without fading the other cards', async () => {
+    open([
+      {
+        id: 'rel-1',
+        sourceItemId: 'k4',
+        targetItemId: 'k2',
+        relationTypeCode: 'supports',
+        status: 'Active',
+      },
+    ]);
+    const card = await screen.findByRole('button', { name: /^K-04/ });
+    fireEvent.mouseEnter(card);
+    const row = [...card.querySelectorAll('span[title]')].find((span) => span.textContent?.includes('supports K-02'))!;
+    expect(row.className).not.toContain('bg-[#eef2f7]');
+    await waitFor(() => expect(row.className).toContain('bg-[#eef2f7]'));
+    expect(screen.getByRole('button', { name: /^K-02/ }).className).not.toMatch(/opacity-/);
+  });
+
   it('opens both items when a line is clicked', async () => {
     open([
       {

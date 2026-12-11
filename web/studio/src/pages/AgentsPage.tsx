@@ -472,7 +472,7 @@ export function AgentsPage() {
     const agentId = selected.agent.id;
     setConfirmation({
       title: 'Revoke API key?',
-      body: <>Revoking <strong>{agentKeyTitle(selected.agent, credential.label, selectedRelation)}</strong> is permanent. Runtimes using it lose access at their next token exchange.</>,
+      body: <>Revoking <strong>{agentKeyTitle(selected.agent, credential.label, selectedRelation)}</strong> is permanent. Whatever uses it is refused from its next request. The agent’s other keys keep working, and work it has taken stays reserved until its time runs out.</>,
       confirmLabel: 'Revoke key',
       danger: true,
       action: async () => {

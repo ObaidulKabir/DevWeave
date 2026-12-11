@@ -48,7 +48,7 @@ public static class AuthenticationEndpoints
                 request.Secret,
                 ct);
 
-            var accessToken = tokens.Issue(agent.TenantId, agent.Id, agent.Type, AccessTokenLifetime);
+            var accessToken = tokens.Issue(agent.TenantId, agent.Id, agent.Type, AccessTokenLifetime, new AgentCredentialId(request.CredentialId));
 
             return Results.Ok(new AccessTokenResponse(
                 accessToken,
@@ -79,7 +79,7 @@ public static class AuthenticationEndpoints
                 request.Secret,
                 ct);
 
-            var accessToken = tokens.Issue(agent.TenantId, agent.Id, agent.Type, AccessTokenLifetime);
+            var accessToken = tokens.Issue(agent.TenantId, agent.Id, agent.Type, AccessTokenLifetime, new AgentCredentialId(credentialId));
 
             return Results.Ok(new AccessTokenResponse(
                 accessToken,

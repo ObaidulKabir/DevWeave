@@ -131,6 +131,7 @@ export function CoordinationPage() {
   const chosenBaseline = baselines.find((b) => b.id === form.baselineId);
   const suggestedObjective = chosenBaseline ? `Deliver plan version ${chosenBaseline.planVersion}: ${chosenBaseline.goal}` : '';
   const objective = objectiveEdited ? form.objective : suggestedObjective;
+  const isReplaced = (version: number) => planStatus !== null && version < planStatus.currentPlanVersion;
   const offCurrentPlan = campaignsStillOnOlderPlan(planStatus?.campaigns);
 
   async function startCampaign() {
@@ -205,17 +206,16 @@ export function CoordinationPage() {
               <select className="field mt-1 w-full" required value={form.baselineId}
                 onChange={(e) => setForm({ ...form, baselineId: e.target.value })}>
                 {baselines.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    v{b.planVersion}{b.planVersion === planStatus?.currentPlanVersion ? ' (current)' : ''} · {b.goal}
+                  <option key={b.id} value={b.id} disabled={isReplaced(b.planVersion)}>
+                    v{b.planVersion}{b.planVersion === planStatus?.currentPlanVersion ? ' (current)' : isReplaced(b.planVersion) ? ' (replaced)' : ''} · {b.goal}
                   </option>
                 ))}
               </select>
             </label>
           )}
-          {chosenBaseline && chosenBaseline.planVersion !== planStatus?.currentPlanVersion ? (
+          {chosenBaseline && isReplaced(chosenBaseline.planVersion) ? (
             <p className="text-xs text-amber-800" role="status">
-              A newer version (v{planStatus?.currentPlanVersion}) is locked. Starting on an older one is unusual — check the
-              Plan versions page first.
+              Version {chosenBaseline.planVersion} was replaced by version {planStatus?.currentPlanVersion}. New work starts on the current version.
             </p>
           ) : null}
           <label className="block text-xs font-semibold">
@@ -255,7 +255,7 @@ export function CoordinationPage() {
               <Link className="font-semibold underline" to="/source-control#repositories">add it on Source control</Link>.
             </p>
           )}
-          <button className="btn btn-primary" disabled={!live || busy || !form.baselineId || !form.targetId}>Start campaign</button>
+          <button className="btn btn-primary" disabled={!live || busy || !form.baselineId || !form.targetId || (chosenBaseline !== undefined && isReplaced(chosenBaseline.planVersion))}>Start campaign</button>
         </form>
       </Panel>
 

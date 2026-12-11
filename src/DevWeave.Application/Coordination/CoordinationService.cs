@@ -60,6 +60,7 @@ public sealed class CoordinationService :
     private readonly ContinueUnaffectedWork _continueUnaffected;
     private readonly SourceControlRules _rules;
     private readonly ISourceControlRepository _sourceControl;
+    private readonly IPrincipalRepository _principals;
 
     public CoordinationService(
         ICoordinationRepository repository,
@@ -85,6 +86,7 @@ public sealed class CoordinationService :
         ContinueUnaffectedWork continueUnaffected,
         SourceControlRules rules,
         ISourceControlRepository sourceControl,
+        IPrincipalRepository principals,
         IEntitlementEvaluator? entitlements = null,
         IMembershipRepository? tenantMemberships = null)
     {
@@ -111,6 +113,7 @@ public sealed class CoordinationService :
         _continueUnaffected = continueUnaffected;
         _rules = rules;
         _sourceControl = sourceControl;
+        _principals = principals;
         _entitlements = entitlements;
         _tenantMemberships = tenantMemberships;
     }
@@ -297,6 +300,7 @@ public sealed class CoordinationService :
     public async Task<Guid> CreateAsync(AuthorizedScope scope, CampaignDraft draft, CancellationToken ct = default)
     {
         var baseline = await RequireProjectBaselineAsync(scope, draft.BaselineId, ct);
+        await RequireCurrentPlanAsync(scope, baseline.Id.Value, ct);
         var targets = await RequirePinnedTargetsAsync(scope, draft.CodebaseTargetIds, ct);
         await EnsureCampaignCapacityAsync(scope, ct);
 
@@ -375,19 +379,29 @@ public sealed class CoordinationService :
 
     public async Task<Decision> TransitionAsync(AuthorizedScope scope, Guid campaignId, TransitionCommand command, CancellationToken ct = default)
     {
-        var campaign = await _repository.GetCampaignByIdAsync(scope.TenantId, new CampaignId(campaignId), ct)
-            ?? throw new NotFoundException("Campaign not found.");
+        var campaign = await _repository.GetCampaignByIdAsync(scope.TenantId, new CampaignId(campaignId), ct);
+        if (campaign is null || campaign.ProjectId != scope.ProjectId)
+            throw new NotFoundException("Campaign not found.");
+        if (command.TargetState == "Active")
+            await RequireCurrentPlanAsync(scope, campaign.BaselineId, ct);
 
-        switch (command.TargetState)
+        try
         {
-            case "Active":
-                campaign.Activate();
-                break;
-            case "Suspended":
-                campaign.Suspend();
-                break;
-            default:
-                return new Decision("Rejected", $"Unsupported target state: {command.TargetState}", "1.0");
+            switch (command.TargetState)
+            {
+                case "Active":
+                    campaign.Activate();
+                    break;
+                case "Suspended":
+                    campaign.Suspend();
+                    break;
+                default:
+                    return new Decision("Rejected", $"Unsupported target state: {command.TargetState}", "1.0");
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ConflictException(ex.Message);
         }
 
         await _uow.SaveChangesAsync(ct);
@@ -739,6 +753,22 @@ public sealed class CoordinationService :
         if (baseline.ProjectId != scope.ProjectId)
             throw new NotFoundException("Baseline was not found within this project.");
         return baseline;
+    }
+
+    /// <summary>
+    /// Rule 4 of docs/control-plane-rules.md: nothing starts, or starts again, on a plan version that a newer one replaced.
+    /// An older version that froze the same revisions says the same, so work on it may go on.
+    /// </summary>
+    private async Task RequireCurrentPlanAsync(AuthorizedScope scope, Guid baselineId, CancellationToken ct)
+    {
+        var baselines = await _repository.ListBaselinesByProjectAsync(scope.TenantId, scope.ProjectId!, ct);
+        if (baselines.MaxBy(baseline => baseline.ExpectedPlanVersion) is not { } current || ServesCurrentKnowledge(current, baselineId, baselines))
+            return;
+
+        var old = baselines.FirstOrDefault(baseline => baseline.Id.Value == baselineId);
+        throw new ConflictException(
+            $"Plan version {old?.ExpectedPlanVersion.ToString() ?? "?"} was replaced by version {current.ExpectedPlanVersion}, so no work can start on it. " +
+            $"Start a campaign on version {current.ExpectedPlanVersion}, or decide on Plan versions what happens to the work that was stopped.");
     }
 
     private async Task<(int Current, int Next)> GetPlanVersionsAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct)
@@ -1200,16 +1230,22 @@ public sealed class CoordinationService :
 
     public async Task<Guid> RecordChangeSetAsync(AuthorizedScope scope, ChangeSetDraft draft, CancellationToken ct = default)
     {
-        await RequireOpenPackageAsync(scope, draft.WorkPackageId, "submitted", ct);
+        var package = await RequireOpenPackageAsync(scope, draft.WorkPackageId, "submitted", ct);
+        // Rule 7 of docs/control-plane-rules.md. People hold no leases, and may record a commit for an agent that cannot.
+        if (!await IsPersonAsync(scope, ct) && !await ActorHeldLeaseAsync(scope, package.Id, ct, stillHolds: true))
+            throw new ConflictException(
+                "Only the agent that holds a lease on this work package can record commits for it. Take the lease with request_assignment first, then record the commit.");
+        await RequireCampaignRepositoryAsync(scope, package, draft.CodebaseTargetId, ct);
+        await RequireReferenceOnlyAsync(draft, ct);
 
         var changeSet = ChangeSet.Record(
             scope.TenantId,
             scope.ProjectId!,
             new WorkPackageId(draft.WorkPackageId),
             new CodebaseTargetId(draft.CodebaseTargetId),
-            draft.ProviderRef,
-            draft.CommitSha,
-            draft.ChangedPathMetadata);
+            draft.ProviderRef.Trim(),
+            draft.CommitSha.Trim(),
+            draft.ChangedPathMetadata ?? []);
         // Agents push first and report afterwards, so GitHub has often told about this commit already.
         if ((await _repository.ListChangeSetsOfPackageAsync(scope.TenantId, scope.ProjectId!, changeSet.WorkPackageId, ct))
             .FirstOrDefault(known => known.Origin == ChangeSetOrigin.GitHub && changeSet.IsCommit(known.CommitSha)) is { } pushed)
@@ -1218,6 +1254,42 @@ public sealed class CoordinationService :
         await _repository.AddChangeSetAsync(changeSet, ct);
         await _uow.SaveChangesAsync(ct);
         return changeSet.Id.Value;
+    }
+
+    /// <summary>A commit belongs to a repository the campaign builds in: one it is pinned to, at any branch or commit.</summary>
+    private async Task RequireCampaignRepositoryAsync(AuthorizedScope scope, WorkPackage package, Guid targetId, CancellationToken ct)
+    {
+        var target = await _repository.GetCodebaseTargetByIdAsync(scope.TenantId, new CodebaseTargetId(targetId), ct);
+        if (target is null || target.ProjectId != scope.ProjectId)
+            throw new NotFoundException("Codebase target was not found within this project.");
+
+        // Campaigns from before R1-A have no pins. For those, any repository of the project will do.
+        var pins = await _repository.ListPinsByCampaignsAsync(scope.TenantId, [package.CampaignId], ct);
+        if (pins.Count > 0 && !pins.Any(pin =>
+                pin.TargetId == target.Id ||
+                (string.Equals(pin.Provider, target.Provider, StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(pin.RepositoryId, target.RepositoryId, StringComparison.OrdinalIgnoreCase))))
+            throw new ConflictException(
+                $"The campaign of this work does not build in {target.RepositoryId}. It is pinned to {string.Join(", ", pins.Select(pin => pin.RepositoryId).Distinct(StringComparer.OrdinalIgnoreCase))}.");
+    }
+
+    /// <summary>Rule 13 of docs/control-plane-rules.md: a change set names a commit and its files, and never carries what is in them.</summary>
+    private async Task RequireReferenceOnlyAsync(ChangeSetDraft draft, CancellationToken ct)
+    {
+        if (draft.CommitSha?.Trim() is not { Length: >= 7 and <= 64 } sha || !sha.All(char.IsAsciiHexDigit))
+            throw new ArgumentException("commitSha must be the id of a git commit: 7 to 64 characters, 0-9 and a-f.");
+        if (string.IsNullOrWhiteSpace(draft.ProviderRef))
+            throw new ArgumentException("providerRef must say where the change is, for example github:pr/42.");
+
+        var texts = (draft.ChangedPathMetadata ?? []).Prepend(draft.ProviderRef).ToArray();
+        if (texts.Any(text => text is null || text.Any(char.IsControl)))
+            throw new ArgumentException("providerRef and every changed path must be one line: a reference or the name of a file, never its content.");
+
+        var inspection = await _inspector.InspectAsync(string.Empty, "text/plain", System.Text.Encoding.UTF8.GetBytes(string.Join('\n', texts)), ct);
+        if (inspection.Verdict != ContentVerdict.Allow)
+            throw new ProhibitedContentException(
+                "The change set was rejected by the content policy. Send the commit and the names of the changed files; never source code or secrets.",
+                inspection.Reasons);
     }
 
     // --- IProjectMcpDirectory ---
@@ -1425,11 +1497,17 @@ public sealed class CoordinationService :
     public async Task<Guid> EnqueueAsync(AuthorizedScope scope, Guid changeSetId, string idempotencyKey, CancellationToken ct = default)
     {
         var existing = await _repository.GetQueueItemByIdempotencyKeyAsync(scope.TenantId, idempotencyKey, ct);
+        if (existing is not null && existing.ProjectId != scope.ProjectId)
+            throw new ConflictException("This idempotencyKey is already in use. Choose another one.");
         if (existing != null) return existing.Id.Value;
 
         var changeSet = await _repository.GetChangeSetByIdAsync(scope.TenantId, new ChangeSetId(changeSetId), ct);
         if (changeSet is null || changeSet.ProjectId != scope.ProjectId)
             throw new NotFoundException("Change set was not found within this project.");
+        // Rule 7 of docs/control-plane-rules.md. The lease may have ended by now: an agent lets go of finished work.
+        if (!await IsPersonAsync(scope, ct) && !await ActorHeldLeaseAsync(scope, changeSet.WorkPackageId, ct))
+            throw new UnauthorizedTenantException(
+                "Only an agent that held a lease on this work package can ask for its changes to be integrated.");
         await RequireOpenPackageAsync(scope, changeSet.WorkPackageId.Value, "integrated", ct);
 
         var item = IntegrationQueueItem.Enqueue(
@@ -1729,10 +1807,15 @@ public sealed class CoordinationService :
             changeSets.GetValueOrDefault(item.ChangeSetId)?.CommitSha, item.Status.ToString(), item.Outcome, item.CreatedAt, item.DecidedAt)).ToArray();
     }
 
-    private async Task<bool> ActorHeldLeaseAsync(AuthorizedScope scope, WorkPackageId packageId, CancellationToken ct)
+    private async Task<bool> IsPersonAsync(AuthorizedScope scope, CancellationToken ct) =>
+        (await _principals.GetByIdAsync(scope.TenantId, scope.ActorId, ct))?.Type == PrincipalType.Human;
+
+    private async Task<bool> ActorHeldLeaseAsync(AuthorizedScope scope, WorkPackageId packageId, CancellationToken ct, bool stillHolds = false)
     {
         foreach (var lease in await _repository.ListLeasesByWorkPackageAsync(scope.TenantId, packageId, ct))
         {
+            if (stillHolds && (lease.Status != LeaseStatus.Active || lease.ExpiresAt <= DateTimeOffset.UtcNow))
+                continue;
             var runtime = await _repository.GetRuntimeByIdAsync(scope.TenantId, lease.RuntimeId, ct);
             if (runtime is not null && runtime.PrincipalId == scope.ActorId)
                 return true;

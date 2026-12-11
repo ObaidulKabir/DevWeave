@@ -283,11 +283,6 @@ public sealed class TwoRuntimeCoordinationAcceptanceTests : IClassFixture<Identi
         Assert.Contains("CustomerManaged", listed, StringComparison.Ordinal);
         Assert.Contains("DevWeaveManaged", listed, StringComparison.Ordinal);
 
-        var targetResponse = await human.PostAsJsonAsync($"{basePath}/codebase-targets",
-            new CodebaseTargetDraft("github", "acme/hybrid", "main", "abc1234"), Json);
-        targetResponse.EnsureSuccessStatusCode();
-        var targetId = (await targetResponse.Content.ReadFromJsonAsync<IdResponse>(Json))!.Id;
-
         async Task<Guid> QueueReference(HttpClient client, Guid packageId, Guid runtimeId, string key)
         {
             var leaseResponse = await client.PostAsJsonAsync($"{basePath}/leases",
@@ -296,7 +291,7 @@ public sealed class TwoRuntimeCoordinationAcceptanceTests : IClassFixture<Identi
             client.DefaultRequestHeaders.Remove("X-Runtime-Id");
             client.DefaultRequestHeaders.Add("X-Runtime-Id", runtimeId.ToString());
             var changeResponse = await client.PostAsJsonAsync($"{basePath}/change-sets",
-                new ChangeSetDraft(packageId, targetId, $"github:pr/{key}", "def5678", new[] { $"{key}/Program.cs" }), Json);
+                new ChangeSetDraft(packageId, campaignTargetId, $"github:pr/{key}", "def5678", new[] { $"{key}/Program.cs" }), Json);
             changeResponse.EnsureSuccessStatusCode();
             var changeSetId = (await changeResponse.Content.ReadFromJsonAsync<IdResponse>(Json))!.Id;
             var queueResponse = await human.PostAsJsonAsync($"{basePath}/integration-queue",

@@ -163,6 +163,11 @@ public sealed class McpWorkthroughIntegrationTests : IClassFixture<IdentityTestF
         {
             workPackageId = packageId, codebaseTargetId = targetId, providerRef = "github:pr/1", commitSha = "def5678",
         })).GetProperty("changeSetId").GetGuid();
+        Ok(await Tool(agentA, "request_assignment", new
+        {
+            workPackageId = otherPackageId, resourceScope = "src/other",
+            expiresAt = DateTimeOffset.UtcNow.AddMinutes(10).ToString("O"), idempotencyKey = "lease-a-other",
+        }));
         var otherChangeSet = Ok(await Tool(agentA, "submit_change_set", new
         {
             workPackageId = otherPackageId, codebaseTargetId = targetId, providerRef = "github:pr/2", commitSha = "aaa1111",

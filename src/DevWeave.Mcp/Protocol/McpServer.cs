@@ -211,6 +211,7 @@ public sealed class McpServer
             "verification, or merge. Change sets are repository references only; never paste source code or secrets. " +
             "Export/import manifests include artifact checksums; mismatched checksums are rejected. " +
             "Production humans authenticate via OIDC; agents use issued credentials and active project grants. " +
+            "An agent token works only while the key it was made with does: on HTTP 401 sign in again, and if that is refused too, stop and tell the Owner. " +
             "Use a Planning agent (ReadKnowledge/WriteKnowledge) for propose_initial_plan and design tools; " +
             "use an Execution agent (ExecuteWorkflow) for leases and change sets. " +
             "Platform support access to tenant data requires a time-bounded TEN-009 grant (no standing access). " +
@@ -261,12 +262,13 @@ public sealed class McpServer
             "If the bundle has a pullRequestRule, follow it: the project listens to GitHub, and the person sees the tests of a pull request " +
             "only if it names the work. The answer to your report says which tests failed there. " +
             "Projects can set rules for how agents use GitHub: read get_source_control_rules and follow what rules says. " +
-            "C6 code — one execution agent, one live lease, one disjoint resourceScope, commit in git, never paste source here; " +
+            "C6 code — one execution agent, one live lease, one disjoint resourceScope, commit in git, never paste source here, " +
+            "and submit_change_set your commit while you still hold the lease; " +
             "C7 test and C8 quality — run locally, claim in report_workthrough or report_work_item; you cannot verify or approve, " +
             "and neither can the person who built the work; " +
-            "C9 handoff — release_lease, then send_project_message the SHA, paths, and remaining scope before another device continues; " +
+            "C9 handoff — submit_change_set if there is a new commit, release_lease, then send_project_message the SHA, paths, and remaining scope before another device continues; " +
             "C10 integrate — request_integration queues a reference, it does not merge; read what became of it in integrations of get_work_status. " +
-            "If it is Rejected, outcome says why: put that right, submit a new change set and request again with a new idempotencyKey; " +
+            "If it is Rejected, outcome says why: put that right, take the lease again if it ended, submit a new change set and request again with a new idempotencyKey; " +
             "C11 production — there is no deploy tool; deploy only after a human has verified and approved in Studio or the API. " +
             "C12 refused — -32009 conflict, -32004 not-found, -32003 forbidden, -32602 invalid, -32601 unknown tool; do not retry a conflict. " +
             "A second device must register its own runtime and must not heartbeat a lease held elsewhere. " +
@@ -430,14 +432,17 @@ public sealed class McpServer
                 specTopics = new { type = "array", items = StringProp() },
             },
             new[] { "campaignId", "baselineId", "objective" }),
-        NamedTool("release_lease", "Release a lease you hold. Always allowed, including after the plan changed",
+        NamedTool("release_lease", "Release a lease you hold. Always allowed, including after the plan changed. Record your commits with submit_change_set first: without a lease you cannot",
             new { leaseId = UuidProp(), expectedFence = new { type = "integer" } },
             new[] { "leaseId", "expectedFence" }),
-        NamedTool("submit_change_set", "Record a change set for an open work package as repository references only (providerRef, commit SHA, paths) — never source code or secrets. Subject to content policy",
+        NamedTool("submit_change_set", "Record a commit for an open work package while you hold a lease on it, as repository references only (providerRef, commit SHA, paths) — never source code or secrets. If your lease ended, take it again with request_assignment first. Subject to content policy",
             new
             {
-                workPackageId = UuidProp(), codebaseTargetId = UuidProp(), providerRef = StringProp(),
-                commitSha = StringProp(), changedPaths = new { type = "array", items = StringProp() },
+                workPackageId = UuidProp(),
+                codebaseTargetId = new { type = "string", format = "uuid", description = "From list_codebase_targets: a pointer to a repository the campaign is pinned to." },
+                providerRef = StringProp("Where the change is, for example github:pr/42."),
+                commitSha = StringProp("The id of the commit: 7-64 character hex SHA. Not a branch or tag name."),
+                changedPaths = new { type = "array", items = StringProp("The name of one changed file, on one line. Never its content.") },
             },
             new[] { "workPackageId", "codebaseTargetId", "providerRef", "commitSha" }),
         NamedTool("report_workthrough", "Case C7/C8 claim for a work package you leased: kind Succeeded (outcome + whatSucceeded) or Blocked (outcome + blockedReason). Use this for local test and quality results. Not verification, approval, merge, or production deploy. Allowed even when canProgress is false. Do not paste source, secrets, or secret-bearing logs",
@@ -452,7 +457,7 @@ public sealed class McpServer
                 steps = new { type = "array", items = StringProp() },
             },
             new[] { "workPackageId", "kind", "outcome" }),
-        NamedTool("request_integration", "Queue a change set for integration. The decision re-checks the plan; work the plan has moved past is rejected, not merged. A person can also reject it and say why. Read the result in integrations of get_work_status. The same idempotencyKey returns the same queue item, also after it was decided. Ref-only change sets; no source payloads",
+        NamedTool("request_integration", "Queue a change set for integration. Only an agent that held a lease on its work package can ask. The decision re-checks the plan; work the plan has moved past is rejected, not merged. A person can also reject it and say why. Read the result in integrations of get_work_status. The same idempotencyKey returns the same queue item, also after it was decided. Ref-only change sets; no source payloads",
             new { changeSetId = UuidProp(), idempotencyKey = StringProp() },
             new[] { "changeSetId", "idempotencyKey" }),
         NamedTool("list_ready_work", "Deprecated alias of create_work_package: despite its name it creates a package. Use create_work_package",

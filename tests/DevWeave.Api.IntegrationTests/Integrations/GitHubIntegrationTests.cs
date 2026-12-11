@@ -653,7 +653,7 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
     private HttpClient Agent(Seed seed)
     {
         var client = _server.CreateClient();
-        var token = _server.Services.GetRequiredService<IAccessTokenService>().Issue(seed.Tenant.Id, seed.Agent.Id, PrincipalType.AiAgent, TimeSpan.FromHours(1));
+        var token = IdentityTestFactory.IssueAgentToken(_server.Services, seed.Tenant.Id.Value, seed.Agent.Id.Value);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client;
     }

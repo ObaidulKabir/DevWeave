@@ -46,6 +46,13 @@ internal sealed class SourceControlRepository(DevWeaveDbContext db) : ISourceCon
             .OrderByDescending(pullRequest => pullRequest.UpdatedAt)
             .ToListAsync(ct);
 
+    public async Task<IReadOnlyList<PullRequest>> ListPullRequestsAsync(TenantId tenantId, ProjectId projectId, int limit, CancellationToken ct = default) =>
+        await db.PullRequests.AsNoTracking()
+            .Where(pullRequest => pullRequest.TenantId == tenantId && pullRequest.ProjectId == projectId)
+            .OrderByDescending(pullRequest => pullRequest.UpdatedAt)
+            .Take(limit)
+            .ToListAsync(ct);
+
     public Task<CommitCheck?> GetCheckAsync(RepositoryConnection connection, string sha, string suite, string name, CancellationToken ct = default) =>
         db.CommitChecks.SingleOrDefaultAsync(check =>
             check.TenantId == connection.TenantId && check.ConnectionId == connection.Id && check.Sha == sha && check.Suite == suite && check.Name == name, ct);

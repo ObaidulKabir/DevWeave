@@ -1,23 +1,12 @@
 import type { ChangeSet, CodebaseTarget, PullRequest, SourceControlRules, WorkItem, WorkPackageStatus, Workthrough } from './types';
 
-/** The parts of the Source control page, in order. Other pages link to them as /source-control#work. */
-export const SOURCE_CONTROL_SECTIONS = [
-  ['repositories', 'Repositories'],
-  ['pins', 'Pinned commits'],
-  ['work', 'Work in GitHub'],
-  ['noticed', 'What DevWeave noticed'],
-  ['integration', 'Integration'],
-  ['controls', 'Agent controls'],
-  ['setup', 'Set up'],
-] as const;
-
 /** What a person can record about a queued integration before deciding it. */
 export const INTEGRATION_STAGES = ['Reviewed', 'Tested', 'Merged', 'Verified'] as const;
 export const isDecided = (status: string) => ['Accepted', 'Rejected', 'Failed'].includes(status);
 
 export function nextStage(status: string): string {
-  const at = INTEGRATION_STAGES.findIndex((stage) => stage === status);
-  return INTEGRATION_STAGES[at + 1] ?? 'Accept';
+  // It is accepted before it is merged. That it was merged is something GitHub tells, where it is connected.
+  return ({ Queued: 'Reviewed', Processing: 'Reviewed', Reviewed: 'Tested' } as Record<string, string>)[status] ?? 'Accept';
 }
 
 /** An address on github.com, or null. What agents wrote is checked first, so that it cannot lead anywhere else. */
@@ -89,13 +78,14 @@ export interface WorkRow {
 
 /**
  * Work that has something on the git host, the newest first. Agents report change sets and results on work packages. GitHub's pull
- * requests name planned work items. A package shows those of the items it delivers; the others stand on their own.
+ * requests name planned work items. A package shows those of the items it delivers; the others stand on their own. `onGitHub` names
+ * the packages that have a pull request from the branch of their lease, which can be there before anything was reported.
  */
-export function workRows(packages: WorkPackageStatus[], changeSets: ChangeSet[], workItems: WorkItem[]): WorkRow[] {
+export function workRows(packages: WorkPackageStatus[], changeSets: ChangeSet[], workItems: WorkItem[], onGitHub: ReadonlySet<string> = new Set()): WorkRow[] {
   const rows: WorkRow[] = [];
   const add = (row: Omit<WorkRow, 'at'>) => {
     const times = [...row.changeSets.map((entry) => entry.recordedAt), ...(row.report ? [row.report.recordedAt] : []), ...row.pullRequests.map((entry) => entry.updatedAt)];
-    if (times.length > 0) rows.push({ ...row, at: Math.max(...times.map((time) => Date.parse(time) || 0)) });
+    if (times.length > 0 || (row.packageId && onGitHub.has(row.packageId))) rows.push({ ...row, at: Math.max(0, ...times.map((time) => Date.parse(time) || 0)) });
   };
   const itemById = new Map(workItems.map((item) => [item.id, item]));
   const covered = new Set<string>();

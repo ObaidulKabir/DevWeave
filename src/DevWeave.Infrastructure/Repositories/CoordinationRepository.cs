@@ -411,7 +411,11 @@ public sealed class CoordinationRepository : ICoordinationRepository
         _context.ChangeSets.Where(c => c.TenantId == tenantId && c.ProjectId == projectId && c.WorkPackageId == workPackageId).ToListAsync(ct);
 
     public Task<TaskLease?> GetLeaseByBranchAsync(TenantId tenantId, ProjectId projectId, string branch, CancellationToken ct = default) =>
-        _context.TaskLeases.AsNoTracking().FirstOrDefaultAsync(l => l.TenantId == tenantId && l.ProjectId == projectId && l.Branch == branch, ct);
+        // Work that goes on under a newer plan keeps its branch, so two leases can have it. The newest one counts.
+        _context.TaskLeases.AsNoTracking()
+            .Where(l => l.TenantId == tenantId && l.ProjectId == projectId && l.Branch == branch)
+            .OrderByDescending(l => l.CreatedAt)
+            .FirstOrDefaultAsync(ct);
 
     public Task<List<TaskLease>> ListLiveLeasesAsync(TenantId tenantId, ProjectId projectId, DateTimeOffset at, CancellationToken ct = default) =>
         _context.TaskLeases.AsNoTracking()

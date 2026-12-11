@@ -41,17 +41,23 @@ same app on the repositories it chooses.
    workspaces install it.
 8. Press **Create GitHub App** and write down the **App ID**. It is not a secret.
 
-Do not create a private key yet. Whoever has it can act as the app in every repository it is installed on. Create it when its place is
-decided, and put it there directly: never in this repository, in a chat or in a ticket.
+Do not create a private key yet. Whoever has it can act as the app in every repository it is installed on. When it is created, put it
+into its file directly: never in this repository, in a chat or in a ticket.
 
 ## Where the private key is kept
 
-ADR-003 asks for a vault, and DevWeave has none yet. This has to be decided before phase 3 goes live:
+In a file on the server that only the API can read. The project owner decided that on 2026-12-11. ADR-003 asks for a vault, so this is
+an exception with an end date, 2027-03-10, in the waiver log of `docs/mvp-evidence-register.md`.
 
 | Place | For | Against |
 | --- | --- | --- |
+| **A file on the server (chosen)** | Nothing new to run | Whoever controls the server has the key |
 | A secret manager, hosted or your own | Access is recorded, the key can be changed without touching the server | One more service to run or pay for |
-| A file on the server that only the API can read | Nothing new to run | Needs a dated waiver, as the webhook secrets have until 2027-03-10. Whoever controls the server has the key |
+
+DevWeave is told only where the file is. A secret manager that puts its secrets into files can take over later without a change in
+DevWeave.
+
+Create the key when phase 3 is ready to go live, not before. This page then says which setting names the file.
 
 ## Rules on GitHub
 

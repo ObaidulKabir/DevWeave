@@ -18,6 +18,7 @@ public static class SourceControlRulesEndpoints
         group.MapGet("/policy", ReadAsync);
         group.MapPut("/policy", ChangeAsync);
         group.MapGet("/findings", ListFindingsAsync);
+        group.MapGet("/merge-readiness", ListMergeReadinessAsync);
         return endpoints;
     }
 
@@ -30,6 +31,12 @@ public static class SourceControlRulesEndpoints
     private static async Task<IResult> ListFindingsAsync(Guid tenantId, Guid projectId, HttpContext http, SourceControlReader reader, CancellationToken ct)
     {
         try { return Results.Ok(await reader.ListFindingsAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), ct)); }
+        catch (NotFoundException) { return Results.NotFound(); }
+    }
+
+    private static async Task<IResult> ListMergeReadinessAsync(Guid tenantId, Guid projectId, HttpContext http, MergeReadiness readiness, CancellationToken ct)
+    {
+        try { return Results.Ok(await readiness.ListAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), ct)); }
         catch (NotFoundException) { return Results.NotFound(); }
     }
 

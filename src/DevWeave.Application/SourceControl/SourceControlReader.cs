@@ -40,8 +40,23 @@ public sealed class SourceControlReader(
         var items = await coordination.ListQueueItemsByProjectAsync(tenantId, projectId, MaxRows, ct);
         var changeSets = await coordination.ListChangeSetsByIdsAsync(tenantId, projectId, items.Select(item => item.ChangeSetId).Distinct().ToArray(), ct);
         var described = (await DescribeAsync(tenantId, projectId, changeSets, ct)).ToDictionary(changeSet => changeSet.Id);
+        var commits = changeSets.ToDictionary(changeSet => changeSet.Id);
+        var pulls = items.Count == 0 ? [] : await sourceControl.ListPullRequestsAsync(tenantId, projectId, MaxRows, ct);
+        var repositories = pulls.Count == 0 ? [] : (await sourceControl.ListConnectionsAsync(tenantId, projectId, ct)).ToDictionary(connection => connection.Id, connection => connection.Repository);
         return items.Select(item => new IntegrationQueueItemResponse(item.Id.Value, item.Status.ToString(), item.Outcome, item.CreatedAt, item.DecidedAt,
-            described.GetValueOrDefault(item.ChangeSetId.Value))).ToArray();
+            described.GetValueOrDefault(item.ChangeSetId.Value), OnGitHub(item))).ToArray();
+
+        // The same commit can be in a pull request that was closed and in one that was merged. What was merged counts most.
+        IntegrationOnGitHubResponse? OnGitHub(IntegrationQueueItem item)
+        {
+            if (!commits.TryGetValue(item.ChangeSetId, out var changeSet))
+                return null;
+            var repository = described.GetValueOrDefault(item.ChangeSetId.Value)?.RepositoryId;
+            return pulls.Where(pull => changeSet.IsCommit(pull.HeadSha) && string.Equals(repositories[pull.ConnectionId], repository, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(pull => pull.State == PullRequestState.Merged).ThenByDescending(pull => pull.UpdatedAt)
+                .Select(pull => new IntegrationOnGitHubResponse(pull.Number, $"https://github.com/{repositories[pull.ConnectionId]}/pull/{pull.Number}", pull.State.ToString(), pull.UpdatedAt))
+                .FirstOrDefault();
+        }
     }
 
     /// <summary>What DevWeave noticed about pushes, the newest first.</summary>

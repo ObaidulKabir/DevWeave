@@ -9,7 +9,7 @@ import { CommitLink } from './CommitLink';
 /** The commit each campaign started from. It is fixed when the campaign is created, so there is nothing to change here. */
 export function PinsSection({ campaigns }: { campaigns: Campaign[] | null }) {
   return (
-    <Panel title="Pinned commits" subtitle="The commit each campaign started from. It never changes, so every agent in a campaign builds on the same code.">
+    <Panel title="Where campaigns started" subtitle="The commit each campaign started from. It never changes, so every agent in a campaign builds on the same code.">
       {campaigns === null ? (
         <p className="px-5 py-5 text-sm text-[var(--danger)]" role="alert">The campaigns could not be read. Reload the page to try again.</p>
       ) : campaigns.length === 0 ? (

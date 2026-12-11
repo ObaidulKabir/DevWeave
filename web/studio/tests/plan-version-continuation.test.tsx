@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetCatalogueCache } from '../src/lib/catalogue';
@@ -200,6 +200,31 @@ describe('plan version continuation', () => {
 
     fireEvent.submit(screen.getByRole('button', { name: 'Lock version 1.1' }).closest('form')!);
     expect(screen.getByRole('dialog').textContent).toContain('No running work is stopped for a decision.');
+  });
+
+  it('shows the work of an opened version as it is after a lock moved it on', async () => {
+    let locked = false;
+    apiFetch.mockImplementation(async (path: unknown, init?: RequestInit) => {
+      const url = String(path);
+      if (init?.method === 'POST' && url.endsWith('/baselines')) {
+        locked = true;
+        return { id: 'base-3' };
+      }
+      if (url.endsWith('/plan-status')) return { ...planStatus, currentBaselineId: locked ? 'base-3' : planStatus.currentBaselineId };
+      const answer = await planRoutes(path);
+      // What the lock did to the work of the older version.
+      return locked && url.endsWith('/campaigns/camp-old/packages')
+        ? (answer as { id: string }[]).map((work) => (work.id === 'pkg-changed' ? { ...work, continuationWorkPackageId: 'pkg-later' } : work))
+        : answer;
+    });
+    render(<MemoryRouter><PlanVersionsPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /Build version 1/ }));
+    await screen.findByText(/Newer approved revision waiting for a lock: K-02/);
+
+    fireEvent.submit((await screen.findByRole('button', { name: 'Lock version 1.1' })).closest('form')!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Lock version' }));
+    await waitFor(() => expect(screen.queryByText(/Newer approved revision waiting for a lock/)).toBeNull());
+    expect(screen.getAllByText(/It goes on under the newer version/)).toHaveLength(2);
   });
 
   it('warns how much work a lock stops', async () => {

@@ -47,8 +47,8 @@ function blockedWords(reason: string): string {
   return reason.includes('confirm_design_read') ? 'What it builds changed. It waits until its agent has read the new text.' : reason;
 }
 
-/** A campaign's work packages, fetched on demand when the row is expanded. */
-function WorkPackagesPanel({ campaignId, base }: { campaignId: string; base: string }) {
+/** A campaign's work packages, fetched on demand when the row is expanded. They are read again when `version` changes: a lock moves work on. */
+function WorkPackagesPanel({ campaignId, base, version }: { campaignId: string; base: string; version: string }) {
   const [packages, setPackages] = useState<WorkPackageStatus[] | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -60,7 +60,7 @@ function WorkPackagesPanel({ campaignId, base }: { campaignId: string; base: str
     return () => {
       cancelled = true;
     };
-  }, [base, campaignId]);
+  }, [base, campaignId, version]);
 
   if (failed) return <p className="px-4 py-3 text-xs text-amber-800">Work packages could not be loaded.</p>;
   if (!packages) return <p className="px-4 py-3 text-xs text-[var(--muted)]">Loading work…</p>;
@@ -412,7 +412,7 @@ export function PlanVersionsPage() {
                                 <span className="text-xs text-[var(--muted)]">{expanded === campaign.id ? 'Hide work ▲' : 'Show work ▼'}</span>
                               </span>
                             </button>
-                            {expanded === campaign.id && base ? <WorkPackagesPanel campaignId={campaign.id} base={base} /> : null}
+                            {expanded === campaign.id && base ? <WorkPackagesPanel campaignId={campaign.id} base={base} version={planStatus?.currentBaselineId ?? ''} /> : null}
                           </li>
                         ))}
                       </ul>

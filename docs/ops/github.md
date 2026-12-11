@@ -64,7 +64,7 @@ Under **Source control > Work**, DevWeave says for each open pull request from t
 | Asked | There when |
 | --- | --- |
 | The plan | The work is part of the current plan and nothing stopped it |
-| The report | Its agent reported that it works |
+| The report | Its agent reported that it works, on the work package or on every work item it stands for |
 | A person | Somebody accepted the newest commit |
 | The rules | Nothing was noted about its pushes, when a rule about lease or scope is on. When DevWeave could not tell, this is not there either |
 

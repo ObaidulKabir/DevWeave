@@ -86,7 +86,7 @@ export function SourceControlPage() {
   }, [there, hash]);
 
   const rows = loaded ? workRows(loaded.packages, withoutDoubles(loaded.changeSets ?? []), workItems, new Set((loaded.merges ?? []).map((pull) => pull.workPackageId))) : [];
-  const flows = rows.map((row) => workFlow(row, loaded?.queue ?? [], loaded?.merges ?? [], loaded?.findings ?? []));
+  const flows = rows.map((row) => workFlow(row, loaded?.queue ?? [], loaded?.merges ?? [], loaded?.findings ?? [], workItems));
   const others = withoutWork(rows, loaded?.queue ?? [], loaded?.findings ?? []);
   const unread = loaded ? ([['the reported commits', loaded.changeSets], ['the requests to integrate', loaded.queue], ['what was noticed about pushes', loaded.findings], ['what pull requests wait for', loaded.merges]] as const)
     .filter(([, list]) => list === null).map(([name]) => name) : [];

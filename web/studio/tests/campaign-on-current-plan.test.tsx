@@ -37,8 +37,8 @@ describe('starting a campaign', () => {
       </MemoryRouter>,
     );
 
-    const current = (await screen.findByRole('option', { name: /^v2 \(current\)/ })) as HTMLOptionElement;
-    const replaced = screen.getByRole('option', { name: /^v1 \(replaced\)/ }) as HTMLOptionElement;
+    const current = (await screen.findByRole('option', { name: /^v2\.0 \(current\)/ })) as HTMLOptionElement;
+    const replaced = screen.getByRole('option', { name: /^v1\.0 \(replaced\)/ }) as HTMLOptionElement;
     expect([current.disabled, replaced.disabled]).toEqual([false, true]);
 
     const start = screen.getByRole('button', { name: 'Start campaign' }) as HTMLButtonElement;
@@ -46,7 +46,7 @@ describe('starting a campaign', () => {
 
     // A version that was current when the page was opened may have been replaced since.
     fireEvent.change(screen.getByLabelText(/Plan version to build against/), { target: { value: 'v1' } });
-    expect(screen.getByText(/Version 1 was replaced by version 2/)).toBeTruthy();
+    expect(screen.getByText(/Version 1\.0 was replaced by version 2\.0/)).toBeTruthy();
     expect(start.disabled).toBe(true);
   });
 });

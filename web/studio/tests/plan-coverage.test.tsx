@@ -35,7 +35,7 @@ describe('work and the locked plan', () => {
     render(<MemoryRouter><TenantAppsPage /></MemoryRouter>);
     const none = await screen.findByText('No locked plan');
     const row = (name: string) => within(screen.getByText(name, { selector: 'p' }).closest('li')!);
-    expect(row('Shop').getByText('Plan v2 locked')).toBeTruthy();
+    expect(row('Shop').getByText('Plan v2.0 locked')).toBeTruthy();
     expect(row('Shop').queryByRole('link', { name: /See which|Lock a plan/ })).toBeNull();
     expect(row('Bakery').getByText('1 piece of work is waiting')).toBeTruthy();
     expect(row('Cafe').getByText('2 of 4 waiting pieces of work are not in it')).toBeTruthy();
@@ -56,7 +56,7 @@ describe('work and the locked plan', () => {
     cleanup();
 
     show(rows[0]!);
-    expect(screen.getByText('All work that is waiting is in version 2.')).toBeTruthy();
+    expect(screen.getByText('All work that is waiting is in version 2.0.')).toBeTruthy();
     cleanup();
     show(rows[1]!);
     expect(screen.getByText(/No plan is locked yet, and 1 piece of work is waiting/)).toBeTruthy();

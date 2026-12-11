@@ -11,8 +11,9 @@ Pick a case in section 4 before you call a tool.
    binds until a person approves it. Never act on your own proposal as if it were approved.
 2. **Follow the binding specification.** Before choosing a technology, convention or pattern, resolve it
    (`resolve_spec`, `get_effective_spec`). If a topic is undecided, propose a decision; do not improvise.
-3. **Work only on the current plan.** Every piece of work belongs to a plan version. When a newer version is
-   locked, work on the old one is stopped. Check before you start, and stop when told.
+3. **Work only on the current plan.** Every piece of work belongs to a plan version, such as 1.2. When a newer version
+   is locked, work it does not reach goes on as it is. The rest stops or waits for you to read. Check before you start,
+   and stop when told.
 4. **Declare what you implement.** When you create a work package, list the approved knowledge revisions,
    work items and specification topics it covers, so a plan change can be traced to your work.
 5. **Never send source code to DevWeave.** Change sets carry repository references only (provider ref,
@@ -273,12 +274,15 @@ A new revision clears review. `propose_plan_expansion` under that item is refuse
 
 **Agent:** Execution for the stop. Planning may propose the new requirement. Neither agent authorizes the rebase.
 
-1. Stop editing that package.
+1. `get_work_status`. A new version does not stop everything, and the answer says which of these it is:
+   - `canProgress: true`: go on with the same package and lease. When `planNote` is set, something your work depends on changed: check that what you build still fits, and say so on the channel when it does not.
+   - `blockedReason` says the design was not read again: what you build changed. The work goes on as `continuationWorkPackageId`, and your lease and branch moved along. Read `get_implementation_bundle`, compare it with what you have, then `confirm_design_read` with what it means for this work. Then go on there.
+   - Anything else: stop editing that package, and do the steps below.
 2. `report_workthrough` with `kind: "Blocked"` (or `Succeeded` only if the package's outcome is actually finished), then `release_lease`.
 3. `send_project_message` on the campaign channel: unfinished scope, last SHA, paths touched.
 4. `get_plan_status` and `read_plan_outline`. Continue only on a campaign with `onCurrentPlan: true`.
 
-The control plane suspends old campaigns first. Affected work stays stopped until the Owner records a rebase decision. A continuation is a new package linked to its predecessor, not a silent edit of the old baseline. Stale context cannot take a lease, submit a change set, or report success. If two agents propose incompatible meanings, both records stay; do not overwrite the other. The Owner resolves the semantic conflict in Studio or the API.
+A person locks a minor version (1.0 to 1.1) for additions and details, or a major one (1.1 to 2.0) for a new direction. After a minor one, only work whose own requirement changed waits, until its agent has read the new text. After a major one, what the change reaches stays stopped until an Owner or Admin decides. New work always starts on the current version. A continuation is a new package linked to its predecessor, not a silent edit of the old baseline. Stale context cannot take a lease, submit a change set, or report success. If two agents propose incompatible meanings, both records stay; do not overwrite the other. The Owner resolves the semantic conflict in Studio or the API.
 
 **Do not:** keep coding because your local checkout still builds. Do not revive a suspended package yourself.
 
@@ -426,7 +430,8 @@ calling `POST .../coordination/integration-queue/{id}/decide` gets HTTP 403.
 
 | Tool | Use it to | Key arguments |
 | --- | --- | --- |
-| `get_plan_status` | See the current plan version and each campaign's version (`onCurrentPlan`) | none |
+| `get_plan_status` | See the current plan version (`currentVersion`) and each campaign's `version` (`onCurrentPlan`) | none |
+| `confirm_design_read` | After a plan change: say that you read the new design and what it means for this work | `workPackageId`, `note` |
 | `list_work_packages` | See a campaign's packages, scope, and whether each can progress | `campaignId` |
 | `get_work_status` | Check one package: `canProgress`, `blockedReason`, `onCurrentPlan`, in `integrations` what became of the integrations you asked for, and in `findings` what DevWeave noticed about pushes for the package. Put right what is `Flagged` | `workPackageId` |
 | `create_work_package` | Create scoped work under a campaign's plan version | `campaignId`, `baselineId`, `objective`, optional `implementsRevisionIds`, `workItemIds`, `specTopics` |
@@ -493,8 +498,8 @@ Coordination and Live operations.
 
 ## 6. When the plan changes
 
-Follow case C5. Locking a new baseline suspends campaigns on the old one. DevWeave then refuses new
-leases, renewals, change sets, and integration for that work (`-32009`). A queued change set is rejected
+Follow case C5. Work a new version does not reach goes on as it is. For work that stopped or waits to be read again,
+DevWeave refuses new leases, renewals, change sets, and integration (`-32009`). A queued change set is rejected
 at decision time and is not merged. `get_work_status` returns `canProgress: false`. The Owner may later
 authorize a continuation package; you do not resume the suspended package in place. The same stop applies
 when a kill switch closes your package, campaign, runtime, or agent. Stale context cannot report success.
@@ -517,8 +522,7 @@ Errors are JSON-RPC errors with a stable `code` and a `data.kind`. React to the 
 
 - Declaring a package scope is optional today; unscoped packages show `unscoped: true` because a plan change
   cannot be traced to them. Always declare scope.
-- A new baseline suspends older campaigns first. Continuation of unaffected work requires an Owner rebase
-  decision and a new package; DevWeave does not push that decision to your IDE. Re-verification of evidence
+- DevWeave does not push a plan change to your IDE. You notice it in `get_work_status` or when a renewal is refused. Re-verification of evidence
   pinned to an old requirement revision is not automatic.
 - What GitHub says about a pull request is shown to people and to you. It never changes the state of Work: a merged
   pull request is not reported, checked or approved work. Pull requests from forks are not shown.

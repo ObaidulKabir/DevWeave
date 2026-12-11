@@ -69,6 +69,7 @@ public static class McpToolAuthorization
         ["release_lease"] = [AgentCapability.ExecuteWorkflow],
         ["submit_change_set"] = [AgentCapability.ExecuteWorkflow],
         ["report_workthrough"] = [AgentCapability.ExecuteWorkflow],
+        ["confirm_design_read"] = [AgentCapability.ExecuteWorkflow],
         ["request_integration"] = [AgentCapability.ExecuteWorkflow],
         ["get_plan_baseline"] = [AgentCapability.ExecuteWorkflow],
     };

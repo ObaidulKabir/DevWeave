@@ -310,6 +310,18 @@ public sealed class AuthorizePlanRebaseDecisionTests
                 .OrderByDescending(decision => decision.AuthorizedAt)
                 .FirstOrDefault());
 
+        public Task<IReadOnlyList<PlanRebaseDecision>> ListForWorkPackageAsync(
+            TenantId tenantId,
+            WorkPackageId workPackageId,
+            CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<PlanRebaseDecision>>(Items.Where(decision => decision.WorkPackageId == workPackageId).ToList());
+
+        public Task<IReadOnlyList<PlanRebaseDecision>> ListGoingOnAsync(
+            TenantId tenantId,
+            ProjectId projectId,
+            CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<PlanRebaseDecision>>(Items.Where(decision => decision.GoesOnUnder is not null).ToList());
+
         public Task<IReadOnlyList<PlanRebaseDecision>> ListByImpactReportAsync(
             TenantId tenantId,
             ImpactAnalysisReportId impactReportId,

@@ -48,6 +48,15 @@ const preview = {
   blockers: [],
   currentPlanVersion: 1,
   nextPlanVersion: 2,
+  currentVersion: '1.0',
+  advice: {
+    suggested: 'Minor',
+    why: 'It changes or adds details.',
+    choices: [
+      { kind: 'Minor', version: '1.1', effects: [] as { workPackageId: string; objective: string; effect: string; why: string }[] },
+      { kind: 'Major', version: '2.0', effects: [] as { workPackageId: string; objective: string; effect: string; why: string }[] },
+    ],
+  },
   drift: {
     hasDrift: false,
     addedKeys: [],
@@ -60,7 +69,7 @@ const preview = {
 
 const planStatus = {
   currentPlanVersion: 1,
-  currentBaselineId: 'base-1',
+  currentBaselineId: 'base-2',
   lockedAt: '2026-12-07T00:00:00Z',
   campaigns: [
     {
@@ -167,12 +176,12 @@ describe('plan version continuation', () => {
   it('shows drift, an identical lock, a continuation, and a decision for stopped work', async () => {
     render(<MemoryRouter><PlanVersionsPage /></MemoryRouter>);
 
-    expect(await screen.findByText(/Locking the same revisions leaves running work in place/)).toBeTruthy();
+    expect(await screen.findByText(/work the change does not reach goes on/)).toBeTruthy();
     expect(screen.getByText(/Approved and not in the locked plan yet: K-02/)).toBeTruthy();
     expect(screen.getByText(/running work stays in place/)).toBeTruthy();
 
     screen.getByRole('button', { name: /Build version 1/ }).click();
-    expect(await screen.findByText(/Continues on the current plan/)).toBeTruthy();
+    expect(await screen.findByText(/It goes on under the newer version/)).toBeTruthy();
     expect(screen.getByText(/Newer approved revision waiting for a lock: K-02/)).toBeTruthy();
     expect(screen.getByText(/1 piece of work goes on with the current plan/)).toBeTruthy();
 
@@ -189,11 +198,11 @@ describe('plan version continuation', () => {
     expect(sent[0]).toBe('/tenants/tenant-1/projects/project-1/impact-reports/report-1/rebase-decisions');
     expect(JSON.parse(sent[1].body)).toEqual({ workPackageId: 'pkg-changed', kind: 'Cancel', reason: 'We sell no cakes by post.' });
 
-    fireEvent.submit(screen.getByRole('button', { name: 'Lock version 2' }).closest('form')!);
-    expect(screen.getByRole('dialog').textContent).toContain('Running work stays in place.');
+    fireEvent.submit(screen.getByRole('button', { name: 'Lock version 1.1' }).closest('form')!);
+    expect(screen.getByRole('dialog').textContent).toContain('No running work is stopped for a decision.');
   });
 
-  it('warns that a knowledge change continues only the work outside it', async () => {
+  it('warns how much work a lock stops', async () => {
     preview.drift = {
       hasDrift: true,
       addedKeys: [],
@@ -202,10 +211,11 @@ describe('plan version continuation', () => {
       staleWorkLinkKeys: [],
       activeCampaignIdsOnPriorBaselines: ['camp-old'],
     };
+    preview.advice.choices[0]!.effects = [{ workPackageId: 'pkg-changed', objective: 'Implement the idea', effect: 'Stops', why: 'K-02 is no longer in the plan.' }];
     render(<MemoryRouter><PlanVersionsPage /></MemoryRouter>);
     expect(await screen.findByText(/Changed:/)).toBeTruthy();
-    fireEvent.submit(screen.getByRole('button', { name: 'Lock version 2' }).closest('form')!);
-    expect(screen.getByRole('dialog').textContent).toContain('Work outside the change continues on a new campaign.');
+    fireEvent.submit(screen.getByRole('button', { name: 'Lock version 1.1' }).closest('form')!);
+    expect(screen.getByRole('dialog').textContent).toContain('1 piece of work stops until you decide about it below. The rest goes on.');
   });
 });
 

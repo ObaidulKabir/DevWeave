@@ -23,14 +23,15 @@ export async function loadStoppedWork(base: string): Promise<StoppedWork> {
     apiFetch<PlanStatus>(`${base}/coordination/plan-status`),
   ]);
   const decisions = asArray(decisionList);
-  // A campaign somebody stopped by hand can simply be started again. Only an older plan needs a decision.
-  const replaced = asArray(status.campaigns).filter((campaign) => campaign.status === 'Suspended' && !campaign.onCurrentPlan);
+  // Some work of a campaign can go on under a newer plan while the rest of it waits for a decision. A campaign somebody stopped by
+  // hand can simply be started again.
+  const replaced = asArray(status.campaigns).filter((campaign) => campaign.baselineId !== status.currentBaselineId && ['Active', 'Suspended', 'Proposed'].includes(campaign.status));
   const packages = (await Promise.all(replaced.map((campaign) =>
     apiFetch<WorkPackageStatus[]>(`${base}/coordination/campaigns/${campaign.id}/packages`).then(asArray).catch(() => [])))).flat();
   return {
     report,
     decisions,
-    packages: packages.filter((work) => OPEN.has(work.status)).map((work) => ({ work, decision: latest(decisions, work.id) })),
+    packages: packages.filter((work) => OPEN.has(work.status) && !work.onCurrentPlan).map((work) => ({ work, decision: latest(decisions, work.id) })),
   };
 }
 

@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { versionName } from '../lib/plan';
 import type { PlanCoverage } from '../lib/types';
 import { EmptyState, Panel } from './Panel';
 
@@ -24,7 +25,7 @@ export function WorkOutsidePlanPanel({ coverage }: { coverage: PlanCoverage | nu
           ? 'No plan is locked, and no work is waiting.'
           : `No plan is locked yet, and ${coverage.waiting} ${coverage.waiting === 1 ? 'piece of work is' : 'pieces of work are'} waiting. Lock the first version above.`} />
       ) : groups.length === 0 ? (
-        <EmptyState label={coverage.waiting === 0 ? 'No work is waiting.' : `All work that is waiting is in version ${coverage.planVersion}.`} />
+        <EmptyState label={coverage.waiting === 0 ? 'No work is waiting.' : `All work that is waiting is in version ${versionName(coverage.version, coverage.planVersion)}.`} />
       ) : (
         <div className="space-y-5 p-5">
           {groups.map((group) => (

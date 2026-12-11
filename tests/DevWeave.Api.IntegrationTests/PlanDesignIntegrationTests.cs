@@ -13,6 +13,7 @@ using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.Relations;
 using DevWeave.Domain.Schema;
 using DevWeave.Infrastructure.Persistence;
 using DevWeave.Mcp.Protocol;
@@ -843,109 +844,210 @@ public sealed class PlanDesignIntegrationTests : IClassFixture<IdentityTestFacto
         Assert.Equal(nextRevisionId, packageDrift.GetProperty("approvedRevisionId").GetGuid());
     }
 
-    [Fact]
-    public async Task A_lock_continues_unaffected_work_and_reopens_finished_work_on_the_changed_item()
+    [Theory]
+    [InlineData("Minor", "1.1")]
+    [InlineData("Major", "2.0")]
+    [InlineData(null, "2.0")]
+    public async Task Rule04_A_new_version_leaves_work_it_does_not_reach_where_it_is(string? kind, string version)
     {
         var seed = await SeedAsync();
-        var owner = new AuthorizedScope(seed.Tenant.Id, seed.Owner.Id, seed.Project.Id, "test", "corr");
-        Guid changedPackageId;
-        Guid freePackageId;
-        Guid runtimeId;
-        Guid leaseId;
-
-        using (var setup = _factory.Services.CreateScope())
-        {
-            var services = setup.ServiceProvider;
-            var design = services.GetRequiredService<PlanDesignService>();
-            await design.AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Root.Id, null, 0);
-            await design.AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Child.Id, seed.Root.Id, 0);
-            var db = services.GetRequiredService<DevWeaveDbContext>();
-            var root = await db.KnowledgeItems.SingleAsync(item => item.Id == seed.Root.Id);
-            var child = await db.KnowledgeItems.SingleAsync(item => item.Id == seed.Child.Id);
-            root.Approve(seed.Root.CurrentRevisionId!);
-            child.Approve(seed.Child.CurrentRevisionId!);
-            var work = await db.WorkItems.SingleAsync(item => item.Id == seed.Work.Id);
-            work.Report(ReportedExecutionState.Completed, seed.Editor.Id, "done", work.Version);
-            work.Verify(seed.Reviewer.Id, "checked", work.Version);
-            work.Approve(seed.Owner.Id, "accepted", work.Version);
-            await db.SaveChangesAsync();
-            await design.LinkAsync(
-                seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Work.Id, seed.Root.Id, seed.Root.CurrentRevisionId!);
-
-            var targetId = await services.GetRequiredService<ICodebaseRegistry>()
-                .RegisterAsync(owner, "github", "acme/app", "main", "abc1234");
-            var baselineId = await services.GetRequiredService<IPlanBaselines>().LockAsync(owner,
-                new BaselineDraft("Version 1", Array.Empty<ResourceRef>(), Array.Empty<Guid>(), ["criterion"], 1));
-            var campaignId = await services.GetRequiredService<ICampaignCoordinator>().CreateAsync(owner,
-                new CampaignDraft(baselineId, [targetId], "Build version 1", "Mediated", $"camp-{Guid.NewGuid():N}"));
-            var scheduler = services.GetRequiredService<IParticipationScheduler>();
-            changedPackageId = await scheduler.CreatePackageAsync(owner, new PackageDraft(
-                campaignId, baselineId, "Implement the changed idea", [], [], [],
-                [seed.Root.CurrentRevisionId!.Value], [seed.Work.Id.Value]));
-            freePackageId = await scheduler.CreatePackageAsync(owner, new PackageDraft(
-                campaignId, baselineId, "Implement the untouched module", [], [], [],
-                [seed.Child.CurrentRevisionId!.Value]));
-            runtimeId = await services.GetRequiredService<IRuntimeRegistry>().RegisterAsync(owner,
-                new RuntimeRegistration(seed.Owner.Id.Value, "laptop", "1.0", ["code.write"], $"attest-{Guid.NewGuid():N}"));
-            var lease = await services.GetRequiredService<ILeaseAuthority>().AcquireAsync(owner, new LeaseRequest(
-                freePackageId, runtimeId, "src/module", DateTimeOffset.UtcNow.AddMinutes(10), 0, $"lease-{Guid.NewGuid():N}"));
-            leaseId = lease.Id;
-
-            var next = root.AddRevision("1.0", "{\"summary\":\"Changed idea\"}", seed.Owner.Id, "changed", null, null, root.CurrentRevisionNumber);
-            db.Add(next);
-            await db.SaveChangesAsync();
-            root.Approve(next.Id);
-            await db.SaveChangesAsync();
-            await services.GetRequiredService<IPlanBaselines>().LockAsync(owner,
-                new BaselineDraft("Version 2", Array.Empty<ResourceRef>(), Array.Empty<Guid>(), ["criterion"], 2));
-        }
-
-        using (var after = _factory.Services.CreateScope())
-        {
-            var db = after.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
-            var work = await db.WorkItems.SingleAsync(item => item.Id == seed.Work.Id);
-            Assert.Equal(ReportedExecutionState.Completed, work.ReportedState);
-            Assert.Equal(WorkVerificationState.Unverified, work.VerificationState);
-            Assert.Equal(WorkApprovalState.Pending, work.ApprovalState);
-            var oldLease = await db.TaskLeases.SingleAsync(lease => lease.Id == new LeaseId(leaseId));
-            Assert.Equal(LeaseStatus.Revoked, oldLease.Status);
-        }
-
+        var running = await BuildVersionOneAsync(seed);
+        await ReviseAsync(seed, seed.Root, "Changed idea");
         using var client = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
-        var base_ = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/coordination";
-        using var planStatus = await client.GetAsync($"{base_}/plan-status");
-        using var planDoc = await planStatus.Content.ReadFromJsonAsync<JsonDocument>();
-        var campaigns = planDoc!.RootElement.GetProperty("campaigns").EnumerateArray().ToArray();
-        Assert.Equal(2, campaigns.Length);
-        Assert.Contains(campaigns, campaign => campaign.GetProperty("status").GetString() == "Suspended"
-            && !campaign.GetProperty("onCurrentPlan").GetBoolean());
-        var continued = Assert.Single(campaigns, campaign => campaign.GetProperty("status").GetString() == "Active");
-        Assert.True(continued.GetProperty("onCurrentPlan").GetBoolean());
+        var coordination = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/coordination";
 
-        using var changedStatus = await client.GetAsync($"{base_}/packages/{changedPackageId}/status");
-        using var changedDoc = await changedStatus.Content.ReadFromJsonAsync<JsonDocument>();
-        Assert.False(changedDoc!.RootElement.GetProperty("canProgress").GetBoolean());
-        Assert.Contains("suspended", changedDoc.RootElement.GetProperty("blockedReason").GetString());
-        Assert.Equal(JsonValueKind.Null, changedDoc.RootElement.GetProperty("continuationWorkPackageId").ValueKind);
+        // What the owner reads before the lock is what happens.
+        var preview = await client.GetFromJsonAsync<JsonElement>($"{coordination}/baselines/preview");
+        Assert.Equal("1.0", preview.GetProperty("currentVersion").GetString());
+        var advice = preview.GetProperty("advice");
+        Assert.Equal("Minor", advice.GetProperty("suggested").GetString());
+        var choice = advice.GetProperty("choices").EnumerateArray().Single(option => option.GetProperty("kind").GetString() == (kind ?? "Major"));
+        Assert.Equal(version, choice.GetProperty("version").GetString());
+        string Effect(Guid package) => choice.GetProperty("effects").EnumerateArray().Single(effect => effect.GetProperty("workPackageId").GetGuid() == package).GetProperty("effect").GetString()!;
+        Assert.Equal("GoesOn", Effect(running.Free));
+        Assert.Equal(kind == "Minor" ? "ReadsAgain" : "Stops", Effect(running.Changed));
+        Assert.Equal(kind == "Minor" ? "GoesOnAndChecks" : "Stops", Effect(running.Unnamed));
 
-        using var freeStatus = await client.GetAsync($"{base_}/packages/{freePackageId}/status");
-        using var freeDoc = await freeStatus.Content.ReadFromJsonAsync<JsonDocument>();
-        Assert.False(freeDoc!.RootElement.GetProperty("canProgress").GetBoolean());
-        var continuationId = freeDoc.RootElement.GetProperty("continuationWorkPackageId").GetGuid();
-        Assert.Contains(continuationId.ToString(), freeDoc.RootElement.GetProperty("blockedReason").GetString());
+        using (var locked = await client.PostAsJsonAsync($"{coordination}/baselines", new { goal = "Next", approvedRevisions = Array.Empty<object>(), dependencies = Array.Empty<Guid>(), acceptanceCriteria = new[] { "It works" }, expectedPlanVersion = 2, kind }))
+            Assert.True(locked.IsSuccessStatusCode, await locked.Content.ReadAsStringAsync());
 
-        using var continuationStatus = await client.GetAsync($"{base_}/packages/{continuationId}/status");
-        using var continuationDoc = await continuationStatus.Content.ReadFromJsonAsync<JsonDocument>();
-        Assert.True(continuationDoc!.RootElement.GetProperty("canProgress").GetBoolean());
-        Assert.True(continuationDoc.RootElement.GetProperty("onCurrentPlan").GetBoolean());
-        Assert.Equal(seed.Child.CurrentRevisionId!.Value, Assert.Single(
-            continuationDoc.RootElement.GetProperty("implementsRevisionIds").EnumerateArray()).GetGuid());
+        var status = await client.GetFromJsonAsync<JsonElement>($"{coordination}/plan-status");
+        Assert.Equal(version, status.GetProperty("currentVersion").GetString());
+        var first = status.GetProperty("campaigns").EnumerateArray().Single(campaign => campaign.GetProperty("id").GetGuid() == running.Campaign);
+        Assert.Equal(("Active", true, "1.0"), (first.GetProperty("status").GetString(), first.GetProperty("onCurrentPlan").GetBoolean(), first.GetProperty("version").GetString()));
 
-        using var leaseScope = _factory.Services.CreateScope();
-        var acquired = await leaseScope.ServiceProvider.GetRequiredService<ILeaseAuthority>().AcquireAsync(owner,
-            new LeaseRequest(continuationId, runtimeId, "src/module-next", DateTimeOffset.UtcNow.AddMinutes(10), 0,
-                $"lease-{Guid.NewGuid():N}"));
-        Assert.Equal(continuationId, acquired.WorkPackageId);
+        // Same package, same lease, no word to the agent.
+        async Task<JsonElement> WorkAsync(Guid package) => await client.GetFromJsonAsync<JsonElement>($"{coordination}/packages/{package}/status");
+        var free = await WorkAsync(running.Free);
+        Assert.True(free.GetProperty("canProgress").GetBoolean());
+        Assert.True(free.GetProperty("onCurrentPlan").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, free.GetProperty("planNote").ValueKind);
+        Assert.Equal(JsonValueKind.Null, free.GetProperty("continuationWorkPackageId").ValueKind);
+        var owner = new AuthorizedScope(seed.Tenant.Id, seed.Owner.Id, seed.Project.Id, "test", "corr");
+        await WithAsync<ILeaseAuthority, LeaseView>(leases => leases.RenewAsync(owner, running.FreeLease.Id, running.FreeLease.Fence, DateTimeOffset.UtcNow.AddMinutes(20), running.Runtime));
+
+        var unnamed = await WorkAsync(running.Unnamed);
+        Assert.Equal(kind == "Minor", unnamed.GetProperty("canProgress").GetBoolean());
+        if (kind == "Minor")
+            Assert.Contains("does not say what it builds", unnamed.GetProperty("planNote").GetString());
+        else
+            Assert.Contains("plan version 2.0 stopped it", unnamed.GetProperty("blockedReason").GetString());
+
+        // New work starts on the current version, also in a campaign that goes on.
+        await WithAsync<IParticipationScheduler, bool>(async scheduler =>
+        {
+            var refused = await Assert.ThrowsAsync<ConflictException>(() => scheduler.CreatePackageAsync(owner, new PackageDraft(running.Campaign, running.Version, "Something new", [], [], [], [seed.Child.CurrentRevisionId!.Value])));
+            Assert.Contains($"version 1.0 was replaced by version {version}", refused.Message);
+            return true;
+        });
+
+        // Stopped by hand, the campaign can start again for the work that goes on.
+        foreach (var state in new[] { "Suspended", "Active" })
+            using (var moved = await client.PostAsJsonAsync($"{coordination}/campaigns/{running.Campaign}/transition", new { targetState = state, expectedVersion = 1, reason = "A short break.", idempotencyKey = Guid.NewGuid().ToString() }))
+                Assert.True(moved.IsSuccessStatusCode, await moved.Content.ReadAsStringAsync());
+
+        // Finished work is checked again when its requirement changed.
+        using var scope = _factory.Services.CreateScope();
+        var work = await scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>().WorkItems.SingleAsync(item => item.Id == seed.Work.Id);
+        Assert.Equal((ReportedExecutionState.Completed, WorkVerificationState.Unverified, WorkApprovalState.Pending), (work.ReportedState, work.VerificationState, work.ApprovalState));
+    }
+
+    [Fact]
+    public async Task Rule04_After_a_minor_version_an_agent_reads_a_changed_requirement_and_goes_on()
+    {
+        var seed = await SeedAsync();
+        var running = await BuildVersionOneAsync(seed);
+        var planned = WorkItem.Create(seed.Tenant.Id, seed.Project.Id, "planned", "Deliver more", "Build it", null, null, null, WorkPriority.Normal, seed.Owner.Id);
+        await WithAsync<DevWeaveDbContext, int>(async db =>
+        {
+            db.Add(planned);
+            db.Add(PlanWorkLink.Create(seed.Tenant.Id, seed.Project.Id, planned.Id, seed.Root.Id, seed.Root.CurrentRevisionId!, seed.Owner.Id));
+            return await db.SaveChangesAsync();
+        });
+        var next = await ReviseAsync(seed, seed.Root, "Changed idea");
+        var owner = new AuthorizedScope(seed.Tenant.Id, seed.Owner.Id, seed.Project.Id, "test", "corr");
+        await LockAsync(owner, 2, "Minor");
+
+        Task<WorkPackageStatusView> WorkAsync(Guid package) => WithAsync<IWorkStatusReader, WorkPackageStatusView>(status => status.GetWorkStatusAsync(owner, package));
+        Task<WorkPackageStatusView> ConfirmAsync(Guid package, string note) => WithAsync<IWorkStatusReader, WorkPackageStatusView>(status => status.ConfirmDesignReadAsync(owner, package, note));
+        var before = await WorkAsync(running.Changed);
+        Assert.False(before.CanProgress);
+        Assert.Contains("confirm_design_read", before.BlockedReason);
+        var goesOnAs = before.ContinuationWorkPackageId!.Value;
+
+        // It builds the new text, with the same files in hand, and waits until somebody has read it.
+        var changed = await WorkAsync(goesOnAs);
+        Assert.False(changed.CanProgress);
+        Assert.Equal("1.1", changed.Version);
+        Assert.Equal([next], changed.ImplementsRevisionIds);
+        TaskLease lease = null!;
+        await WithAsync<DevWeaveDbContext, bool>(async db =>
+        {
+            lease = await db.TaskLeases.SingleAsync(row => row.WorkPackageId == new WorkPackageId(goesOnAs));
+            return true;
+        });
+        Assert.Equal((LeaseStatus.Active, running.ChangedLease.ResourceScope, running.ChangedLease.Branch), (lease.Status, lease.ResourceScope, lease.Branch));
+        var renew = () => WithAsync<ILeaseAuthority, LeaseView>(leases => leases.RenewAsync(owner, lease.Id.Value, lease.Fence, DateTimeOffset.UtcNow.AddMinutes(20), running.Runtime));
+        await Assert.ThrowsAsync<ConflictException>(renew);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => ConfirmAsync(goesOnAs, " "));
+        await Assert.ThrowsAsync<ConflictException>(() => ConfirmAsync(running.Free, "Nothing to read."));
+        await Assert.ThrowsAsync<NotFoundException>(() => WithAsync<IWorkStatusReader, WorkPackageStatusView>(status =>
+            status.ConfirmDesignReadAsync(owner with { ProjectId = seed.OtherProjectItem.ProjectId }, goesOnAs, "Not mine.")));
+        Assert.True((await ConfirmAsync(goesOnAs, "The summary changed. The screen stays, its title changes.")).CanProgress);
+        await renew();
+
+        // Planned work follows the new text by itself. A later version that does not reach the work asks nothing again.
+        var links = await WithAsync<IPlanDesignRepository, IReadOnlyList<PlanWorkLink>>(plans => plans.ListLinksAsync(seed.Tenant.Id, seed.Project.Id, CancellationToken.None));
+        Assert.Equal(next, links.Single(link => link.WorkItemId == planned.Id).RevisionId.Value);
+        Assert.Equal(seed.Root.CurrentRevisionId, links.Single(link => link.WorkItemId == seed.Work.Id).RevisionId);
+        await ReviseAsync(seed, seed.Child, "Changed module");
+        await LockAsync(owner, 3, "Minor");
+        Assert.True((await WorkAsync(goesOnAs)).CanProgress);
+        Assert.False((await WorkAsync(running.Free)).CanProgress);
+    }
+
+    [Fact]
+    public async Task Work_a_major_version_stopped_waits_for_its_decision_through_later_versions()
+    {
+        var seed = await SeedAsync();
+        var running = await BuildVersionOneAsync(seed);
+        await WithAsync<DevWeaveDbContext, int>(db =>
+        {
+            db.Add(Relationship.Create(seed.Tenant.Id, seed.Project.Id, seed.Child.Id, seed.Root.Id, RelationTypeCodes.DependsOn, seed.Owner.Id));
+            return db.SaveChangesAsync();
+        });
+        var owner = new AuthorizedScope(seed.Tenant.Id, seed.Owner.Id, seed.Project.Id, "test", "corr");
+        await ReviseAsync(seed, seed.Root, "Changed idea");
+        await LockAsync(owner, 2, "Major");
+        Task<WorkPackageStatusView> FreeAsync() => WithAsync<IWorkStatusReader, WorkPackageStatusView>(status => status.GetWorkStatusAsync(owner, running.Free));
+        Assert.False((await FreeAsync()).CanProgress);
+
+        await ReviseAsync(seed, seed.Root, "Changed once more");
+        await LockAsync(owner, 3, "Minor");
+        Assert.False((await FreeAsync()).CanProgress);
+        Assert.Equal("2.1", (await WithAsync<IWorkStatusReader, PlanStatusView>(status => status.GetPlanStatusAsync(owner))).CurrentVersion);
+        await Assert.ThrowsAsync<ArgumentException>(() => LockAsync(owner, 4, "Tiny"));
+    }
+
+    private sealed record Running(Guid Version, Guid Campaign, Guid Changed, Guid Free, Guid Unnamed, Guid Runtime, LeaseView ChangedLease, LeaseView FreeLease);
+
+    /// <summary>Version 1.0 with three pieces of work that are going on: on the idea, on the module, and one that names nothing.</summary>
+    private async Task<Running> BuildVersionOneAsync(Seed seed)
+    {
+        var owner = new AuthorizedScope(seed.Tenant.Id, seed.Owner.Id, seed.Project.Id, "test", "corr");
+        using var scope = _factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var design = services.GetRequiredService<PlanDesignService>();
+        await design.AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Root.Id, null, 0);
+        await design.AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Child.Id, seed.Root.Id, 0);
+        var db = services.GetRequiredService<DevWeaveDbContext>();
+        (await db.KnowledgeItems.SingleAsync(item => item.Id == seed.Root.Id)).Approve(seed.Root.CurrentRevisionId!);
+        (await db.KnowledgeItems.SingleAsync(item => item.Id == seed.Child.Id)).Approve(seed.Child.CurrentRevisionId!);
+        var work = await db.WorkItems.SingleAsync(item => item.Id == seed.Work.Id);
+        work.Report(ReportedExecutionState.Completed, seed.Editor.Id, "done", work.Version);
+        work.Verify(seed.Reviewer.Id, "checked", work.Version);
+        work.Approve(seed.Owner.Id, "accepted", work.Version);
+        await db.SaveChangesAsync();
+        await design.LinkAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, seed.Work.Id, seed.Root.Id, seed.Root.CurrentRevisionId!);
+
+        var target = await services.GetRequiredService<ICodebaseRegistry>().RegisterAsync(owner, "github", "acme/app", "main", "abc1234");
+        var version = await LockAsync(owner, 1, null);
+        var campaign = await services.GetRequiredService<ICampaignCoordinator>().CreateAsync(owner,
+            new CampaignDraft(version, [target], "Build version 1", "Mediated", $"camp-{Guid.NewGuid():N}"));
+        var scheduler = services.GetRequiredService<IParticipationScheduler>();
+        Task<Guid> PackageAsync(string objective, params Guid[] revisions) => scheduler.CreatePackageAsync(owner, new PackageDraft(campaign, version, objective, [], [], [], revisions));
+        var changed = await PackageAsync("Implement the changed idea", seed.Root.CurrentRevisionId!.Value);
+        var free = await PackageAsync("Implement the untouched module", seed.Child.CurrentRevisionId!.Value);
+        var unnamed = await PackageAsync("Tidy up");
+        await services.GetRequiredService<ICampaignCoordinator>().TransitionAsync(owner, campaign, new TransitionCommand("Active", "Go.", 1, Guid.NewGuid().ToString()));
+        var runtime = await services.GetRequiredService<IRuntimeRegistry>().RegisterAsync(owner,
+            new RuntimeRegistration(seed.Owner.Id.Value, "laptop", "1.0", ["code.write"], $"attest-{Guid.NewGuid():N}"));
+        var leases = services.GetRequiredService<ILeaseAuthority>();
+        Task<LeaseView> TakeAsync(Guid package, string part) => leases.AcquireAsync(owner, new LeaseRequest(package, runtime, part, DateTimeOffset.UtcNow.AddMinutes(10), 0, $"lease-{Guid.NewGuid():N}"));
+        return new Running(version, campaign, changed, free, unnamed, runtime, await TakeAsync(changed, "src/idea"), await TakeAsync(free, "src/module"));
+    }
+
+    private async Task<Guid> ReviseAsync(Seed seed, KnowledgeItem item, string summary)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        var row = await db.KnowledgeItems.SingleAsync(entry => entry.Id == item.Id);
+        var next = row.AddRevision("1.0", $"{{\"summary\":\"{summary}\"}}", seed.Owner.Id, "changed", null, null, row.CurrentRevisionNumber);
+        db.Add(next);
+        await db.SaveChangesAsync();
+        row.Approve(next.Id);
+        await db.SaveChangesAsync();
+        return next.Id.Value;
+    }
+
+    private Task<Guid> LockAsync(AuthorizedScope owner, int count, string? kind) =>
+        WithAsync<IPlanBaselines, Guid>(plans => plans.LockAsync(owner, new BaselineDraft($"Lock {count}", [], [], ["It works"], count, kind)));
+
+    private async Task<TResult> WithAsync<TService, TResult>(Func<TService, Task<TResult>> use) where TService : notnull
+    {
+        using var scope = _factory.Services.CreateScope();
+        return await use(scope.ServiceProvider.GetRequiredService<TService>());
     }
 
     private async Task<Seed> SeedAsync()

@@ -25,6 +25,7 @@ const WORDS: Record<string, string> = {
   'lease.released': 'let go of',
   'milestone.replanned': 'changed a milestone',
   'plan.baseline.locked': 'locked the plan:',
+  'work.design.read_again': 'read the changed design of',
   'plan.campaigns.suspended_for_rebase': 'stopped the campaigns on the older plan',
   'plan.outline.detached': 'took out of the plan',
   'plan.outline.moved': 'moved in the plan',

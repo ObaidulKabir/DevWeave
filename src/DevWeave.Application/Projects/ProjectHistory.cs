@@ -96,7 +96,7 @@ public sealed class ProjectHistory(
             "PlanOutlineNode" => new(null, detail, Id("itemId"), null),
             "WorkItem" => new(null, detail, null, Own()),
             "PlanWorkLink" => new(null, detail, null, Id("workItemId")),
-            "PlanBaseline" => new(Text("planVersion") is { } version ? $"Version {version}" : null, Text("goal"), null, null),
+            "PlanBaseline" => new((Text("version") ?? Text("planVersion")) is { } version ? $"Version {version}" : null, Text("goal"), null, null),
             "CodebaseTarget" or "Project" => new(Text("repositoryId") ?? Text("repository") ?? Text("subject"), detail, null, null),
             _ => new(Text("subject"), Text("kind") is { } kind && record.Action == "work.stopped.decided" ? $"{kind}: {detail}" : detail, null, null),
         };

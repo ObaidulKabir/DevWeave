@@ -596,6 +596,7 @@ components:
         dependencies: { type: array, items: { type: string, format: uuid } }
         acceptanceCriteria: { type: array, items: { type: string } }
         expectedPlanVersion: { type: integer, minimum: 0 }
+        kind: { type: [string, 'null'], enum: [Minor, Major, null] }
     CodebaseTargetDraft:
       type: object
       required: [provider, repositoryId, targetBranch, baseCommitSha]

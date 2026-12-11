@@ -51,7 +51,8 @@ public sealed record OperationsView(string Component, string Status, DateTimeOff
     string CorrelationId);
 
 public sealed record BaselineDraft(string Goal, IReadOnlyList<ResourceRef> ApprovedRevisions,
-    IReadOnlyList<Guid> Dependencies, IReadOnlyList<string> AcceptanceCriteria, int ExpectedPlanVersion);
+    IReadOnlyList<Guid> Dependencies, IReadOnlyList<string> AcceptanceCriteria, int ExpectedPlanVersion,
+    string? Kind = null);
 public sealed record CodebaseTargetDraft(string Provider, string RepositoryId,
     string TargetBranch, string BaseCommitSha);
 public sealed record CodebaseTargetView(

@@ -3,13 +3,14 @@ import { Link } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Deciders } from '../components/Deciders';
 import { EmptyState, Panel } from '../components/Panel';
-import { StateBadge } from '../components/StateBadge';
+import { PlanVersionChoice } from '../components/PlanVersionChoice';
+import { StateBadge, StateSentence } from '../components/StateBadge';
 import { StoppedWorkPanel } from '../components/StoppedWorkPanel';
 import { WorkOutsidePlanPanel } from '../components/WorkOutsidePlanPanel';
 import { apiFetch } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
-import { campaignsStillOnOlderPlan } from '../lib/plan';
-import type { PlanBaselineSummary, PlanLockPreview, PlanStatus, PlanStatusCampaign, WorkPackageStatus } from '../lib/types';
+import { campaignsStillOnOlderPlan, versionName } from '../lib/plan';
+import type { PlanBaselineSummary, PlanLockPreview, PlanVersionKind, PlanStatus, PlanStatusCampaign, WorkPackageStatus } from '../lib/types';
 import { usePlanCoverage } from '../lib/usePlanCoverage';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
@@ -21,14 +22,14 @@ function shortList(keys: string[]): string {
 }
 
 /** A goal worded from what actually changed since the last lock, so the owner confirms rather than composes it. */
-function suggestGoal(preview: PlanLockPreview): string {
+function suggestGoal(preview: PlanLockPreview, version: string): string {
   const added = preview.drift?.addedKeys ?? [];
   const changed = preview.drift?.changedKeys ?? [];
   const parts = [
     added.length > 0 ? `adds ${shortList(added)}` : '',
     changed.length > 0 ? `updates ${shortList(changed)}` : '',
   ].filter(Boolean);
-  const label = `Plan version ${preview.nextPlanVersion}`;
+  const label = `Plan version ${version}`;
   return parts.length > 0 ? `${label}: ${parts.join('; ')}` : `${label}: ${preview.items.length} approved item${preview.items.length === 1 ? '' : 's'}`;
 }
 
@@ -39,6 +40,11 @@ function DriftRow({ label, items, tone = 'text-[var(--muted)]' }: { label: strin
       <span className="font-semibold">{label}:</span> {items.join(', ')}
     </li>
   );
+}
+
+/** Why work waits, for people. The server also tells the agent which tools to use. */
+function blockedWords(reason: string): string {
+  return reason.includes('confirm_design_read') ? 'What it builds changed. It waits until its agent has read the new text.' : reason;
 }
 
 /** A campaign's work packages, fetched on demand when the row is expanded. */
@@ -69,23 +75,23 @@ function WorkPackagesPanel({ campaignId, base }: { campaignId: string; base: str
               <span className="font-semibold" title={pkg.key}>{pkg.objective}</span>
             </p>
             <div className="flex shrink-0 items-center gap-2">
-              {pkg.canProgress ? (
-                <StateBadge label="can progress" value="active" />
+              {pkg.continuationWorkPackageId ? (
+                <StateSentence text="Moved to a newer version" tone="info" />
               ) : (
-                <StateBadge label="blocked" value="failed" />
+                <>
+                  {pkg.canProgress ? <StateSentence text="Can go on" tone="ok" /> : <StateSentence text="Waiting" tone="warn" />}
+                  <StateBadge value={pkg.status} />
+                </>
               )}
-              <StateBadge value={pkg.status} />
             </div>
           </div>
-          {pkg.blockedReason ? (
-            <p className="mt-1.5 text-xs text-amber-900" role="status">{pkg.blockedReason}</p>
-          ) : null}
           {pkg.continuationWorkPackageId ? (
-            <p className="mt-1.5 text-xs text-teal-900">
-              Continues on the current plan. What it builds is the same.
-            </p>
+            <p className="mt-1.5 text-xs text-teal-900">It goes on under the newer version, where it is listed again.</p>
+          ) : pkg.blockedReason ? (
+            <p className="mt-1.5 text-xs text-amber-900" role="status">{blockedWords(pkg.blockedReason)}</p>
           ) : null}
-          {pkg.revisionDrift && pkg.revisionDrift.length > 0 ? (
+          {pkg.planNote ? <p className="mt-1.5 text-xs text-sky-950">Its agent was asked to check it. {pkg.planNote}</p> : null}
+          {!pkg.continuationWorkPackageId && pkg.revisionDrift && pkg.revisionDrift.length > 0 ? (
             <p className="mt-1.5 text-xs text-sky-950">
               Newer approved revision waiting for a lock: {pkg.revisionDrift.map((drift) => drift.key).join(', ')}. This package still implements the locked revision.
             </p>
@@ -139,6 +145,8 @@ export function PlanVersionsPage() {
   const [goalEdited, setGoalEdited] = useState(false);
   const [criteria, setCriteria] = useState(DEFAULT_CRITERIA);
   const [confirmLock, setConfirmLock] = useState(false);
+  // DevWeave's suggestion counts until the owner picks the other one.
+  const [picked, setPicked] = useState<PlanVersionKind | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const coverage = usePlanCoverage(planStatus);
@@ -182,7 +190,13 @@ export function PlanVersionsPage() {
 
   const offCurrentPlan = campaignsStillOnOlderPlan(planStatus?.campaigns);
   const drift = lockPreview?.drift;
-  const effectiveGoal = goalEdited ? goal : lockPreview ? suggestGoal(lockPreview) : '';
+  const advice = lockPreview?.advice ?? null;
+  const kind = picked ?? advice?.suggested ?? 'Major';
+  const choice = advice?.choices.find((option) => option.kind === kind) ?? advice?.choices[0];
+  const currentName = versionName(lockPreview?.currentVersion, lockPreview?.currentPlanVersion);
+  const nextName = versionName(choice?.version, lockPreview?.nextPlanVersion);
+  const stops = choice?.effects.filter((entry) => entry.effect === 'Stops').length ?? 0;
+  const effectiveGoal = goalEdited ? goal : lockPreview ? suggestGoal(lockPreview, nextName) : '';
 
   async function lockVersion() {
     if (!base || !lockPreview?.canLock) return;
@@ -196,11 +210,13 @@ export function PlanVersionsPage() {
           dependencies: [],
           acceptanceCriteria: list.length ? list : DEFAULT_CRITERIA.split('\n'),
           expectedPlanVersion: lockPreview.nextPlanVersion,
+          kind,
         }),
       });
       setGoal('');
       setGoalEdited(false);
-      setMessage(`Plan version ${lockPreview.nextPlanVersion} locked.`);
+      setPicked(null);
+      setMessage(`Plan version ${nextName} locked.`);
       await Promise.all([load(), refresh()]);
     });
     setConfirmLock(false);
@@ -226,9 +242,9 @@ export function PlanVersionsPage() {
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">Plan versions</p>
         <h2 className="font-display mt-2 text-3xl font-bold tracking-tight">One frozen plan at a time, with a clear history of change</h2>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
-          Locking freezes every approved outline item as the next plan version. Work whose revisions are still in that
-          version continues. Work the change reaches stays stopped until you decide. Locking the same revisions leaves
-          running work in place. An agent can read this page's status. It cannot approve a revision or lock a version.
+          Locking freezes every approved outline item as the next plan version. A minor version (1.0 to 1.1) adds or changes
+          details. A major one (1.1 to 2.0) is a new direction. Either way, work the change does not reach goes on. You see
+          what happens to each piece of work before you lock. Agents can read this page. They cannot approve or lock.
         </p>
         {!live ? <p className="mt-4 text-sm text-amber-800">Connect to a live API to manage plan versions.</p> : null}
         {message ? <p className="mt-4 text-sm text-emerald-800" role="status">{message}</p> : null}
@@ -238,7 +254,7 @@ export function PlanVersionsPage() {
             <div className="rounded-xl bg-[var(--paper)] px-4 py-3">
               <dt className="text-xs text-[var(--muted)]">Current version</dt>
               <dd className="font-display mt-1 text-2xl font-bold">
-                {planStatus.currentPlanVersion === 0 ? 'None locked' : `v${planStatus.currentPlanVersion}`}
+                {planStatus.currentPlanVersion === 0 ? 'None locked' : `v${versionName(planStatus.currentVersion, planStatus.currentPlanVersion)}`}
               </dd>
               {planStatus.lockedAt ? <dd className="mt-1 text-xs text-[var(--muted)]">Locked {formatWhen(planStatus.lockedAt)}</dd> : null}
             </div>
@@ -280,9 +296,13 @@ export function PlanVersionsPage() {
           ) : (
             <div className="space-y-4 p-5">
               <p className="text-sm">
-                Plan version <span className="font-mono">{lockPreview.currentPlanVersion || 'none'}</span>
-                {' → would lock as '}
-                <span className="font-mono font-semibold text-[var(--ink)]">v{lockPreview.nextPlanVersion}</span>
+                Plan version <span className="font-mono">{lockPreview.currentPlanVersion ? `v${currentName}` : 'none'}</span>
+                {advice ? (
+                  <>
+                    {' → would lock as '}
+                    <span className="font-mono font-semibold text-[var(--ink)]">v{nextName}</span>
+                  </>
+                ) : null}
               </p>
 
               {lockPreview.blockers.length > 0 ? (
@@ -319,13 +339,14 @@ export function PlanVersionsPage() {
               ) : (
                 <p className="text-sm text-[var(--muted)]">
                   {lockPreview.currentPlanVersion === 0
-                    ? `Ready to lock ${lockPreview.items.length} item${lockPreview.items.length === 1 ? '' : 's'} as plan version 1.`
+                    ? `Ready to lock ${lockPreview.items.length} item${lockPreview.items.length === 1 ? '' : 's'} as plan version 1.0.`
                     : 'No knowledge changes since the last lock. Locking again keeps the same revisions, and running work stays in place.'}
                 </p>
               )}
 
               <Deciders instead="An Owner or Admin locks the next version.">
-                <form onSubmit={onSubmitLock} className="space-y-3 border-t border-[var(--line)] pt-4">
+                <form onSubmit={onSubmitLock} className="space-y-4 border-t border-[var(--line)] pt-4">
+                  {advice ? <PlanVersionChoice advice={advice} chosen={kind} onChoose={setPicked} /> : null}
                   <label className="block text-sm font-semibold" htmlFor="lock-goal">
                     Goal for this version
                     <input id="lock-goal" required className="field mt-1"
@@ -344,7 +365,7 @@ export function PlanVersionsPage() {
                     </label>
                   </details>
                   <button className="btn btn-primary" disabled={!live || busy || !lockPreview.canLock}>
-                    Lock version {lockPreview.nextPlanVersion}
+                    {advice ? `Lock version ${nextName}` : 'Lock the next version'}
                   </button>
                 </form>
               </Deciders>
@@ -365,7 +386,7 @@ export function PlanVersionsPage() {
                     <div className="flex flex-wrap items-start justify-between gap-2 px-5 py-4">
                       <div className="min-w-0">
                         <p className="flex items-center gap-2 text-sm font-semibold">
-                          <span className="font-mono">v{baseline.planVersion}</span>
+                          <span className="font-mono">v{versionName(baseline.version, baseline.planVersion)}</span>
                           {isCurrent ? <StateBadge value="active" label="current" /> : null}
                         </p>
                         <p className="mt-1 text-sm text-[var(--ink)]">{baseline.goal}</p>
@@ -409,17 +430,17 @@ export function PlanVersionsPage() {
       ) : null}
 
       {live && tenantId && project ? (
-        <StoppedWorkPanel tenantId={tenantId} projectId={project.id} knowledge={knowledge} onDone={() => void Promise.all([load(), refresh()])} />
+        <StoppedWorkPanel key={planStatus?.currentBaselineId ?? 'none'} tenantId={tenantId} projectId={project.id} knowledge={knowledge} onDone={() => void Promise.all([load(), refresh()])} />
       ) : null}
 
       <ConfirmDialog
         open={confirmLock}
-        title={`Lock plan version ${lockPreview?.nextPlanVersion ?? '?'}?`}
-        body={
-          (drift?.addedKeys.length ?? 0) + (drift?.changedKeys.length ?? 0) + (drift?.removedKeys.length ?? 0) > 0
-            ? `This freezes the ${lockPreview?.items?.length ?? 0} approved item${lockPreview?.items?.length === 1 ? '' : 's'} as plan version ${lockPreview?.nextPlanVersion ?? '?'}. Work outside the change continues on a new campaign. Work the change reaches stays stopped until you decide below. Agents are not asked to redesign the revisions that did not change.`
-            : `This records plan version ${lockPreview?.nextPlanVersion ?? '?'} with the same approved revisions. Running work stays in place.`
-        }
+        title={`Lock plan version ${nextName}?`}
+        body={`This freezes the ${lockPreview?.items?.length ?? 0} approved item${lockPreview?.items?.length === 1 ? '' : 's'} as plan version ${nextName}. ${
+          stops > 0
+            ? `${stops} ${stops === 1 ? 'piece of work stops' : 'pieces of work stop'} until you decide about ${stops === 1 ? 'it' : 'them'} below. The rest goes on.`
+            : 'No running work is stopped for a decision.'
+        }`}
         confirmLabel="Lock version"
         busy={busy}
         onCancel={() => setConfirmLock(false)}

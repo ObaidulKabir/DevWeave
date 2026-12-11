@@ -6,7 +6,7 @@ import { EmptyState, Panel, Row } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
-import { campaignsStillOnOlderPlan } from '../lib/plan';
+import { campaignsStillOnOlderPlan, versionName } from '../lib/plan';
 import type {
   Campaign,
   CodebaseTarget,
@@ -197,7 +197,7 @@ export function CoordinationPage() {
   }, [base, selectedChannelId]);
 
   const chosenBaseline = baselines.find((b) => b.id === form.baselineId);
-  const suggestedObjective = chosenBaseline ? `Deliver plan version ${chosenBaseline.planVersion}: ${chosenBaseline.goal}` : '';
+  const suggestedObjective = chosenBaseline ? `Deliver plan version ${versionName(chosenBaseline.version, chosenBaseline.planVersion)}: ${chosenBaseline.goal}` : '';
   const objective = objectiveEdited ? form.objective : suggestedObjective;
   const reading = live && Boolean(base) && readFrom !== base;
   const isReplaced = (version: number) => planStatus !== null && version < planStatus.currentPlanVersion;
@@ -283,7 +283,7 @@ export function CoordinationPage() {
                 onChange={(e) => setForm({ ...form, baselineId: e.target.value })}>
                 {baselines.map((b) => (
                   <option key={b.id} value={b.id} disabled={isReplaced(b.planVersion)}>
-                    v{b.planVersion}{b.planVersion === planStatus?.currentPlanVersion ? ' (current)' : isReplaced(b.planVersion) ? ' (replaced)' : ''} · {b.goal}
+                    v{versionName(b.version, b.planVersion)}{b.planVersion === planStatus?.currentPlanVersion ? ' (current)' : isReplaced(b.planVersion) ? ' (replaced)' : ''} · {b.goal}
                   </option>
                 ))}
               </select>
@@ -291,7 +291,7 @@ export function CoordinationPage() {
           )}
           {chosenBaseline && isReplaced(chosenBaseline.planVersion) ? (
             <p className="text-xs text-amber-800" role="status">
-              Version {chosenBaseline.planVersion} was replaced by version {planStatus?.currentPlanVersion}. New work starts on the current version.
+              Version {versionName(chosenBaseline.version, chosenBaseline.planVersion)} was replaced by version {versionName(planStatus?.currentVersion, planStatus?.currentPlanVersion)}. New work starts on the current version.
             </p>
           ) : null}
           <label className="block text-xs font-semibold">
@@ -342,7 +342,7 @@ export function CoordinationPage() {
             <p>
               Current version{' '}
               <span className="font-mono font-semibold text-[var(--ink)]">
-                {reading ? '…' : !planStatus || planStatus.currentPlanVersion === 0 ? 'none locked' : `v${planStatus.currentPlanVersion}`}
+                {reading ? '…' : !planStatus || planStatus.currentPlanVersion === 0 ? 'none locked' : `v${versionName(planStatus.currentVersion, planStatus.currentPlanVersion)}`}
               </span>
             </p>
             {reading ? null : offCurrentPlan.length > 0 ? (
@@ -442,7 +442,7 @@ export function CoordinationPage() {
       <ConfirmDialog
         open={confirmStart}
         title="Start coordination campaign?"
-        body={`This starts a campaign on plan version ${chosenBaseline?.planVersion ?? '?'} (${chosenBaseline?.goal ?? ''}) and activates it right away. Source content is never stored in DevWeave (UI-06).`}
+        body={`This starts a campaign on plan version ${versionName(chosenBaseline?.version, chosenBaseline?.planVersion)} (${chosenBaseline?.goal ?? ''}) and activates it right away. Source content is never stored in DevWeave (UI-06).`}
         confirmLabel="Start campaign"
         busy={busy}
         onCancel={() => setConfirmStart(false)}

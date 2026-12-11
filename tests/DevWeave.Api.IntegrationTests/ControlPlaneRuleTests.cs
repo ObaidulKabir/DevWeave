@@ -72,7 +72,7 @@ public sealed class ControlPlaneRuleTests : IClassFixture<IdentityTestFactory>, 
 
         using var restarted = await MoveAsync(owner, seed, running, "Active");
         Assert.Equal(HttpStatusCode.Conflict, restarted.StatusCode);
-        Assert.Contains("version 1 was replaced by version 2", await restarted.Content.ReadAsStringAsync());
+        Assert.Contains("version 1.0 was replaced by version 2.0", await restarted.Content.ReadAsStringAsync());
         using var created = await CreateCampaignAsync(owner, seed, first);
         Assert.Equal(HttpStatusCode.Conflict, created.StatusCode);
         Assert.Equal(CampaignStatus.Suspended, await StatusAsync(running));

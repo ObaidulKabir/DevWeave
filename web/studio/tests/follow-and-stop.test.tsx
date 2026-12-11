@@ -118,7 +118,7 @@ describe('following along', () => {
     answers[`${P}/coordination/campaigns/k1/packages`] = [{ id: 'w1', status: 'Proposed', latestWorkthrough: { kind: 'Blocked' } }, { id: 'w2', status: 'Cancelled', latestWorkthrough: { kind: 'Blocked' } }];
     answers[`${P}/impact-reports`] = [{ id: 'old', analyzedAt: '2026-12-01T10:00:00Z', findings: [] }, { id: 'new', analyzedAt: '2026-12-02T10:00:00Z', findings: [] }];
     answers[`${P}/impact-reports/new/rebase-decisions`] = [{ id: 'd1', workPackageId: 's1', kind: 'Block', reason: 'Wait.' }];
-    answers[`${P}/coordination/plan-status`] = { currentPlanVersion: 2, campaigns: [{ id: 'k0', status: 'Suspended', onCurrentPlan: false }, { id: 'kx', status: 'Suspended', onCurrentPlan: true }] };
+    answers[`${P}/coordination/plan-status`] = { currentPlanVersion: 2, currentBaselineId: 'b2', campaigns: [{ id: 'k0', baselineId: 'b1', status: 'Suspended', onCurrentPlan: false }, { id: 'kx', status: 'Suspended', onCurrentPlan: true }] };
     answers[`${P}/coordination/campaigns/k0/packages`] = [{ id: 's1', status: 'Proposed' }, { id: 's2', status: 'Proposed' }];
     show(<AwaitingReviewPanel />);
 

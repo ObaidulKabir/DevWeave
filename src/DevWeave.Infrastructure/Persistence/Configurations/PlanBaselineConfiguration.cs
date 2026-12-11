@@ -37,6 +37,8 @@ public sealed class PlanBaselineConfiguration : IEntityTypeConfiguration<PlanBas
             .HasColumnType("text[]");
 
         builder.Property(b => b.ExpectedPlanVersion);
+        builder.Property(b => b.Major);
+        builder.Property(b => b.Minor);
         builder.Property(b => b.CreatedAt);
 
         // One baseline per plan version per project: two simultaneous locks cannot both win.

@@ -253,9 +253,11 @@ public sealed class McpServer
             "closedloop.evidence_backed_completion stays 0 until a human verifies. Reported completion is not acceptance. " +
             "C2 specifications — propose_spec_* and wait until a human binds them; " +
             "C4 later design — propose_plan_expansion, and propose_relations to connect or correct items that already exist; " +
-            "C5 plan moved — if get_work_status says canProgress false, read continuationWorkPackageId. " +
-            "When it is set, the same revisions continue on that package: request_assignment there and keep going. " +
-            "When it is absent, stop coding, report_workthrough Blocked, and release_lease. " +
+            "C5 plan moved — a new plan version does not stop everything. If get_work_status says canProgress true, keep going on the same " +
+            "package and lease; when planNote is set, check that what you build still fits. If it says canProgress false, read " +
+            "continuationWorkPackageId. When it is set, the work goes on there and your lease moved along. When blockedReason says its design was " +
+            "not read again, read get_implementation_bundle and then confirm_design_read. " +
+            "When there is no continuation, stop coding, report_workthrough Blocked, and release_lease. " +
             "If approvedRevisionDrift or revisionDrift is present, a newer approved revision is waiting. " +
             "Keep implementing the locked revision. There is no MCP tool to add a revision, approve it, or lock a plan version. " +
             "Claimed work comes with its bundle: what to build, its tests, the parts, rules, contracts and data involved, and what is not " +
@@ -421,11 +423,11 @@ public sealed class McpServer
         NamedTool("request_assignment", "Acquire an exclusive lease for one disjoint resourceScope. One desktop agent and one device hold it. Nobody else can hold a part that overlaps it, in any campaign of the same repository: a conflict says who holds what until when, so choose files outside it or wait. Do not code before this succeeds. Write resourceScope as files and folders from the root of the repository, separated by commas, for example src/Shop, tests/Shop; wildcards are fine, descriptions are refused. Ask for what you will touch and no more. It is yours for 8 hours at most; expiresAt in the answer says until when, and heartbeat_lease renews it. The answer names the branch of the lease, and in rules what the project asks of you on GitHub, if anything",
             new { workPackageId = UuidProp(), resourceScope = StringProp(), expiresAt = StringProp(), idempotencyKey = StringProp() },
             new[] { "workPackageId", "resourceScope", "expiresAt", "idempotencyKey" }),
-        NamedTool("get_plan_status", "Current plan version, every campaign, and approvedRevisionDrift when a newer approved revision is not in the lock yet. Call at start-up and whenever a request is refused. A drift entry is not permission to implement the new revision",
+        NamedTool("get_plan_status", "The plan version that applies now (currentVersion, for example 1.2), every campaign, and approvedRevisionDrift when a newer approved revision is not in the lock yet. Call at start-up and whenever a request is refused. A drift entry is not permission to implement the new revision",
             new { }, Array.Empty<string>()),
         NamedTool("list_work_packages", "List a campaign's work packages with status, declared scope and whether each can still progress (and why not)",
             new { campaignId = UuidProp() }, new[] { "campaignId" }),
-        NamedTool("get_work_status", "Check whether one work package can still progress. continuationWorkPackageId is the package to take a lease on when this one was continued. revisionDrift lists a newer approved revision that execution does not follow until a person locks. integrations lists the newest integrations asked for with this package's change sets: status, and in outcome the note of the last step, for a Rejected one the reason. Accepted means it still fits the plan, not that it is merged. findings lists what DevWeave noticed about pushes for this package: put right what is Flagged",
+        NamedTool("get_work_status", "Check whether one work package can still progress. When canProgress is false, blockedReason says why and what to do. continuationWorkPackageId is the package on which this one goes on, with your lease. planNote, when there is one, names something the work depends on that changed: check that what you build still fits. revisionDrift lists a newer approved revision that execution does not follow until a person locks. integrations lists the newest integrations asked for with this package's change sets: status, and in outcome the note of the last step, for a Rejected one the reason. Accepted means it still fits the plan, not that it is merged. findings lists what DevWeave noticed about pushes for this package: put right what is Flagged",
             new { workPackageId = UuidProp() }, new[] { "workPackageId" }),
         NamedTool("create_work_package", "Create a work package under a campaign's plan version. Declare what it implements (approved knowledge revisions from that version, work items, specification topics) so plan changes can be traced to it",
             new
@@ -461,6 +463,8 @@ public sealed class McpServer
                 steps = new { type = "array", items = StringProp() },
             },
             new[] { "workPackageId", "kind", "outcome" }),
+        NamedTool("confirm_design_read", "Use this when get_work_status says that the design of a work package was not read again since the plan changed. First read it with get_implementation_bundle for each work item, compare it with what you already built, and then say in note, in your own words, what the change means for this work: what stays, what you change. Plain words, no source. The work can go on after that. The note is kept in the history, where people read it",
+            new { workPackageId = UuidProp(), note = StringProp() }, new[] { "workPackageId", "note" }),
         NamedTool("request_integration", "Queue a change set for integration. Only an agent that held a lease on its work package can ask. The decision re-checks the plan; work the plan has moved past is rejected, not merged. A person can also reject it and say why. Read the result in integrations of get_work_status. The same idempotencyKey returns the same queue item, also after it was decided. Ref-only change sets; no source payloads",
             new { changeSetId = UuidProp(), idempotencyKey = StringProp() },
             new[] { "changeSetId", "idempotencyKey" }),
@@ -765,6 +769,8 @@ public sealed class McpServer
             "release_lease" => await ReleaseLeaseFromArgsAsync(scope, runtimeId, args, ct),
             "submit_change_set" => await SubmitChangeSetFromArgsAsync(scope, args, ct),
             "report_workthrough" => await ReportWorkthroughFromArgsAsync(scope, args, ct),
+            "confirm_design_read" => await _status.ConfirmDesignReadAsync(
+                scope, args.GetProperty("workPackageId").GetGuid(), args.GetProperty("note").GetString() ?? string.Empty, ct),
             "request_integration" => new
             {
                 queueItemId = await _integration.EnqueueAsync(scope, args.GetProperty("changeSetId").GetGuid(),

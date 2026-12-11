@@ -101,7 +101,7 @@ public static class DependencyInjection
         services.AddScoped<DiscoverSchemas>();
 
         services.AddScoped<ImpactAnalysisService>();
-        services.AddScoped<ContinueUnaffectedWork>();
+        services.AddScoped<PlanVersionChange>();
         services.AddScoped<RecordRequirementChangeSet>();
         services.AddScoped<GetRequirementChangeSet>();
         services.AddScoped<AnalyzeRequirementImpact>();

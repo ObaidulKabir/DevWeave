@@ -16,7 +16,14 @@ public sealed class PlanBaseline
     public IReadOnlyList<Guid> ApprovedRevisionIds { get; }
     public IReadOnlyList<Guid> DependencyIds { get; }
     public IReadOnlyList<string> AcceptanceCriteria { get; }
+    /// <summary>Counts the locks of a project: 1, 2, 3 and so on. What people read is <see cref="Label"/>.</summary>
     public int ExpectedPlanVersion { get; }
+    public int Major { get; }
+    public int Minor { get; }
+
+    /// <summary>The version as people and agents read it, for example 2.1.</summary>
+    public string Label => $"{Major}.{Minor}";
+
     public DateTimeOffset CreatedAt { get; }
 
     private PlanBaseline(
@@ -28,6 +35,8 @@ public sealed class PlanBaseline
         IReadOnlyList<Guid> dependencyIds,
         IReadOnlyList<string> acceptanceCriteria,
         int expectedPlanVersion,
+        int major,
+        int minor,
         DateTimeOffset createdAt)
     {
         Id = id;
@@ -38,6 +47,8 @@ public sealed class PlanBaseline
         DependencyIds = dependencyIds;
         AcceptanceCriteria = acceptanceCriteria;
         ExpectedPlanVersion = expectedPlanVersion;
+        Major = major;
+        Minor = minor;
         CreatedAt = createdAt;
     }
 
@@ -48,7 +59,9 @@ public sealed class PlanBaseline
         IReadOnlyList<Guid> approvedRevisionIds,
         IReadOnlyList<Guid> dependencyIds,
         IReadOnlyList<string> acceptanceCriteria,
-        int expectedPlanVersion)
+        int expectedPlanVersion,
+        int? major = null,
+        int minor = 0)
     {
         return new PlanBaseline(
             BaselineId.New(),
@@ -59,6 +72,12 @@ public sealed class PlanBaseline
             dependencyIds,
             acceptanceCriteria,
             expectedPlanVersion,
+            major ?? expectedPlanVersion,
+            minor,
             DateTimeOffset.UtcNow);
     }
+
+    /// <summary>The number of the version that follows this one.</summary>
+    public (int Major, int Minor) Next(PlanVersionKind kind) =>
+        kind == PlanVersionKind.Minor ? (Major, Minor + 1) : (Major + 1, 0);
 }

@@ -139,7 +139,15 @@ internal sealed class PlanRebaseDecisionConfiguration : IEntityTypeConfiguration
                 id => id == null ? (Guid?)null : id.Value,
                 value => value == null ? null : new WorkPackageId(value.Value));
 
+        builder.Property(decision => decision.GoesOnUnder);
+        builder.Property(decision => decision.AsksToCheck);
+        builder.Property(decision => decision.ReadAgainAt);
+        builder.Property(decision => decision.ReadAgainBy)
+            .HasConversion(id => id == null ? (Guid?)null : id.Value, value => value == null ? null : new PrincipalId(value.Value));
+        builder.Property(decision => decision.ReadAgainNote).HasMaxLength(2000);
+
         builder.HasIndex(decision => new { decision.TenantId, decision.WorkPackageId, decision.AuthorizedAt });
+        builder.HasIndex(decision => new { decision.TenantId, decision.ProjectId }).HasFilter("\"GoesOnUnder\" IS NOT NULL");
         builder.HasIndex(decision => new { decision.TenantId, decision.ImpactReportId });
         builder.HasOne<Tenant>()
             .WithMany()

@@ -1470,6 +1470,12 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
+                    b.Property<int>("Major")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Minor")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uuid");
 
@@ -2764,6 +2770,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("AsksToCheck")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTimeOffset>("AuthorizedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -2771,6 +2780,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<Guid?>("ContinuationWorkPackageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("GoesOnUnder")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("ImpactReportId")
@@ -2781,6 +2793,16 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ReadAgainAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReadAgainBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ReadAgainNote")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<string>("Reason")
                         .IsRequired()
@@ -2798,6 +2820,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.HasIndex("ProjectId");
 
                     b.HasIndex("TenantId", "ImpactReportId");
+
+                    b.HasIndex("TenantId", "ProjectId")
+                        .HasFilter("\"GoesOnUnder\" IS NOT NULL");
 
                     b.HasIndex("TenantId", "WorkPackageId", "AuthorizedAt");
 

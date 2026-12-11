@@ -13,17 +13,20 @@ public sealed class RevokeAgentCredential
     private readonly IPrincipalRepository _principals;
     private readonly IMembershipRepository _memberships;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IAuditRepository? _audit;
 
     public RevokeAgentCredential(
         IAgentCredentialRepository credentials,
         IPrincipalRepository principals,
         IMembershipRepository memberships,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IAuditRepository? audit = null)
     {
         _credentials = credentials;
         _principals = principals;
         _memberships = memberships;
         _unitOfWork = unitOfWork;
+        _audit = audit;
     }
 
     public async Task<AgentCredential> ExecuteAsync(
@@ -51,6 +54,7 @@ public sealed class RevokeAgentCredential
             throw new ConflictException(ex.Message);
         }
 
+        await AgentAccessAudit.KeyAsync(_audit, credential, actorId, "agent.key.revoked", ct);
         await _unitOfWork.SaveChangesAsync(ct);
 
         return credential;

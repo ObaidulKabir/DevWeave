@@ -103,7 +103,11 @@ public interface ICoordinationRepository : IWorkPackageImpactSource
 
     // Kill Switches
     Task AddKillSwitchAsync(CoordinationKillSwitch killSwitch, CancellationToken ct = default);
-    Task<bool> IsTargetKilledAsync(TenantId tenantId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default);
+    /// <summary>A stop holds in the project it was made in. One without a project holds in all of them.</summary>
+    Task<bool> IsTargetKilledAsync(TenantId tenantId, ProjectId? projectId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default);
+    Task<CoordinationKillSwitch?> GetKillSwitchAsync(TenantId tenantId, Guid id, CancellationToken ct = default);
+    /// <summary>The stops that hold in a project now, newest first.</summary>
+    Task<List<CoordinationKillSwitch>> ListActiveKillSwitchesAsync(TenantId tenantId, ProjectId projectId, KillSwitchTargetType type, CancellationToken ct = default);
 
     // Campaigns
     Task<ExecutionCampaign?> GetCampaignByIdAsync(TenantId tenantId, CampaignId id, CancellationToken ct = default);

@@ -14,17 +14,20 @@ public sealed class DisableAgentCredential
     private readonly IPrincipalRepository _principals;
     private readonly IMembershipRepository _memberships;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IAuditRepository? _audit;
 
     public DisableAgentCredential(
         IAgentCredentialRepository credentials,
         IPrincipalRepository principals,
         IMembershipRepository memberships,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IAuditRepository? audit = null)
     {
         _credentials = credentials;
         _principals = principals;
         _memberships = memberships;
         _unitOfWork = unitOfWork;
+        _audit = audit;
     }
 
     public async Task<AgentCredential> ExecuteAsync(
@@ -52,6 +55,7 @@ public sealed class DisableAgentCredential
             throw new ConflictException(ex.Message);
         }
 
+        await AgentAccessAudit.KeyAsync(_audit, credential, actorId, "agent.key.disabled", ct);
         await _unitOfWork.SaveChangesAsync(ct);
 
         return credential;

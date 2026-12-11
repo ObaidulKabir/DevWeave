@@ -1,4 +1,5 @@
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { usePendingPlanImports } from '../lib/usePendingPlanImports';
 import { useWorkspace } from '../workspace/WorkspaceContext';
@@ -32,8 +33,22 @@ const NAV = [
 export function Shell() {
   const navigate = useNavigate();
   const { logout, principalId, source } = useAuth();
-  const { tenantId, project, projects, setProjectId, connection, live, error } = useWorkspace();
+  const { tenantId, project, projects, setProjectId, connection, live, error, workspaceRole, managesWorkspace } = useWorkspace();
+  const { pathname } = useLocation();
+  /** On a phone the menu lies over the page, and only while it is open. */
+  const [menuOpen, setMenuOpen] = useState(false);
   const pendingPlanImports = usePendingPlanImports();
+
+  useEffect(() => setMenuOpen(false), [pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [menuOpen]);
 
   function onLogout() {
     logout();
@@ -42,9 +57,13 @@ export function Shell() {
 
   return (
     <div className="studio-shell flex min-h-screen">
+      {menuOpen ? (
+        <button type="button" className="fixed inset-0 z-30 bg-[rgba(11,19,32,0.45)] md:hidden" aria-label="Close menu" onClick={() => setMenuOpen(false)} />
+      ) : null}
       <aside
-        className="studio-nav-rail flex w-[13.5rem] shrink-0 flex-col border-r border-[var(--line)] bg-white/95 sm:w-56 lg:w-64"
-        aria-label="Owner Studio navigation"
+        id="studio-menu"
+        className={`studio-nav-rail ${menuOpen ? 'is-open flex' : 'hidden'} w-72 max-w-[85vw] shrink-0 flex-col border-r border-[var(--line)] bg-white md:flex md:w-56 md:bg-white/95 lg:w-64`}
+        aria-label="Studio navigation"
       >
         <div className="border-b border-[var(--line)] px-4 py-4">
           <BrandMark
@@ -62,7 +81,7 @@ export function Shell() {
           Menu
         </p>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3" aria-label="Primary">
-          {NAV.map(([to, label]) => (
+          {NAV.filter(([to]) => to !== '/agents' || managesWorkspace).map(([to, label]) => (
             <NavLink
               key={to}
               to={to}
@@ -102,7 +121,7 @@ export function Shell() {
             </p>
             {principalId ? (
               <p className="mt-2 font-mono text-[10px]">
-                Owner {principalId.slice(0, 8)}…
+                {workspaceRole ?? 'Signed in as'} {principalId.slice(0, 8)}…
                 {source === 'env' ? ' · env' : ''}
               </p>
             ) : null}
@@ -122,26 +141,30 @@ export function Shell() {
         <header className="border-b border-[var(--line)] bg-white/80 px-4 py-4 backdrop-blur sm:px-8">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+              {/* A button has a display of its own, which would win over hiding it here. */}
+              <div className="shrink-0 md:hidden">
+                <button type="button" className="btn btn-ghost" aria-expanded={menuOpen} aria-controls="studio-menu" onClick={() => setMenuOpen(true)}>Menu</button>
+              </div>
               <BrandMark
                 variant="icon"
                 to="/apps"
-                className="shrink-0"
+                className="hidden shrink-0 md:block"
                 imgClassName="h-16 w-16 rounded-xl object-contain bg-white ring-1 ring-[var(--line)] sm:h-[72px] sm:w-[72px]"
               />
               <div className="min-w-0">
                 <Link
                   to="/apps"
-                  className="block font-display text-3xl font-extrabold leading-none tracking-tight text-[var(--ink)] hover:opacity-90 sm:text-[2.35rem]"
+                  className="hidden font-display text-3xl md:block font-extrabold leading-none tracking-tight text-[var(--ink)] hover:opacity-90 sm:text-[2.35rem]"
                 >
                   DevWeave
                 </Link>
-                <h1 className="mt-2 truncate text-base font-medium leading-snug tracking-tight text-[var(--ink-soft)] sm:text-lg">
+                <h1 className="truncate text-base font-medium md:mt-2 leading-snug tracking-tight text-[var(--ink-soft)] sm:text-lg">
                   {project?.name ?? (connection === 'checking' ? 'Loading your applications…' : 'No application yet')}
                   {project?.key ? (
                     <span className="ml-2 font-mono text-xs font-normal text-[var(--muted)]">{project.key}</span>
                   ) : null}
                 </h1>
-                <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                <p className="mt-0.5 hidden text-[11px] text-[var(--muted)] md:block">
                   Tenant <span className="font-mono">{tenantId ?? 'preview'}</span>
                   {' · '}
                   Project <span className="font-mono">{project?.id.slice(0, 8) ?? '—'}</span>
@@ -170,7 +193,7 @@ export function Shell() {
           </div>
         </header>
 
-        <div className="mx-auto max-w-7xl px-4 py-8 sm:px-8">
+        <div className="mx-auto max-w-7xl px-4 py-5 sm:px-8 md:py-8">
           {error ? (
             <div role="alert" className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
               {error}

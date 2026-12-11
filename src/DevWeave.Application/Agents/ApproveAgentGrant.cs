@@ -14,17 +14,20 @@ public sealed class ApproveAgentGrant
     private readonly IPrincipalRepository _principals;
     private readonly IMembershipRepository _memberships;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IAuditRepository? _audit;
 
     public ApproveAgentGrant(
         IAgentGrantRepository grants,
         IPrincipalRepository principals,
         IMembershipRepository memberships,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IAuditRepository? audit = null)
     {
         _grants = grants;
         _principals = principals;
         _memberships = memberships;
         _unitOfWork = unitOfWork;
+        _audit = audit;
     }
 
     public async Task<AgentGrant> ExecuteAsync(
@@ -60,6 +63,7 @@ public sealed class ApproveAgentGrant
             throw new ConflictException(ex.Message);
         }
 
+        await AgentAccessAudit.PermissionAsync(_audit, _principals, grant, approver.Id, "agent.permission.approved", ct);
         await _unitOfWork.SaveChangesAsync(ct);
 
         return grant;

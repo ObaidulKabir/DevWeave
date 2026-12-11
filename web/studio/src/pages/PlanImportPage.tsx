@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Deciders } from '../components/Deciders';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { EmptyState, Panel } from '../components/Panel';
 import { PlanBreakdownView } from '../components/PlanBreakdownView';
@@ -438,19 +439,21 @@ export function PlanImportPage() {
                   {selK.size === 0 ? (
                     <p className="text-xs text-amber-800">Tick at least one knowledge item to approve, or reject the proposal.</p>
                   ) : null}
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={busy || selK.size === 0}
-                      onClick={() => void decide('approve')}
-                    >
-                      {everythingSelected ? 'Approve and materialize' : 'Approve selected'}
-                    </button>
-                    <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void decide('reject')}>
-                      Reject
-                    </button>
-                  </div>
+                  <Deciders>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={busy || selK.size === 0}
+                        onClick={() => void decide('approve')}
+                      >
+                        {everythingSelected ? 'Approve and materialize' : 'Approve selected'}
+                      </button>
+                      <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void decide('reject')}>
+                        Reject
+                      </button>
+                    </div>
+                  </Deciders>
                 </div>
               ) : detail.status === 'Approved' ? (
                 <section className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4" role="status">

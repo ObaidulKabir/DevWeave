@@ -282,6 +282,7 @@ public static class AgentEndpoints
         Guid agentId,
         IssueAgentCredentialRequest request,
         IssueAgentCredential useCase,
+        HttpContext http,
         CancellationToken ct)
     {
         try
@@ -291,7 +292,8 @@ public static class AgentEndpoints
                 new PrincipalId(agentId),
                 request.Label,
                 request.ExpiresAt,
-                ct);
+                ct,
+                AuthenticatedPrincipal.GetId(http));
 
             return Results.Created(
                 $"/tenants/{tenantId}/agents/{agentId}/credentials/{issued.Credential.Id}",
@@ -488,6 +490,7 @@ public static class AgentEndpoints
         Guid tenantId,
         GrantAgentCapabilityRequest request,
         GrantAgentCapability useCase,
+        HttpContext http,
         CancellationToken ct)
     {
         try
@@ -499,7 +502,8 @@ public static class AgentEndpoints
                 request.Capability,
                 request.ExpiresAt,
                 request.ClassificationCeiling,
-                ct);
+                ct,
+                AuthenticatedPrincipal.GetId(http));
 
             return Results.Created(
                 $"/tenants/{tenantId}/agent-grants/{grant.Id}",

@@ -479,11 +479,26 @@ public sealed class CoordinationRepository : ICoordinationRepository
         await _context.CoordinationKillSwitches.AddAsync(killSwitch, ct);
     }
 
-    public async Task<bool> IsTargetKilledAsync(TenantId tenantId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default)
+    public async Task<CoordinationKillSwitch?> GetKillSwitchAsync(TenantId tenantId, Guid id, CancellationToken ct = default) =>
+        await _context.CoordinationKillSwitches.FirstOrDefaultAsync(k => k.TenantId == tenantId && k.Id == id, ct);
+
+    public async Task<List<CoordinationKillSwitch>> ListActiveKillSwitchesAsync(
+        TenantId tenantId, ProjectId projectId, KillSwitchTargetType type, CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return await _context.CoordinationKillSwitches
+            .Where(k => k.TenantId == tenantId && (k.ProjectId == null || k.ProjectId == projectId) && k.TargetType == type &&
+                        k.IsActive && (k.ExpiresAt == null || k.ExpiresAt > now))
+            .OrderByDescending(k => k.CreatedAt)
+            .ToListAsync(ct);
+    }
+
+    public async Task<bool> IsTargetKilledAsync(TenantId tenantId, ProjectId? projectId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default)
     {
         var now = DateTimeOffset.UtcNow;
         return await _context.CoordinationKillSwitches
             .AnyAsync(k => k.TenantId == tenantId && 
+                          (k.ProjectId == null || k.ProjectId == projectId) &&
                           k.TargetType == type && 
                           k.TargetId == targetId && 
                           k.IsActive &&

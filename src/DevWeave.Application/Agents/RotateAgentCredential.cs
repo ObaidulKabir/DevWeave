@@ -15,19 +15,22 @@ public sealed class RotateAgentCredential
     private readonly IMembershipRepository _memberships;
     private readonly ISecretHasher _hasher;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IAuditRepository? _audit;
 
     public RotateAgentCredential(
         IAgentCredentialRepository credentials,
         IPrincipalRepository principals,
         IMembershipRepository memberships,
         ISecretHasher hasher,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IAuditRepository? audit = null)
     {
         _credentials = credentials;
         _principals = principals;
         _memberships = memberships;
         _hasher = hasher;
         _unitOfWork = unitOfWork;
+        _audit = audit;
     }
 
     public async Task<AgentCredentialIssued> ExecuteAsync(
@@ -67,6 +70,7 @@ public sealed class RotateAgentCredential
             expiresAt ?? current.ExpiresAt);
 
         await _credentials.AddAsync(replacement, ct);
+        await AgentAccessAudit.KeyAsync(_audit, replacement, actorId, "agent.key.rotated", ct);
         await _unitOfWork.SaveChangesAsync(ct);
 
         return new AgentCredentialIssued(replacement, plainText);

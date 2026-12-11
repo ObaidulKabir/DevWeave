@@ -505,7 +505,7 @@ Errors are JSON-RPC errors with a stable `code` and a `data.kind`. React to the 
 
 | Code | `data.kind` | Meaning | What to do |
 | --- | --- | --- | --- |
-| `-32009` | `conflict` | The request is not allowed in the current state, e.g. the plan moved on, a stale fence, a locked topic | Case C5, then C12. Do not retry the mutation |
+| `-32009` | `conflict` | The request is not allowed in the current state, e.g. the plan moved on, a stale fence, a locked topic, or an Owner or Admin stopped you in this project | Case C5, then C12. Do not retry the mutation. When you were stopped, your leases ended and your work went back to the list: stop, and wait until they let you work again |
 | `-32004` | `not-found` | The resource does not exist in this project, or you may not see it | Check ids and your project; do not guess |
 | `-32003` | `forbidden` | Missing grant or credential, or `report_workthrough` or `request_integration` on a package you never held a lease on | Ask the Owner for the grant, or report only on your own work; do not retry |
 | `-32602` | `invalid` | Bad arguments; `data.issues` lists exact problems for proposals | Fix the arguments using the issues |

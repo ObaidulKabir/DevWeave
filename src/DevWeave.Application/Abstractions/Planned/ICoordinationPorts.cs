@@ -74,6 +74,8 @@ public interface IRuntimeRegistry
     Task HeartbeatAsync(AuthorizedScope scope, Guid runtimeId, DateTimeOffset observedAt,
         CancellationToken ct = default);
     Task RevokeAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct = default);
+    /// <summary>The runtime made a call, so its agent is there.</summary>
+    Task SeenAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct = default);
 }
 
 public interface IParticipationScheduler

@@ -136,6 +136,7 @@ public sealed class CoordinationService :
             registration.Capabilities);
 
         await _repository.AddRuntimeAsync(runtime, ct);
+        await RecordStepAsync(scope, "agent.connected", "AgentRuntime", runtime.Id.Value, runtime.RuntimeClass, null, ct);
         await _uow.SaveChangesAsync(ct);
         return runtime.Id.Value;
     }
@@ -153,6 +154,24 @@ public sealed class CoordinationService :
         await _uow.SaveChangesAsync(ct);
     }
 
+    /// <summary>
+    /// Every call an agent makes over MCP says that it is there. One write a minute is enough to tell whether it is online.
+    /// </summary>
+    public async Task SeenAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct = default)
+    {
+        if (runtimeId == Guid.Empty)
+            return;
+        var now = DateTimeOffset.UtcNow;
+        var runtime = await _repository.GetRuntimeByIdAsync(scope.TenantId, new RuntimeId(runtimeId), ct);
+        if (runtime is null || runtime.ProjectId != scope.ProjectId || runtime.PrincipalId != scope.ActorId ||
+            runtime.Status != RuntimeStatus.Connected || now - runtime.LastHeartbeatAt < SeenInterval)
+            return;
+        runtime.Heartbeat(now);
+        await _uow.SaveChangesAsync(ct);
+    }
+
+    private static readonly TimeSpan SeenInterval = TimeSpan.FromMinutes(1);
+
     public async Task RevokeAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct = default)
     {
         var runtime = await _repository.GetRuntimeByIdAsync(scope.TenantId, new RuntimeId(runtimeId), ct)
@@ -163,6 +182,7 @@ public sealed class CoordinationService :
         runtime.Disconnect();
         foreach (var lease in await _repository.ListActiveLeasesByRuntimeAsync(scope.TenantId, runtime.Id, ct))
             lease.Expire();
+        await RecordStepAsync(scope, "agent.disconnected", "AgentRuntime", runtime.Id.Value, runtime.RuntimeClass, null, ct);
         await _uow.SaveChangesAsync(ct);
     }
 
@@ -301,6 +321,7 @@ public sealed class CoordinationService :
     {
         var baseline = await RequireProjectBaselineAsync(scope, draft.BaselineId, ct);
         await RequireCurrentPlanAsync(scope, baseline.Id.Value, ct);
+        await RequireAllowedTextAsync(draft.Objective, ct);
         var targets = await RequirePinnedTargetsAsync(scope, draft.CodebaseTargetIds, ct);
         await EnsureCampaignCapacityAsync(scope, ct);
 
@@ -314,6 +335,7 @@ public sealed class CoordinationService :
 
         await _repository.AddCampaignAsync(campaign, ct);
         await _repository.AddCampaignPinsAsync(pins, ct);
+        await RecordStepAsync(scope, "campaign.created", "ExecutionCampaign", campaign.Id.Value, campaign.Objective, null, ct);
         await _uow.SaveChangesAsync(ct);
         return campaign.Id.Value;
     }
@@ -384,6 +406,7 @@ public sealed class CoordinationService :
             throw new NotFoundException("Campaign not found.");
         if (command.TargetState == "Active")
             await RequireCurrentPlanAsync(scope, campaign.BaselineId, ct);
+        await RequireAllowedTextAsync(command.Reason ?? string.Empty, ct);
 
         try
         {
@@ -404,6 +427,8 @@ public sealed class CoordinationService :
             throw new ConflictException(ex.Message);
         }
 
+        await RecordStepAsync(scope, campaign.Status == CampaignStatus.Active ? "campaign.started" : "campaign.stopped",
+            "ExecutionCampaign", campaign.Id.Value, campaign.Objective, command.Reason, ct);
         await _uow.SaveChangesAsync(ct);
         return new Decision("Accepted", $"Campaign transitioned to {campaign.Status}", "1.0");
     }
@@ -413,8 +438,8 @@ public sealed class CoordinationService :
     public async Task<LeaseView> AcquireAsync(AuthorizedScope scope, LeaseRequest request, CancellationToken ct = default)
     {
         var package = await RequireOpenPackageAsync(scope, request.WorkPackageId, "leased", ct);
-        if (await _repository.IsTargetKilledAsync(scope.TenantId, KillSwitchTargetType.Runtime, request.RuntimeId, ct) ||
-            await _repository.IsTargetKilledAsync(scope.TenantId, KillSwitchTargetType.AgentPrincipal, scope.ActorId.Value, ct))
+        if (await _repository.IsTargetKilledAsync(scope.TenantId, scope.ProjectId, KillSwitchTargetType.Runtime, request.RuntimeId, ct) ||
+            await _repository.IsTargetKilledAsync(scope.TenantId, scope.ProjectId, KillSwitchTargetType.AgentPrincipal, scope.ActorId.Value, ct))
             throw new ConflictException("This runtime or agent has been stopped by a kill switch and cannot take new work.");
         await RequireConnectedRuntimeAsync(scope, request.RuntimeId, ct);
 
@@ -452,6 +477,7 @@ public sealed class CoordinationService :
         lease.WorksOn(LeaseBranches.NameFor(lease.Id, keys, package.Key));
 
         await _repository.AddLeaseAsync(lease, ct);
+        await RecordStepAsync(scope, "lease.taken", "TaskLease", lease.Id.Value, package.Objective, lease.ResourceScope, ct);
         await _uow.SaveChangesAsync(ct);
         return Map(lease);
     }
@@ -513,6 +539,8 @@ public sealed class CoordinationService :
             throw new ConflictException(ex.Message);
         }
 
+        var released = await _repository.GetWorkPackageByIdAsync(scope.TenantId, lease.WorkPackageId, ct);
+        await RecordStepAsync(scope, "lease.released", "TaskLease", lease.Id.Value, released?.Objective, lease.ResourceScope, ct);
         await _uow.SaveChangesAsync(ct);
     }
 
@@ -680,7 +708,7 @@ public sealed class CoordinationService :
                     "plan.campaigns.suspended_for_rebase",
                     "ExecutionCampaign",
                     baseline.Id.Value.ToString(),
-                    JsonSerializer.Serialize(new { suspended, newBaselineId = baseline.Id.Value, planVersion = nextVersion }),
+                    JsonSerializer.Serialize(new { projectId = scope.ProjectId!.Value, suspended, newBaselineId = baseline.Id.Value, planVersion = nextVersion }),
                     scope.CorrelationId),
                 ct);
             await _uow.SaveChangesAsync(ct);
@@ -1252,6 +1280,7 @@ public sealed class CoordinationService :
             changeSet.SeenOnGitHub(pushed.RecordedAt);
 
         await _repository.AddChangeSetAsync(changeSet, ct);
+        await RecordStepAsync(scope, "change_set.recorded", "ChangeSet", changeSet.Id.Value, package.Objective, $"Commit {ShortSha(changeSet)}", ct);
         await _uow.SaveChangesAsync(ct);
         return changeSet.Id.Value;
     }
@@ -1390,6 +1419,7 @@ public sealed class CoordinationService :
 
         var predecessors = await RequirePackageDependenciesAsync(scope, campaign, baseline, draft.DependsOn, ct);
 
+        await RequireAllowedTextAsync(draft.Objective, ct);
         var package = WorkPackage.Create(
             scope.TenantId,
             scope.ProjectId!,
@@ -1406,6 +1436,7 @@ public sealed class CoordinationService :
         await _repository.AddWorkPackageAsync(package, ct);
         await _repository.AddWorkPackageDependenciesAsync(
             predecessors.Select(predecessor => WorkPackageDependency.Link(package, predecessor)).ToList(), ct);
+        await RecordStepAsync(scope, "work.package.created", "WorkPackage", package.Id.Value, package.Objective, null, ct);
         await _uow.SaveChangesAsync(ct);
         return package.Id.Value;
     }
@@ -1517,6 +1548,8 @@ public sealed class CoordinationService :
             idempotencyKey);
 
         await _repository.AddQueueItemAsync(item, ct);
+        await RecordStepAsync(scope, "integration.requested", "IntegrationQueueItem", item.Id.Value,
+            await NameOfWorkAsync(scope, changeSet, ct), $"Commit {ShortSha(changeSet)}", ct);
         await _uow.SaveChangesAsync(ct);
         return item.Id.Value;
     }
@@ -1556,19 +1589,40 @@ public sealed class CoordinationService :
         return item;
     }
 
-    /// <summary>Notes on an integration pass the same content policy as every other text that comes in: no secrets, no source code.</summary>
+    /// <summary>
+    /// Rule 14 of docs/control-plane-rules.md: every step that changes something keeps who did it, what it was about and why.
+    /// The record is saved together with the step, so that neither exists without the other.
+    /// </summary>
+    private Task RecordStepAsync(AuthorizedScope scope, string action, string resourceType, Guid resourceId, string? subject, string? reason, CancellationToken ct) =>
+        _audit.AddAsync(AuditRecord.Record(scope.TenantId, scope.ActorId, action, resourceType, resourceId.ToString(),
+            JsonSerializer.Serialize(new { projectId = scope.ProjectId!.Value, subject, reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim() }),
+            scope.CorrelationId), ct);
+
+    private async Task<string?> NameOfWorkAsync(AuthorizedScope scope, ChangeSet changeSet, CancellationToken ct) =>
+        (await _repository.GetWorkPackageByIdAsync(scope.TenantId, changeSet.WorkPackageId, ct))?.Objective;
+
+    private static string ShortSha(ChangeSet changeSet) => changeSet.CommitSha.Length > 7 ? changeSet.CommitSha[..7] : changeSet.CommitSha;
+
+    /// <summary>What people and agents write passes the same content policy as every other text that comes in: no secrets, no source code.</summary>
     private async Task RequireAllowedTextAsync(string text, CancellationToken ct)
     {
         var inspection = await _inspector.InspectAsync(string.Empty, "text/plain", System.Text.Encoding.UTF8.GetBytes(text), ct);
         if (inspection.Verdict != ContentVerdict.Allow)
-            throw new ArgumentException($"The content policy does not allow this note. {string.Join(" ", inspection.Reasons)}");
+            throw new ArgumentException($"The content policy does not allow this text. {string.Join(" ", inspection.Reasons)}");
     }
 
     /// <summary>The item keeps only the note of its last step. The audit log keeps every one, with who recorded it.</summary>
     private async Task<Decision> SaveIntegrationStepAsync(AuthorizedScope scope, IntegrationQueueItem item, string action, CancellationToken ct)
     {
+        var changeSet = await _repository.GetChangeSetByIdAsync(scope.TenantId, item.ChangeSetId, ct);
         await _audit.AddAsync(AuditRecord.Record(scope.TenantId, scope.ActorId, action, "IntegrationQueueItem", item.Id.Value.ToString(),
-            JsonSerializer.Serialize(new { projectId = scope.ProjectId!.Value, status = item.Status.ToString(), outcome = item.Outcome })), ct);
+            JsonSerializer.Serialize(new
+            {
+                projectId = scope.ProjectId!.Value,
+                subject = changeSet is null ? null : await NameOfWorkAsync(scope, changeSet, ct),
+                status = item.Status.ToString(),
+                outcome = item.Outcome,
+            })), ct);
         await _uow.SaveChangesAsync(ct);
         return new Decision(item.Status.ToString(), item.Outcome!, "1.0");
     }
@@ -1611,13 +1665,16 @@ public sealed class CoordinationService :
 
     public async Task DeactivateAsync(AuthorizedScope scope, Guid killSwitchId, CancellationToken ct = default)
     {
-        // For MVP, we'll just implement a simple toggle if we had a GetById for kill switches
-        // For now, let's just complete the implementation
+        var killSwitch = await _repository.GetKillSwitchAsync(scope.TenantId, killSwitchId, ct);
+        if (killSwitch is null || killSwitch.ProjectId != scope.ProjectId)
+            throw new NotFoundException("Nothing is stopped under this id in this project.");
+        killSwitch.Deactivate();
+        await _uow.SaveChangesAsync(ct);
     }
 
     public async Task<bool> IsKilledAsync(AuthorizedScope scope, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default)
     {
-        return await _repository.IsTargetKilledAsync(scope.TenantId, type, targetId, ct);
+        return await _repository.IsTargetKilledAsync(scope.TenantId, scope.ProjectId, type, targetId, ct);
     }
 
     // --- IWorkStatusReader ---
@@ -1740,6 +1797,7 @@ public sealed class CoordinationService :
                 {
                     projectId = scope.ProjectId!.Value,
                     workPackageId = package.Id.Value,
+                    subject = package.Objective,
                     kind = workthrough.Kind.ToString(),
                     outcome = workthrough.Outcome,
                     blockedReason = workthrough.BlockedReason,
@@ -1878,7 +1936,7 @@ public sealed class CoordinationService :
             return "its campaign is suspended, usually because a newer plan version was locked. Check the plan change before continuing.";
         if (campaign.Status is CampaignStatus.Completed or CampaignStatus.Failed)
             return $"its campaign is {campaign.Status}.";
-        if (await _repository.IsTargetKilledAsync(scope.TenantId, KillSwitchTargetType.Campaign, campaign.Id.Value, ct))
+        if (await _repository.IsTargetKilledAsync(scope.TenantId, campaign.ProjectId, KillSwitchTargetType.Campaign, campaign.Id.Value, ct))
             return "its campaign has been stopped by a kill switch.";
 
         var unresolved = await _semanticConflicts.ListUnresolvedByProjectAsync(

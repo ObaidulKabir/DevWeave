@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
-import type { AgentGrant, AgentPrincipal } from '../lib/types';
+import { isDecided } from '../lib/sourceControl';
+import { loadStoppedWork } from '../lib/stoppedWork';
+import type { AgentGrant, AgentPrincipal, Campaign, CodebaseTarget, IntegrationQueueItem, WorkPackageStatus } from '../lib/types';
 import { usePendingPlanImports } from '../lib/usePendingPlanImports';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { Panel } from './Panel';
@@ -114,6 +116,50 @@ function usePendingProposalCount(kind: 'work-proposals' | 'relation-proposals'):
   return pending;
 }
 
+const OPEN_WORK = new Set(['Proposed', 'Available', 'Leased', 'Submitted']);
+const NOTHING_WAITS = { integrations: 0, stopped: 0, blocked: 0, repositories: 0 };
+
+/** What agents run into while they build: work to integrate, work a new plan stopped, work they are stuck on, and repositories they added. */
+function useWaitingWhileBuilding() {
+  const { tenantId, project, live, campaigns } = useWorkspace();
+  const [waiting, setWaiting] = useState(NOTHING_WAITS);
+  const projectId = project?.id;
+
+  useEffect(() => {
+    if (!live || !tenantId || !projectId) {
+      setWaiting(NOTHING_WAITS);
+      return;
+    }
+    let cancelled = false;
+    const base = `/tenants/${tenantId}/projects/${projectId}`;
+    const list = <T,>(path: string) => apiFetch<T[]>(`${base}${path}`).then((rows) => (Array.isArray(rows) ? rows : [])).catch(() => [] as T[]);
+    const load = async () => {
+      const running = (campaigns ?? []).filter((campaign: Campaign) => campaign.status === 'Active');
+      const [queue, targets, stopped, packages] = await Promise.all([
+        list<IntegrationQueueItem>('/coordination/integration-queue'),
+        list<CodebaseTarget>('/coordination/codebase-targets'),
+        loadStoppedWork(base).catch(() => null),
+        Promise.all(running.map((campaign) => list<WorkPackageStatus>(`/coordination/campaigns/${campaign.id}/packages`))),
+      ]);
+      if (cancelled) return;
+      setWaiting({
+        integrations: queue.filter((item) => !isDecided(item.status)).length,
+        stopped: (stopped?.packages ?? []).filter((entry) => entry.decision === null).length,
+        blocked: packages.flat().filter((work) => OPEN_WORK.has(work.status) && work.latestWorkthrough?.kind === 'Blocked').length,
+        repositories: targets.filter((target) => target.state === 'Proposed').length,
+      });
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [live, tenantId, projectId, campaigns]);
+
+  return waiting;
+}
+
 type ReviewItem = {
   key: string;
   count: number;
@@ -128,18 +174,21 @@ type ReviewItem = {
  * other proposed knowledge, and agent grants. Each row links to the page where it is decided.
  */
 export function AwaitingReviewPanel() {
-  const { knowledge, workItems, evidence, live, project } = useWorkspace();
+  const { knowledge, workItems, evidence, live, project, outline } = useWorkspace();
   const planProposals = usePendingPlanImports();
   const expansions = usePendingExpansionCount();
   const proposedWork = usePendingProposalCount('work-proposals');
   const proposedRelations = usePendingProposalCount('relation-proposals');
   const grants = usePendingGrantCount();
+  const building = useWaitingWhileBuilding();
 
   const { specDecisions, proposedKnowledge } = useMemo(() => {
-    const proposed = knowledge.filter((item) => item.state === 'Proposed');
+    // The draft of an expansion is decided together with it, so it is not counted a second time.
+    const expanding = new Set((outline?.proposals ?? []).filter((proposal) => proposal.status === 'Proposed').map((proposal) => proposal.key));
+    const proposed = knowledge.filter((item) => item.state === 'Proposed' && !expanding.has(item.key));
     const spec = proposed.filter((item) => item.typeId === 'spec.decision').length;
     return { specDecisions: spec, proposedKnowledge: proposed.length - spec };
-  }, [knowledge]);
+  }, [knowledge, outline]);
 
   // An agent reports work as done, but only a person verifies and approves it.
   const workToVerify = useMemo(
@@ -164,6 +213,38 @@ export function AwaitingReviewPanel() {
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
   const items: ReviewItem[] = [
+    {
+      key: 'stopped-work',
+      count: building.stopped,
+      label: (n) => `${plural(n, 'piece of work', 'pieces of work')} stopped by the newest plan`,
+      hint: 'Agents cannot go on with it until you say what happens to it.',
+      to: '/plan-versions',
+      action: 'Decide',
+    },
+    {
+      key: 'blocked-work',
+      count: building.blocked,
+      label: (n) => `${plural(n, 'piece of work', 'pieces of work')} an agent is stuck on`,
+      hint: 'The agent wrote what is missing. Usually the design has to say it.',
+      to: '/source-control#work',
+      action: 'See why',
+    },
+    {
+      key: 'integrations',
+      count: building.integrations,
+      label: (n) => `${plural(n, 'request', 'requests')} to integrate work`,
+      hint: 'Review, test and merge it on GitHub, then record that here.',
+      to: '/source-control#integration',
+      action: 'Open requests',
+    },
+    {
+      key: 'repositories',
+      count: building.repositories,
+      label: (n) => `${plural(n, 'repository', 'repositories')} added by agents`,
+      hint: 'No campaign starts from it until you accept it.',
+      to: '/source-control#repositories',
+      action: 'Review repositories',
+    },
     {
       key: 'plan-proposals',
       count: planProposals,
@@ -253,11 +334,11 @@ export function AwaitingReviewPanel() {
 
   return (
     <Panel
-      title="Awaiting your review"
+      title={project?.mayManage === false ? 'Waiting for an Owner or Admin' : 'Awaiting your review'}
       subtitle={
         total > 0
           ? `${plural(total, 'decision', 'decisions')} waiting${project ? ` on ${project.name}` : ''}.`
-          : 'Everything agents proposed has been decided.'
+          : 'No decision is waiting.'
       }
     >
       {waiting.length === 0 ? (

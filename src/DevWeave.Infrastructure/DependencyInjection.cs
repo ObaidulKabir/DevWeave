@@ -64,6 +64,7 @@ public static class DependencyInjection
         services.AddScoped<IRelationshipRepository, RelationshipRepository>();
         services.AddScoped<IActivityRepository, ActivityRepository>();
         services.AddScoped<IAuditRepository, AuditRepository>();
+        services.AddScoped<IProjectHistoryRepository, ProjectHistoryRepository>();
         services.AddScoped<IArtifactRepository, ArtifactRepository>();
         services.AddScoped<ICoordinationRepository, CoordinationRepository>();
         services.AddScoped<IWorkPackageImpactSource>(sp => sp.GetRequiredService<ICoordinationRepository>());

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { EmptyState, Panel } from '../components/Panel';
+import { HistoryList } from '../components/HistoryList';
+import { Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { MetaLine } from '../components/MetaLine';
 import { apiFetch } from '../lib/api';
@@ -32,10 +33,12 @@ export function ActivityPage() {
   const provenanceFor = (id: string) => provenance.find((row) => row.activityId === id);
 
   return (
-    <Panel title="Activity timeline" subtitle="Append-only provenance. Inputs and outputs are pinned to exact revisions. Agent executions include model configuration when it was recorded.">
-      {activities.length === 0 ? (
-        <EmptyState label="No activities recorded for this project." />
-      ) : (
+    <div className="space-y-6">
+    <Panel title="What happened" subtitle="Who did what in this project, newest first. Records are added and never changed.">
+      <HistoryList limit={200} />
+    </Panel>
+    {activities.length === 0 ? null : (
+      <Panel title="Recorded executions" subtitle="What agents and people recorded about how something was made: the exact revisions it used and produced, and the model when one was used.">
         <ol className="divide-y divide-[var(--line)]">
           {activities.map((activity) => {
             const detail = provenanceFor(activity.id);
@@ -70,7 +73,8 @@ export function ActivityPage() {
             );
           })}
         </ol>
-      )}
-    </Panel>
+      </Panel>
+    )}
+    </div>
   );
 }

@@ -3,6 +3,7 @@ using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Application.Lifecycle;
 using DevWeave.Application.ProjectGraph;
 using DevWeave.Application.Projects;
+using DevWeave.Application.Security;
 using DevWeave.Application.SourceControl;
 using DevWeave.Api.Security;
 using DevWeave.Contracts.Lifecycle.V1;
@@ -36,6 +37,8 @@ public static class ProjectEndpoints
         group.MapDelete("/projects/{projectId:guid}", DeleteProjectAsync);
         group.MapPost("/projects/{projectId:guid}/references", AddProjectReferenceAsync);
         group.MapGet("/projects/{projectId:guid}/references", ListProjectReferencesAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
+        group.MapGet("/projects/{projectId:guid}/history", ListHistoryAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapPost("/projects/{projectId:guid}/members", GrantProjectMembershipAsync);
         group.MapPost("/projects/{projectId:guid}/members/{membershipId:guid}/revoke", RevokeProjectMembershipAsync);
@@ -84,6 +87,8 @@ public static class ProjectEndpoints
         Guid tenantId,
         HttpContext http,
         ListProjectsForTenant useCase,
+        IMembershipRepository tenantMemberships,
+        IProjectMembershipRepository projectMemberships,
         CancellationToken ct)
     {
         if (http.Request.Headers.Authorization.Count == 0)
@@ -103,8 +108,20 @@ public static class ProjectEndpoints
             platformAdmin,
             ct);
 
-        return Results.Ok(projects.Select(Map).ToList());
+        // Studio shows the decisions of an Owner or Admin only to somebody who may make them. The server checks it again anyway.
+        var reader = AuthenticatedPrincipal.GetId(http);
+        var administersAll = await TenantProjectAccess.IsTenantAdministratorAsync(tenantMemberships, new TenantId(tenantId), reader, ct);
+        var administered = administersAll
+            ? []
+            : (await projectMemberships.ListByPrincipalAsync(new TenantId(tenantId), reader, ct))
+                .Where(membership => membership.Status == ProjectMembershipStatus.Active && membership.Role is ProjectRole.Owner or ProjectRole.Admin)
+                .Select(membership => membership.ProjectId).ToHashSet();
+        return Results.Ok(projects.Select(project => Map(project) with { MayManage = administersAll || administered.Contains(project.Id) }).ToList());
     }
+
+    private static async Task<IResult> ListHistoryAsync(
+        Guid tenantId, Guid projectId, ProjectHistory history, HttpContext http, CancellationToken ct, int limit = 50) =>
+        Results.Ok(await history.ListAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), limit, ct));
 
     private static async Task<IResult> GetProjectAsync(
         Guid tenantId, Guid projectId, HttpContext http, GetProject useCase, CancellationToken ct)

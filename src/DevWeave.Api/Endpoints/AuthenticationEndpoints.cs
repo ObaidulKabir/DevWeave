@@ -27,6 +27,7 @@ public static class AuthenticationEndpoints
             .AllowAnonymous();
 
         endpoints.MapGet("/auth/whoami", WhoAmIAsync).RequireAuthorization();
+        endpoints.MapGet("/tenants/{tenantId:guid}/me", DescribeMeAsync).RequireAuthorization(ApiAuthorizationPolicies.Human);
 
         return endpoints;
     }
@@ -105,4 +106,12 @@ public static class AuthenticationEndpoints
             principalType = user.FindFirst(AuthClaims.PrincipalType)?.Value,
         });
     }
+
+    /// <summary>What the caller is in this workspace. Studio leaves out what only an Owner or Admin can open; the server checks it anyway.</summary>
+    private static async Task<IResult> DescribeMeAsync(Guid tenantId, HttpContext http, IMembershipRepository memberships, CancellationToken ct) =>
+        Results.Ok(new
+        {
+            workspaceRole = (await memberships.ListByPrincipalAsync(new TenantId(tenantId), AuthenticatedPrincipal.GetId(http), ct))
+                .FirstOrDefault(membership => membership.Status == MembershipStatus.Active)?.Role.ToString(),
+        });
 }

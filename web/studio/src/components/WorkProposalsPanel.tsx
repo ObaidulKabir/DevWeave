@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { useTemplates } from '../lib/catalogue';
 import { useWorkspace } from '../workspace/WorkspaceContext';
+import { Deciders } from './Deciders';
 import { KnowledgeKindMark } from './KnowledgeKindMark';
 
 export interface WorkProposal {
@@ -112,22 +113,24 @@ export function WorkProposalsPanel() {
                   placeholder="Why you create or reject it"
                 />
               </label>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button
-                  className="rounded-lg border border-teal-700 px-3 py-2 text-xs font-semibold text-teal-800 disabled:opacity-50"
-                  disabled={blocked}
-                  onClick={() => decide(proposal, true)}
-                >
-                  Create work item
-                </button>
-                <button
-                  className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold disabled:opacity-50"
-                  disabled={!live || busy}
-                  onClick={() => decide(proposal, false)}
-                >
-                  Reject
-                </button>
-              </div>
+              <Deciders>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    className="rounded-lg border border-teal-700 px-3 py-2 text-xs font-semibold text-teal-800 disabled:opacity-50"
+                    disabled={blocked}
+                    onClick={() => decide(proposal, true)}
+                  >
+                    Create work item
+                  </button>
+                  <button
+                    className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold disabled:opacity-50"
+                    disabled={!live || busy}
+                    onClick={() => decide(proposal, false)}
+                  >
+                    Reject
+                  </button>
+                </div>
+              </Deciders>
               {stale ? (
                 <p className="mt-2 text-xs text-amber-800">
                   The requirement was revised after this work was proposed, so it can only be rejected. The agent can propose it again.

@@ -169,7 +169,7 @@ public sealed class SupportAccessIntegrationTests
 
         // Pilot Studio login sends platformAdmin: true for every principal. A client still sees only their project.
         using var clientClient = TokenClient(factory, alpha.TenantId, client, platformAdmin: true);
-        Assert.Equal(HttpStatusCode.NotFound, (await clientClient.GetAsync($"/tenants/{alpha.TenantId}/projects")).StatusCode);
+        Assert.Equal([shop], (await ListProjectsAsync(clientClient, alpha.TenantId)).Select(project => project.Id));
         Assert.Equal(HttpStatusCode.OK, (await clientClient.GetAsync($"/tenants/{alpha.TenantId}/projects/{shop}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await clientClient.GetAsync($"/tenants/{alpha.TenantId}/projects/{billing}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await clientClient.GetAsync($"/tenants/{beta.TenantId}/projects")).StatusCode);

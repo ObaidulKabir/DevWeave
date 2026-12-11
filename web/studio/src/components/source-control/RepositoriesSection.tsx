@@ -1,3 +1,4 @@
+import { Deciders } from '../Deciders';
 import { FormEvent, useState } from 'react';
 import { apiFetch } from '../../lib/api';
 import { formatWhen } from '../../lib/format';
@@ -67,10 +68,12 @@ export function RepositoriesSection({ pointers, campaigns, references, integrati
                             <p className="break-words">{where(pointer)}</p>
                             <p className="mt-0.5 text-xs">{nameOf(pointer.addedByAgent)} added this {formatWhen(pointer.createdAt)}. No campaign can start from it until an Owner or Admin accepts it.</p>
                           </div>
-                          <div className="flex flex-wrap gap-2">
-                            <button type="button" className="btn btn-primary" disabled={!live || busy} onClick={() => void change(pointer.id, 'accept')}>Accept</button>
-                            <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'retire')}>Decline</button>
-                          </div>
+                          <Deciders instead={null}>
+                            <div className="flex flex-wrap gap-2">
+                              <button type="button" className="btn btn-primary" disabled={!live || busy} onClick={() => void change(pointer.id, 'accept')}>Accept</button>
+                              <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'retire')}>Decline</button>
+                            </div>
+                          </Deciders>
                           {refused(pointer.id)}
                         </li>
                       ))}
@@ -87,15 +90,17 @@ export function RepositoriesSection({ pointers, campaigns, references, integrati
                           <p className="mt-0.5 text-xs text-[var(--muted)]">Added {formatWhen(pointer.createdAt)}{pointer.addedByAgent ? ` by ${nameOf(pointer.addedByAgent)}` : ''}{usedBy(pointer.id)}</p>
                           {pointer.needsLook ? <p className="mt-0.5 text-xs font-semibold text-amber-800">An agent added this. Is it the right one?</p> : null}
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                          {pointer.needsLook ? (
-                            <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'accept')}>It is right</button>
-                          ) : null}
-                          {pointer.isPrimary ? null : (
-                            <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'primary')}>Make primary</button>
-                          )}
-                          <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'retire')}>Retire</button>
-                        </div>
+                        <Deciders instead={null}>
+                          <div className="flex flex-wrap gap-2">
+                            {pointer.needsLook ? (
+                              <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'accept')}>It is right</button>
+                            ) : null}
+                            {pointer.isPrimary ? null : (
+                              <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'primary')}>Make primary</button>
+                            )}
+                            <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'retire')}>Retire</button>
+                          </div>
+                        </Deciders>
                         {refused(pointer.id)}
                       </li>
                     ))}
@@ -108,7 +113,9 @@ export function RepositoriesSection({ pointers, campaigns, references, integrati
                         {group.retired.map((pointer) => (
                           <li key={pointer.id} className="flex flex-wrap items-center justify-between gap-2 px-4">
                             <span className="min-w-0 break-words">{where(pointer)}, retired {formatWhen(pointer.retiredAt)}{usedBy(pointer.id)}</span>
-                            <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'restore')}>Bring back</button>
+                            <Deciders instead={null}>
+                              <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => void change(pointer.id, 'restore')}>Bring back</button>
+                            </Deciders>
                             {refused(pointer.id)}
                           </li>
                         ))}

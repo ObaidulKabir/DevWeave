@@ -6,8 +6,10 @@ using System.Text.Json.Serialization;
 using DevWeave.Api.Security;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
+using DevWeave.Application.Projects;
 using DevWeave.Contracts.Agents.V1;
 using DevWeave.Contracts.Planned.V1;
+using DevWeave.Contracts.Projects.V1;
 using DevWeave.Domain.Agents;
 using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
@@ -214,6 +216,181 @@ public sealed class ControlPlaneRuleTests : IClassFixture<IdentityTestFactory>, 
     }
 
     [Fact]
+    public async Task Rule03_Only_an_Owner_or_Admin_starts_and_stops_campaigns_stops_agents_and_decides_integrations()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var member = Person(seed, seed.Member);
+        var baseline = await LockAsync(seed, 1, Guid.NewGuid());
+        var running = await StartAsync(owner, seed, baseline);
+        var request = Guid.NewGuid();
+
+        foreach (var refused in new[]
+                 {
+                     await CreateCampaignAsync(member, seed, baseline),
+                     await MoveAsync(member, seed, running, "Suspended"),
+                     await StopAsync(member, seed, "It loops."),
+                     await member.PostAsync($"{seed.Coordination}/stops/{request}/lift", null),
+                     await member.PostAsJsonAsync($"{seed.Coordination}/integration-queue/{request}/decide", new { expectedFence = 0 }),
+                     await member.PostAsJsonAsync($"{seed.Coordination}/integration-queue/{request}/stage", new { stage = "Reviewed", note = "Read it." }),
+                 })
+            Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+
+        Assert.Equal(CampaignStatus.Active, await StatusAsync(running));
+        Assert.Equal("[]", await member.GetStringAsync($"{seed.Coordination}/stops"));
+    }
+
+    [Fact]
+    public async Task Rule11_A_stopped_agent_is_refused_on_every_route_and_what_it_held_is_free_for_others()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var agent = Agent(seed, seed.Agent);
+        using var other = Agent(seed, seed.OtherAgent);
+        var work = await ReadyWorkAsync(owner, seed);
+        await LeaseAsync(agent, seed, work);
+        var item = WorkItem.Create(seed.Tenant.Id, seed.Project.Id, "W-1", "Build the cart", "Done when a cake is in it.", null, null, null, WorkPriority.Normal, seed.Owner.Id);
+        var started = item.Report(ReportedExecutionState.InProgress, seed.Agent.Id, "On it.", item.Version);
+        await InDatabaseAsync(async db =>
+        {
+            db.Add(item);
+            db.AddRange(started);
+            await db.SaveChangesAsync();
+        });
+
+        foreach (var reason in new[] { " ", "password=hunter2", new string('x', 501) })
+            Assert.Equal(HttpStatusCode.BadRequest, (await StopAsync(owner, seed, reason)).StatusCode);
+        using var stopped = await StopAsync(owner, seed, "It loops.");
+        Assert.Equal(HttpStatusCode.OK, stopped.StatusCode);
+        var stop = (await stopped.Content.ReadFromJsonAsync<AgentStopView>(Json))!;
+        Assert.Equal((seed.Agent.Id.Value, "It loops.", seed.Owner.Id.Value), (stop.AgentId, stop.Reason, stop.StoppedBy));
+        // Stopping it twice is still one stop.
+        Assert.Equal(stop.Id, (await (await StopAsync(owner, seed, "Again.")).Content.ReadFromJsonAsync<AgentStopView>(Json))!.Id);
+
+        using (var overRest = await RecordAsync(agent, seed, work))
+            Assert.Equal(HttpStatusCode.Forbidden, overRest.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await agent.GetAsync($"{seed.Coordination}/campaigns")).StatusCode);
+        Assert.Contains("stopped this agent", await (await ToolAsync(agent, seed, "get_plan_status")).Content.ReadAsStringAsync());
+
+        // Another agent takes the same part at once, and the work it had started is on the list again.
+        await LeaseAsync(other, seed, work);
+        await InDatabaseAsync(async db => Assert.Equal(ReportedExecutionState.NotStarted, (await db.WorkItems.SingleAsync(row => row.Id == item.Id)).ReportedState));
+
+        using (var lifted = await owner.PostAsync($"{seed.Coordination}/stops/{stop.Id}/lift", null))
+            Assert.Equal(HttpStatusCode.NoContent, lifted.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await agent.GetAsync($"{seed.Coordination}/campaigns")).StatusCode);
+        Assert.DoesNotContain("stopped this agent", await (await ToolAsync(agent, seed, "get_plan_status")).Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Rule15_An_agent_stopped_in_one_project_goes_on_in_another()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var neighbour = Person(seed, seed.Neighbour);
+        using var agent = Agent(seed, seed.Agent);
+        await InDatabaseAsync(async db =>
+        {
+            var grant = AgentGrant.Propose(seed.Tenant.Id, seed.Other.Id, seed.Agent.Id, AgentCapability.ExecuteWorkflow, null, Classification.Internal);
+            grant.Approve(seed.Owner.Id);
+            db.Add(grant);
+            await db.SaveChangesAsync();
+        });
+
+        var stop = (await (await StopAsync(owner, seed, "It loops.")).Content.ReadFromJsonAsync<AgentStopView>(Json))!;
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await agent.GetAsync($"{seed.Coordination}/campaigns")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await agent.GetAsync($"{seed.OtherCoordination}/campaigns")).StatusCode);
+        Assert.Equal("[]", await neighbour.GetStringAsync($"{seed.OtherCoordination}/stops"));
+        Assert.Equal(HttpStatusCode.NotFound, (await neighbour.PostAsync($"{seed.OtherCoordination}/stops/{stop.Id}/lift", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Rule14_The_history_of_a_project_says_who_did_what_and_why()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var member = Person(seed, seed.Member);
+        using var neighbour = Person(seed, seed.Neighbour);
+        using var holder = Agent(seed, seed.Agent);
+        var work = await ReadyWorkAsync(owner, seed);
+        var lease = await LeaseAsync(holder, seed, work);
+        var changeSet = await IdAsync(await RecordAsync(holder, seed, work));
+        await QueueAsync(holder, seed, changeSet);
+        await holder.PostAsJsonAsync($"{seed.Coordination}/leases/{lease.Id}/release", new { expectedFence = lease.Fence }, Json);
+        await StopAsync(owner, seed, "Enough for today.");
+
+        var history = (await member.GetFromJsonAsync<ProjectHistoryEntry[]>($"{seed.Route}/history", Json))!;
+
+        Assert.Equal(
+            ["agent.stopped", "lease.released", "integration.requested", "change_set.recorded", "lease.taken", "agent.connected", "work.package.created", "campaign.started", "campaign.created"],
+            history.Select(entry => entry.Action).Where(action => !action.StartsWith("project.", StringComparison.Ordinal) && !action.StartsWith("source_control.", StringComparison.Ordinal)));
+        Assert.Equal([false, true, true, true, true, true, false, false, false], history.Select(entry => entry.ByAgent));
+        var stopped = history[0];
+        Assert.Equal((seed.Owner.Id.Value, seed.Owner.Email, seed.Agent.Email, "Enough for today."), (stopped.ActorId, stopped.Actor, stopped.Subject, stopped.Detail));
+        Assert.Equal(("Build the cart", "Commit 3333333"), (history.Single(entry => entry.Action == "change_set.recorded").Subject, history.Single(entry => entry.Action == "change_set.recorded").Detail));
+        Assert.Equal(2, (await member.GetFromJsonAsync<ProjectHistoryEntry[]>($"{seed.Route}/history?limit=2", Json))!.Length);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await neighbour.GetAsync($"{seed.Route}/history")).StatusCode);
+        Assert.Equal("[]", await neighbour.GetStringAsync($"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Other.Id.Value}/history"));
+    }
+
+    [Fact]
+    public async Task Rule14_The_history_leaves_out_items_the_reader_may_not_see()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var member = Person(seed, seed.Member);
+        var open = await KnowledgeAsync(seed, "K-1", "Sell cakes", Classification.Internal);
+        var secret = await KnowledgeAsync(seed, "K-2", "Buy the shop next door", Classification.Restricted);
+        foreach (var (item, revision) in new[] { open, secret })
+            using (var approved = await owner.PostAsJsonAsync($"/tenants/{seed.Tenant.Id.Value}/knowledge/{item}/approve", new { revisionId = revision, comment = "Agreed." }, Json))
+                Assert.True(approved.IsSuccessStatusCode, await approved.Content.ReadAsStringAsync());
+
+        Assert.Equal(["K-2 Buy the shop next door", "K-1 Sell cakes"], (await owner.GetFromJsonAsync<ProjectHistoryEntry[]>($"{seed.Route}/history", Json))!.Select(entry => entry.Subject));
+        Assert.Equal(["K-1 Sell cakes"], (await member.GetFromJsonAsync<ProjectHistoryEntry[]>($"{seed.Route}/history", Json))!.Select(entry => entry.Subject));
+    }
+
+    [Fact]
+    public async Task Rule14_Keys_and_permissions_keep_who_gave_and_took_them()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        var (key, client) = await SignInAsync(owner, seed);
+        client.Dispose();
+        var agent = $"/tenants/{seed.Tenant.Id.Value}/agents/{seed.Agent.Id.Value}";
+        using (var revoked = await owner.PostAsJsonAsync($"{agent}/credentials/{key}/revoke", new { actor = seed.Owner.Id.Value }))
+            Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+        using (var proposed = await owner.PostAsJsonAsync($"/tenants/{seed.Tenant.Id.Value}/agent-grants", new { agentId = seed.Agent.Id.Value, projectId = seed.Project.Id.Value, capability = "ReadKnowledge", classificationCeiling = "Internal" }, Json))
+            Assert.Equal(HttpStatusCode.Created, proposed.StatusCode);
+
+        await InDatabaseAsync(async db =>
+        {
+            var rows = await db.AuditLogs.Where(row => row.TenantId == seed.Tenant.Id).OrderBy(row => row.OccurredAt).ToListAsync();
+            Assert.Equal(["agent.key.issued", "agent.key.revoked", "agent.permission.proposed"], rows.Select(row => row.Action));
+            Assert.All(rows, row => Assert.Equal(seed.Owner.Id, row.ActorId));
+        });
+    }
+
+    [Fact]
+    public async Task Members_find_their_own_projects_and_see_whether_they_may_manage_them()
+    {
+        var seed = await SeedAsync();
+        async Task<(string Name, bool? MayManage)[]> ProjectsOfAsync(Principal person)
+        {
+            using var client = Person(seed, person);
+            return (await client.GetFromJsonAsync<ProjectResponse[]>($"/tenants/{seed.Tenant.Id.Value}/projects", Json))!.Select(project => (project.Name, project.MayManage)).OrderBy(project => project.Name).ToArray();
+        }
+
+        Assert.Equal([("Bakery", true), ("Shop", true)], await ProjectsOfAsync(seed.Owner));
+        Assert.Equal([("Shop", false)], await ProjectsOfAsync(seed.Member));
+        Assert.Equal([("Bakery", true)], await ProjectsOfAsync(seed.Neighbour));
+
+        using var member = Person(seed, seed.Member);
+        Assert.Equal("Member", (await member.GetFromJsonAsync<JsonElement>($"/tenants/{seed.Tenant.Id.Value}/me")).GetProperty("workspaceRole").GetString());
+    }
+
+    [Fact]
     public async Task Rule15_A_campaign_is_started_and_stopped_only_through_its_own_project()
     {
         var seed = await SeedAsync();
@@ -230,6 +407,24 @@ public sealed class ControlPlaneRuleTests : IClassFixture<IdentityTestFactory>, 
     }
 
     private sealed record Work(Guid Package, Guid Repository);
+
+    private static Task<HttpResponseMessage> StopAsync(HttpClient client, Seed seed, string reason) =>
+        client.PostAsJsonAsync($"{seed.Coordination}/stops", new AgentStopRequest(seed.Agent.Id.Value, reason), Json);
+
+    private static Task<HttpResponseMessage> ToolAsync(HttpClient agent, Seed seed, string name) =>
+        agent.PostAsJsonAsync($"{seed.Route}/mcp/rpc", new JsonRpcRequest("2.0", 1, McpMethods.CallTool, new { name, arguments = new { } }));
+
+    private async Task<(Guid Item, Guid Revision)> KnowledgeAsync(Seed seed, string key, string title, Classification classification)
+    {
+        var item = KnowledgeItem.Create(seed.Tenant.Id, seed.Project.Id, key, title, classification, RepresentationKind.Text, "doc.note", "1.0", seed.Agent.Id);
+        var revision = item.AddRevision("1.0", "{\"summary\":\"Plan\"}", seed.Agent.Id, "First", null, null, 0);
+        await InDatabaseAsync(async db =>
+        {
+            db.AddRange(item, revision);
+            await db.SaveChangesAsync();
+        });
+        return (item.Id.Value, revision.Id.Value);
+    }
 
     private async Task<Work> ReadyWorkAsync(HttpClient owner, Seed seed)
     {
@@ -344,6 +539,7 @@ public sealed class ControlPlaneRuleTests : IClassFixture<IdentityTestFactory>, 
         }
         var owner = Create("owner", PrincipalType.Human);
         var neighbour = Create("neighbour", PrincipalType.Human);
+        var member = Create("member", PrincipalType.Human);
         var agent = Create("agent", PrincipalType.AiAgent);
         var otherAgent = Create("other-agent", PrincipalType.AiAgent);
         var profile = LifecycleProfile.Create(tenant.Id, Guid.NewGuid().ToString("N"), "Plan", "1");
@@ -357,8 +553,9 @@ public sealed class ControlPlaneRuleTests : IClassFixture<IdentityTestFactory>, 
         }
         await InDatabaseAsync(async db =>
         {
-            db.AddRange(tenant, owner, neighbour, agent, otherAgent, profile, project, other,
-                InWorkspace(owner, MembershipRole.Owner), InWorkspace(neighbour, MembershipRole.Member),
+            db.AddRange(tenant, owner, neighbour, member, agent, otherAgent, profile, project, other,
+                InWorkspace(owner, MembershipRole.Owner), InWorkspace(neighbour, MembershipRole.Member), InWorkspace(member, MembershipRole.Member),
+                ProjectMembership.Grant(tenant.Id, project.Id, member.Id, ProjectRole.Member),
                 ProjectMembership.Grant(tenant.Id, project.Id, owner.Id, ProjectRole.Owner),
                 ProjectMembership.Grant(tenant.Id, other.Id, neighbour.Id, ProjectRole.Owner),
                 ProjectMembership.Grant(tenant.Id, project.Id, agent.Id, ProjectRole.Member),
@@ -367,10 +564,10 @@ public sealed class ControlPlaneRuleTests : IClassFixture<IdentityTestFactory>, 
                 Allow(agent), Allow(otherAgent));
             await db.SaveChangesAsync();
         });
-        return new Seed(tenant, project, other, owner, neighbour, agent, otherAgent);
+        return new Seed(tenant, project, other, owner, neighbour, member, agent, otherAgent);
     }
 
-    private sealed record Seed(Tenant Tenant, Project Project, Project Other, Principal Owner, Principal Neighbour, Principal Agent, Principal OtherAgent)
+    private sealed record Seed(Tenant Tenant, Project Project, Project Other, Principal Owner, Principal Neighbour, Principal Member, Principal Agent, Principal OtherAgent)
     {
         public string Route => $"/tenants/{Tenant.Id.Value}/projects/{Project.Id.Value}";
         public string Coordination => $"{Route}/coordination";

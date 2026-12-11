@@ -100,6 +100,35 @@ public sealed class AuthorizePlanRebaseDecisionTests
         Assert.Contains(fakes.Outbox.Events, e => e.EventType == "plan.rebase.authorized");
     }
 
+    [Theory]
+    [InlineData(PlanRebaseDecisionKind.Cancel, WorkPackageStatus.Cancelled, LeaseStatus.Revoked)]
+    [InlineData(PlanRebaseDecisionKind.Block, WorkPackageStatus.Proposed, LeaseStatus.Active)]
+    [InlineData(PlanRebaseDecisionKind.Replan, WorkPackageStatus.Proposed, LeaseStatus.Active)]
+    public async Task Dropped_work_is_closed_and_kept_work_stays_open(PlanRebaseDecisionKind kind, WorkPackageStatus expected, LeaseStatus expectedLease)
+    {
+        var fakes = new Fakes();
+        var tenant = Tenant.Create("Rebase Corp");
+        var actor = Principal.Create(tenant.Id, "owner@rebase.test", PrincipalType.Human);
+        var project = Project.Create(tenant.Id, "Shop", "shop", null, LifecycleProfileId.New(), actor.Id);
+        fakes.Memberships.GrantOwner(tenant.Id, project.Id, actor.Id);
+        var campaign = ExecutionCampaign.Create(tenant.Id, project.Id, Guid.NewGuid(), "ship", "Mediated");
+        campaign.Suspend();
+        fakes.Coordination.Campaigns.Add(campaign);
+        var package = WorkPackage.Create(tenant.Id, project.Id, campaign.Id, campaign.BaselineId, "W-1", "ship it", [Guid.NewGuid()]);
+        fakes.Coordination.Packages.Add(package);
+        var lease = TaskLease.Acquire(tenant.Id, project.Id, package.Id, RuntimeId.New(), "src", 1, TimeSpan.FromHours(1));
+        fakes.Coordination.Leases.Add(lease);
+        var report = ImpactAnalysisReport.Create(tenant.Id, project.Id, RequirementChangeSetId.New(), actor.Id, []);
+        fakes.Reports.Items.Add(report);
+
+        var decision = await new AuthorizePlanRebaseDecision(fakes.Reports, fakes.Decisions, fakes.Coordination, fakes.Outbox, fakes.Memberships, fakes.UnitOfWork)
+            .ExecuteAsync(tenant.Id, project.Id, report.Id, package.Id, kind, actor.Id, "We sell no cakes by post.");
+
+        Assert.Equal((expected, expectedLease), (package.Status, lease.Status));
+        Assert.Equal("We sell no cakes by post.", decision.Reason);
+        Assert.Null(decision.ContinuationWorkPackageId);
+    }
+
     [Fact]
     public async Task Authorize_block_leaves_campaign_suspended()
     {
@@ -414,7 +443,9 @@ public sealed class AuthorizePlanRebaseDecisionTests
         public Task<List<IntegrationQueueItem>> ListQueueItemsByPackageAsync(TenantId tenantId, ProjectId projectId, WorkPackageId workPackageId, int limit, CancellationToken ct = default) => Unsupported<List<IntegrationQueueItem>>();
         public Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default) => Unsupported<IntegrationQueueItem?>();
         public Task AddKillSwitchAsync(CoordinationKillSwitch killSwitch, CancellationToken ct = default) => Unsupported();
-        public Task<bool> IsTargetKilledAsync(TenantId tenantId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default) => Unsupported<bool>();
+        public Task<CoordinationKillSwitch?> GetKillSwitchAsync(TenantId tenantId, Guid id, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<List<CoordinationKillSwitch>> ListActiveKillSwitchesAsync(TenantId tenantId, ProjectId projectId, KillSwitchTargetType type, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<bool> IsTargetKilledAsync(TenantId tenantId, ProjectId? projectId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default) => Unsupported<bool>();
         public Task<List<ExecutionCampaign>> ListCampaignsByProjectAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct = default) => Unsupported<List<ExecutionCampaign>>();
         public Task AddCampaignAsync(ExecutionCampaign campaign, CancellationToken ct = default)
         {

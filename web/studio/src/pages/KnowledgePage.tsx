@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ContentEditor } from '../components/ContentEditor';
@@ -7,6 +7,7 @@ import { ContentView } from '../components/ContentView';
 import { AgentBundle } from '../components/AgentBundle';
 import { KnowledgeContext } from '../components/KnowledgeContext';
 import { KnowledgeRelationBoard } from '../components/KnowledgeRelationBoard';
+import { KnowledgeRelations } from './KnowledgeRelations';
 import { KnowledgeKindMark } from '../components/KnowledgeKindMark';
 import { KnowledgeQuestions } from '../components/KnowledgeQuestions';
 import { EmptyState, Panel, Row } from '../components/Panel';
@@ -53,6 +54,7 @@ export function KnowledgePage() {
   const { tenantId, project, live, busy, run, knowledge, setKnowledge, channels } = useWorkspace();
   const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
   const [params, setParams] = useSearchParams();
+  const { hash } = useLocation();
   const [filter, setFilter] = useState<Filter>('review');
   const [tab, setTab] = useState<Tab>('read');
   const [viewedId, setViewedId] = useState<string | null>(null);
@@ -153,12 +155,19 @@ export function KnowledgePage() {
   }
 
   // Open the first item that needs review when nothing is chosen, so a reviewer lands on work rather than an empty pane.
+  // A link to the relations section is a request to read connections, so it does not also open an item.
   useEffect(() => {
-    if (selectedId || knowledge.length === 0) return;
+    if (hash === '#relations' || selectedId || knowledge.length === 0) return;
     const first = knowledge.find((item) => matchesFilter(item, 'review')) ?? knowledge[0];
     select(first.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [knowledge, selectedId]);
+  }, [knowledge, selectedId, hash]);
+
+  // The board above this section grows once the project loads, so scroll again when the items arrive.
+  useEffect(() => {
+    if (hash !== '#relations') return;
+    document.getElementById('relations')?.scrollIntoView({ block: 'start' });
+  }, [hash, project?.id, knowledge.length > 0]);
 
   useEffect(() => {
     apiFetch<SchemaChoice[]>('/schemas/discover')
@@ -503,7 +512,7 @@ export function KnowledgePage() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">Plan · Knowledge &amp; review</p>
-          <h2 className="font-display mt-1 text-2xl font-bold">What the project knows, and what still needs a decision</h2>
+          <h2 className="font-display mt-1 text-2xl font-bold">What the project knows, how it connects, and what still needs a decision</h2>
         </div>
         <form onSubmit={runSearch} className="flex w-full gap-2 sm:w-auto">
           <label className="sr-only" htmlFor="knowledge-search">Search knowledge</label>
@@ -517,7 +526,8 @@ export function KnowledgePage() {
         <p className="mt-2 max-w-3xl leading-relaxed text-[var(--muted)]">
           Each requirement, constraint, decision or success criterion is its own typed item with a stable key. Edits never overwrite:
           they add a numbered revision, and that resets review. Approving means a person accepted that exact revision as the plan; it
-          does not prove the work is done. This space holds planning information, not source code or credentials.
+          does not prove the work is done. Relations connect two of those items. A relation type must be registered and active, and
+          it may only join the item types it allows. This space holds planning information, not source code or credentials.
         </p>
       </details>
 
@@ -529,6 +539,7 @@ export function KnowledgePage() {
           select(id);
         }}
       />
+      <KnowledgeRelations />
 
       {hits.length > 0 ? (
         <Panel title="Search results" subtitle="Only results you are allowed to see.">

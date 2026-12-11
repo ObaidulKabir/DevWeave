@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActivityPage } from '../src/pages/ActivityPage';
 import { KnowledgePage } from '../src/pages/KnowledgePage';
 import { EvidencePage } from '../src/pages/EvidencePage';
-import { RelationsPage } from '../src/pages/RelationsPage';
 import { ReportsPage } from '../src/pages/ReportsPage';
 import { CommercialPage } from '../src/pages/CommercialPage';
 
@@ -113,7 +112,14 @@ describe('foundation surfaces', () => {
           { namespace: 'requirements.functional', version: '1.0' },
         ]);
       }
-      if (url.includes('plan-import') || url.includes('/revisions') || url.includes('/reviews') || url.includes('/history')) {
+      if (
+        url.includes('plan-import')
+        || url.includes('/revisions')
+        || url.includes('/reviews')
+        || url.includes('/history')
+        || url.includes('/relation-types')
+        || url.includes('/schemas/templates')
+      ) {
         return Promise.resolve([]);
       }
       return Promise.resolve([
@@ -182,7 +188,7 @@ describe('foundation surfaces', () => {
   });
 
   it('shows relation endpoint rules', () => {
-    renderPage(<RelationsPage />);
+    renderPage(<KnowledgePage />);
     expect(screen.getAllByText('satisfies').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Checkout decision').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Checkout requirement').length).toBeGreaterThan(0);

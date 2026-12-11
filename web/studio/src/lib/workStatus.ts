@@ -52,11 +52,14 @@ export function whenWords(value: string | null | undefined, now = new Date()): s
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
+  return `${dayWords(date, now)} at ${date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/** "today", "yesterday" or "Dec 10", for what is planned for a day and not for an hour. */
+export function dayWords(date: Date, now = new Date()): string {
   const day = (moment: Date) => new Date(moment.getFullYear(), moment.getMonth(), moment.getDate()).getTime();
   const days = Math.round((day(date) - day(now)) / 86_400_000);
-  const time = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-  const on = days === 0 ? 'today' : days === 1 ? 'tomorrow' : days === -1 ? 'yesterday' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  return `${on} at ${time}`;
+  return days === 0 ? 'today' : days === 1 ? 'tomorrow' : days === -1 ? 'yesterday' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
 /** "20 minutes", "3 hours", "2 days". */
@@ -259,7 +262,7 @@ export function workHistory(transitions: WorkTransition[], nameOf: WorkContext['
 }
 
 /** What was written with a change, without the parts the system adds for agents: tool names and ids. */
-function forPeople(reason: string): string | null {
+export function forPeople(reason: string): string | null {
   const said = reason
     .replace('Claimed through claim_next_ready_work_item.', '')
     .replace(/ ?[(]previous holder [0-9a-f-]{36}[)]/, '')

@@ -51,7 +51,7 @@ export function GettingStarted() {
 
   const hasApp = projects.length > 0;
   const planArrived = knowledge.length > 0 || pendingPlans > 0;
-  // Only approved items can be locked, so a locked plan was reviewed. What agents propose later waits under "Awaiting your review".
+  // Only approved items can be locked, so a locked plan was reviewed. What agents propose later is listed on Today.
   const planReviewed = (lockedVersions ?? 0) > 0 || (knowledge.length > 0 && knowledge.every((item) => item.state !== 'Proposed'));
 
   const steps: Step[] = [

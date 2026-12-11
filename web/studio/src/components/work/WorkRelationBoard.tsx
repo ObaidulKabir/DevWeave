@@ -1,14 +1,19 @@
-import { useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../lib/api';
 import { useTemplates } from '../../lib/catalogue';
 import { KnowledgeKindMark } from '../KnowledgeKindMark';
 import { knowledgeKind } from '../../lib/knowledgeKind';
 import { dependencyOrder } from '../../lib/planMapWork';
+import type { Box } from '../../lib/relationRoutes';
 import type { KnowledgeItem, Milestone, WorkItem } from '../../lib/types';
+import { pinPath, waitPath, type WorkLine } from '../../lib/workLines';
+import type { WorkStatus } from '../../lib/workStatus';
 import { useWorkspace } from '../../workspace/WorkspaceContext';
 import { MilestoneForm, WorkForm } from './WorkPlanForms';
 
 type Mode = 'place' | 'waits' | 'pin';
+
+const DOT: Record<WorkStatus['tone'], string> = { attention: 'bg-amber-500', active: 'bg-sky-500', calm: 'bg-slate-300', good: 'bg-emerald-500' };
 
 const MODES: { id: Mode; label: string; hint: string }[] = [
   {
@@ -29,10 +34,10 @@ const MODES: { id: Mode; label: string; hint: string }[] = [
 ];
 
 /**
- * The relation board for one application: milestone columns hold work items, amber text is a wait,
- * and violet text is a pin to knowledge. The three modes write those relations.
+ * The relation board for one application: milestone columns hold work items, an amber line is a wait,
+ * and a violet line is a pin to knowledge. The three modes write those relations.
  */
-export function WorkRelationBoard({ onOpen }: { onOpen: (id: string) => void }) {
+export function WorkRelationBoard({ onOpen, statusOf }: { onOpen: (id: string) => void; statusOf?: (id: string) => WorkStatus | undefined }) {
   const { tenantId, project, live, busy, run, refresh, workItems, milestones, knowledge, outline } = useWorkspace();
   const templates = useTemplates();
   const [mode, setMode] = useState<Mode>('place');
@@ -40,6 +45,10 @@ export function WorkRelationBoard({ onOpen }: { onOpen: (id: string) => void }) 
   const [note, setNote] = useState<string | null>(null);
   const [creating, setCreating] = useState<'work' | 'milestone' | null>(null);
   const [createMilestoneId, setCreateMilestoneId] = useState('');
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [lines, setLines] = useState<WorkLine[]>([]);
+  const canvas = useRef<HTMLDivElement>(null);
+  const marker = useId();
 
   const pinnable = knowledge.filter(
     (item) => item.currentRevisionId && item.reviewState === 'Reviewed' && outline.nodes.some((node) => node.itemId === item.id),
@@ -57,6 +66,53 @@ export function WorkRelationBoard({ onOpen }: { onOpen: (id: string) => void }) 
       items: dependencyOrder(workItems.filter((item) => !milestones.some((milestone) => milestone.id === item.milestoneId))),
     },
   ];
+
+  /** The card whose lines stand out: the one pointed at, or else the one picked. */
+  const focusId = hoverId ?? pickedWorkId;
+  const keyOf = (id: string) => workItems.find((item) => item.id === id)?.key ?? knowledge.find((item) => item.id === id)?.key ?? 'something';
+
+  useLayoutEffect(() => {
+    const board = canvas.current;
+    if (!board) return;
+    let gone = false;
+    const draw = () => {
+      if (gone) return;
+      const origin = board.getBoundingClientRect();
+      const boxes = (attribute: string) => new Map([...board.querySelectorAll<HTMLElement>(`[${attribute}]`)].map((card): [string, Box] => {
+        const rect = card.getBoundingClientRect();
+        return [card.getAttribute(attribute)!, { left: rect.left - origin.left, right: rect.right - origin.left, top: rect.top - origin.top, bottom: rect.bottom - origin.top }];
+      }));
+      const work = boxes('data-work-id');
+      const pinned = boxes('data-knowledge-id');
+      const waits = workItems.flatMap((item) => (item.dependsOn ?? []).map((from) => ({ from, to: item.id })));
+      const next = [
+        ...waits.flatMap(({ from, to }, index): WorkLine[] => {
+          const [start, end] = [work.get(from), work.get(to)];
+          return start && end ? [{ id: `${from}>${to}`, from, to, kind: 'wait', d: waitPath(start, end, index) }] : [];
+        }),
+        // Every pin at once would be a web over the cards, so only those of one piece of work are drawn.
+        ...outline.links.filter((link) => link.workItemId === focusId).flatMap((link): WorkLine[] => {
+          const [start, end] = [work.get(link.workItemId), pinned.get(link.knowledgeItemId)];
+          return start && end ? [{ id: `${link.workItemId}^${link.knowledgeItemId}`, from: link.workItemId, to: link.knowledgeItemId, kind: 'pin', d: pinPath(start, end) }] : [];
+        }),
+      ];
+      setLines((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+    };
+    draw();
+    const frame = requestAnimationFrame(draw);
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(draw);
+      observer.observe(board);
+      board.querySelectorAll('[data-work-id]').forEach((card) => observer!.observe(card));
+    }
+    void document.fonts?.ready.then(draw);
+    return () => {
+      gone = true;
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [workItems, milestones, knowledge, outline, templates, focusId]);
 
   function chooseMode(next: Mode) {
     setMode(next);
@@ -151,11 +207,11 @@ export function WorkRelationBoard({ onOpen }: { onOpen: (id: string) => void }) 
   const hint = MODES.find((entry) => entry.id === mode)?.hint;
 
   return (
-    <section className="panel rounded-2xl p-5" aria-label="Relation board">
+    <section id="board" className="panel scroll-mt-4 rounded-2xl p-5" aria-label="Relation board">
       <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">Relation board</p>
       <h3 className="font-display mt-1 text-lg font-bold">How the work items fit together</h3>
       <p className="mt-1 max-w-3xl text-sm text-[var(--muted)]">
-        Each column is a milestone and the cards in it are its work items. Amber text is a work item that waits for another. Violet text lists every knowledge item that work item is pinned to.
+        Each column is a milestone and the cards in it are its work items. An amber line runs from the work that must finish first to the work that waits for it. Point at a card, or click it, to see its violet lines to the knowledge it builds.
       </p>
       <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Add to the board">
         <button
@@ -218,6 +274,29 @@ export function WorkRelationBoard({ onOpen }: { onOpen: (id: string) => void }) 
       <p className="mt-2 text-sm text-[var(--muted)]">{hint}</p>
       {note ? <p className="mt-2 text-sm font-semibold text-[var(--ink)]">{note}</p> : null}
 
+      <div ref={canvas} className="relative isolate">
+      {lines.length > 0 ? (
+        // Behind the cards, so that no line hides a word.
+        <svg
+          className="pointer-events-none absolute left-0 top-0 z-[1] h-full w-full overflow-visible"
+          role="img"
+          aria-label={lines.map((line) => (line.kind === 'wait' ? `${keyOf(line.to)} waits for ${keyOf(line.from)}` : `${keyOf(line.from)} builds ${keyOf(line.to)}`)).join('. ')}
+        >
+          <defs>
+            {(['wait', 'pin'] as const).map((kind) => (
+              <marker key={kind} id={`${marker}${kind}`} viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+                <path d="M0 0.6 L8 4 L0 7.4 Z" fill={LINE[kind]} />
+              </marker>
+            ))}
+          </defs>
+          {lines.map((line) => {
+            const near = focusId === line.from || focusId === line.to;
+            return (
+              <path key={line.id} d={line.d} fill="none" stroke={LINE[line.kind]} strokeWidth={near ? 2.5 : 1.75} opacity={!focusId || near ? 1 : 0.25} markerEnd={`url(#${marker}${line.kind})`} />
+            );
+          })}
+        </svg>
+      ) : null}
       <div className="mt-4">
         <h4 className="text-xs font-semibold uppercase tracking-wide text-violet-800">Knowledge you can pin</h4>
         {pinnable.length === 0 ? (
@@ -228,6 +307,7 @@ export function WorkRelationBoard({ onOpen }: { onOpen: (id: string) => void }) 
               const pinnedHere = Boolean(
                 pickedWork && outline.links.some((link) => link.workItemId === pickedWork.id && link.knowledgeItemId === item.id),
               );
+              const lit = outline.links.some((link) => link.workItemId === focusId && link.knowledgeItemId === item.id);
               const kind = knowledgeKind(item.typeId, templates);
               return (
                 <button
@@ -235,7 +315,8 @@ export function WorkRelationBoard({ onOpen }: { onOpen: (id: string) => void }) 
                   type="button"
                   disabled={!live || busy || mode !== 'pin'}
                   aria-pressed={pinnedHere}
-                  className={`rounded-2xl border px-3 py-1.5 text-left text-xs font-semibold ${kind.chip}`}
+                  data-knowledge-id={item.id}
+                  className={`relative z-[2] rounded-2xl border px-3 py-1.5 text-left text-xs font-semibold ${kind.chip} ${lit ? 'ring-2 ring-violet-600' : ''}`}
                   onClick={() => {
                     if (!pickedWork) {
                       setNote('Click a work item first. It can pin more than one knowledge item.');
@@ -261,11 +342,11 @@ export function WorkRelationBoard({ onOpen }: { onOpen: (id: string) => void }) 
       {!live && workItems.length === 0 && milestones.length === 0 ? (
         <p className="mt-4 text-sm text-[var(--muted)]">Sign in to arrange the work items.</p>
       ) : (
-        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="mt-6 grid gap-x-8 gap-y-4 md:grid-cols-2 xl:grid-cols-3">
           {columns.map((column) => (
             <div
               key={column.id || 'outside'}
-              className="min-h-36 rounded-2xl border border-[#e8b07a] bg-[#fff7ed] p-3"
+              className="min-h-36 rounded-2xl border border-[#e8b07a] bg-[#fff7ed] p-3 pr-7"
               onDragOver={(event) => {
                 if (mode === 'place') event.preventDefault();
               }}
@@ -283,7 +364,7 @@ export function WorkRelationBoard({ onOpen }: { onOpen: (id: string) => void }) 
               {mode === 'place' && pickedWork ? (
                 <button
                   type="button"
-                  className="btn btn-ghost mt-2 px-2 py-1 text-xs"
+                  className="btn btn-ghost relative z-[2] mt-2 px-2 py-1 text-xs"
                   disabled={!live || busy}
                   onClick={() => void place(pickedWork, column.id)}
                 >
@@ -299,16 +380,18 @@ export function WorkRelationBoard({ onOpen }: { onOpen: (id: string) => void }) 
                       knowledge={knowledge}
                       templates={templates}
                       links={outline.links}
+                      status={statusOf?.(item.id)}
                       selected={pickedWorkId === item.id}
                       disabled={!live || busy}
                       onClick={() => clickWork(item)}
+                      onPoint={(on) => setHoverId((current) => (on ? item.id : current === item.id ? null : current))}
                     />
                   </li>
                 ))}
               </ul>
               <button
                 type="button"
-                className="btn btn-ghost mt-2 px-2 py-1 text-xs"
+                className="btn btn-ghost relative z-[2] mt-2 px-2 py-1 text-xs"
                 disabled={!live || busy}
                 onClick={() => {
                   setCreateMilestoneId(column.id);
@@ -330,9 +413,12 @@ export function WorkRelationBoard({ onOpen }: { onOpen: (id: string) => void }) 
           </button>
         </div>
       )}
+      </div>
     </section>
   );
 }
+
+const LINE = { wait: '#b45309', pin: '#7c3aed' } as const;
 
 function columnName(milestones: Milestone[], milestoneId: string) {
   if (!milestoneId) return 'no milestone';
@@ -346,18 +432,23 @@ function WorkCard({
   knowledge,
   templates,
   links,
+  status,
   selected,
   disabled,
   onClick,
+  onPoint,
 }: {
   item: WorkItem;
   workItems: WorkItem[];
   knowledge: KnowledgeItem[];
   templates: { typeId: string; name: string; category: string; useFor?: string }[];
   links: { workItemId: string; knowledgeItemId: string }[];
+  status?: WorkStatus;
   selected: boolean;
   disabled: boolean;
   onClick: () => void;
+  /** Somebody points at the card, or no longer does. */
+  onPoint: (on: boolean) => void;
 }) {
   const waits = (item.dependsOn ?? [])
     .map((id) => workItems.find((other) => other.id === id)?.key ?? id.slice(0, 8))
@@ -376,14 +467,22 @@ function WorkCard({
       draggable
       disabled={disabled}
       aria-pressed={selected}
-      className={`w-full rounded-xl border bg-white px-3 py-2 text-left ${selected ? 'border-[#0b5f59] ring-2 ring-[#0b5f59]/30' : 'border-[#c9d4e3]'}`}
+      data-work-id={item.id}
+      className={`relative z-[2] w-full rounded-xl border bg-white px-3 py-2 text-left ${selected ? 'border-[#0b5f59] ring-2 ring-[#0b5f59]/30' : 'border-[#c9d4e3]'}`}
       onDragStart={(event) => event.dataTransfer.setData('text/work-item-id', item.id)}
       onClick={onClick}
+      onMouseEnter={() => onPoint(true)}
+      onMouseLeave={() => onPoint(false)}
+      onFocus={() => onPoint(true)}
+      onBlur={() => onPoint(false)}
     >
       <span className="block font-mono text-[11px] font-semibold text-[#b45309]">{item.key} · work item</span>
       <span className="mt-0.5 block text-sm font-semibold">{item.title}</span>
-      <span className="mt-1 block text-[11px] text-amber-800">{waits ? `waits for ${waits}` : 'nothing blocks it'}</span>
-      <span className="block text-[11px] text-violet-800">{pins ? `pinned to ${pins}` : 'no knowledge pin'}</span>
+      {status ? (
+        <span className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--ink-soft)]"><span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${DOT[status.tone]}`} />{status.short}</span>
+      ) : null}
+      <span className={`mt-1 block text-[11px] ${waits ? 'text-amber-800' : 'text-[var(--muted)]'}`}>{waits ? `waits for ${waits}` : 'nothing blocks it'}</span>
+      <span className={`block text-[11px] ${pins ? 'text-violet-800' : 'text-[var(--muted)]'}`}>{pins ? `pinned to ${pins}` : 'no knowledge pin'}</span>
     </button>
   );
 }

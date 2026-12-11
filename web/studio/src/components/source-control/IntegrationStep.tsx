@@ -55,8 +55,8 @@ function OnGitHub({ item: { status, onGitHub } }: { item: IntegrationQueueItem }
     : <p className="mt-1 text-amber-900">GitHub: {link} was merged, {when}, {status === 'Rejected' ? 'although it was rejected here' : 'before anybody accepted it here'}.</p>;
 }
 
-/** The decision, and for who wants to keep them the steps before it. DevWeave merges nothing itself. */
-export function IntegrationDecision({ item, base, onChanged }: { item: IntegrationQueueItem; base: string; onChanged: () => Promise<void> }) {
+/** The decision, and for who wants to keep them the steps before it, unless it is `brief`. DevWeave merges nothing itself. */
+export function IntegrationDecision({ item, base, onChanged, brief = false }: { item: IntegrationQueueItem; base: string; onChanged: () => Promise<void>; brief?: boolean }) {
   const { live } = useWorkspace();
   const { act, busy, refused } = useActHere();
   const [asking, setAsking] = useState<'accept' | 'reject' | null>(null);
@@ -89,7 +89,7 @@ export function IntegrationDecision({ item, base, onChanged }: { item: Integrati
         <button type="button" className="btn btn-ghost" disabled={!live || busy} onClick={() => setAsking('reject')}>Reject…</button>
       </div>
       {asking === 'reject' ? null : refused('step')}
-      <details className="mt-3">
+      {brief ? null : <details className="mt-3">
         <summary className="cursor-pointer text-xs font-semibold text-[var(--signal)]">Only write down a step</summary>
         <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={record}>
           <label className="text-xs font-semibold">
@@ -104,7 +104,7 @@ export function IntegrationDecision({ item, base, onChanged }: { item: Integrati
           </label>
           <button type="submit" className="btn btn-ghost" disabled={!live || busy || !note.trim()}>Record</button>
         </form>
-      </details>
+      </details>}
       {/* A panel blurs what is behind it, which would keep the dialog inside the panel. So it goes on the page itself. */}
       {createPortal(<ConfirmDialog
         open={asking === 'accept'}

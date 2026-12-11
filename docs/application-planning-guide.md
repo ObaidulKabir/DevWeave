@@ -82,7 +82,7 @@ Materialized by `scripts/pilot/bootstrap-online-cake-shop.ps1` against sandbox `
 
 Use a live tenant with a human bearer token. Preview mode is not a persisted planning workspace.
 
-The Overview page presents three linked cards in planning order: **Knowledge** ("what and why"), **Relations** ("how do facts connect"), and **Work** ("what must be delivered"). **View whole plan diagram** opens the read-only **Plan map** for the selected project. Each destination repeats its definition and an illustrative example. Read the badges as different decisions, not as steps that happen automatically.
+Owner Studio has five areas, and each one answers a question: **Today** (what needs me, and is it going as planned?), **Design** (what are we building, and is the plan ready?), **Monitor** (who is doing what, and where does it hold up?), **Govern** (who may do what, and are my rules kept?) and **Setup** (is everything connected and in order?). Planning happens under **Design**: three pictures show the plan. **Knowledge** holds what and why, with lines between the items that connect. **Work plan** shows each milestone with its work, with lines to the work that waits for other work. **Plan map** shows everything together. **Plan versions** locks the plan. How the work is going is under **Monitor > Work**. The number next to an area is how many decisions wait there.
 
 ### Read the Plan map
 

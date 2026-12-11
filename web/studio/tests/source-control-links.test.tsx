@@ -7,7 +7,7 @@ import { CoordinationPage } from '../src/pages/CoordinationPage';
 import { LiveOperationsPage } from '../src/pages/LiveOperationsPage';
 import { PlanImportPage } from '../src/pages/PlanImportPage';
 import { SettingsPage } from '../src/pages/SettingsPage';
-import { TenantAppsPage } from '../src/pages/TenantAppsPage';
+import { AreaPage } from '../src/pages/AreaPage';
 
 /** ADR-003: source control is seen and done on one page. The others only say a little about it and lead there. */
 
@@ -46,13 +46,13 @@ afterEach(() => {
 
 const open = (page: React.ReactElement, at = '/') => render(<MemoryRouter initialEntries={[at]}>{page}</MemoryRouter>);
 
-describe('Applications', () => {
-  it('counts repositories in one line that leads to Source control', async () => {
+describe('Setup', () => {
+  it('counts repositories, and leads to Source control to connect GitHub', async () => {
     answers[`${PROJECT}/coordination/codebase-targets`] = [target('a', 'acme/shop'), target('b', 'Acme/Shop'), target('c', 'acme/admin')];
-    open(<TenantAppsPage />);
-    const link = await screen.findByRole('link', { name: 'Source control' });
-    await waitFor(() => expect(link.parentElement!.textContent).toBe('Source control: 2 repositories'));
-    expect(link.getAttribute('href')).toBe('/source-control#repositories');
+    answers[`${PROJECT}/repositories`] = [];
+    open(<AreaPage area="setup" />);
+    expect(await screen.findByText('2 repositories that campaigns can start from.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Connect it' }).getAttribute('href')).toBe('/source-control#github');
     expect(screen.queryByText('Linked repositories')).toBeNull();
   });
 });

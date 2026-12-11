@@ -5,7 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 export function GuestOnly() {
   const { authenticated } = useAuth();
   if (authenticated) {
-    return <Navigate to="/apps" replace />;
+    return <Navigate to="/today" replace />;
   }
   return <Outlet />;
 }

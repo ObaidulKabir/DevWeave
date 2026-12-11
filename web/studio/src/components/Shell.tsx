@@ -1,43 +1,27 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
-import { usePendingPlanImports } from '../lib/usePendingPlanImports';
+import { areaOf, AREAS, pageAddress } from '../lib/areas';
+import { useWaiting } from '../lib/waiting';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { BrandMark } from './BrandMark';
 import { BuildInfo } from './BuildInfo';
-
-const NAV = [
-  ['/apps', 'Applications'],
-  ['/agents', 'Agents'],
-  ['/plan-map', 'Plan map'],
-  ['/plan-outline', 'Plan outline'],
-  ['/plan-import', 'Plan review'],
-  ['/plan-versions', 'Plan versions'],
-  ['/knowledge', 'Knowledge'],
-  ['/documents', 'Documents'],
-  ['/specifications', 'Specifications'],
-  ['/catalog', 'Catalog'],
-  ['/work', 'Work'],
-  ['/activity', 'Activity'],
-  ['/evidence', 'Evidence'],
-  ['/live', 'Live'],
-  ['/coordination', 'Coordination'],
-  ['/source-control', 'Source control'],
-  ['/reports', 'Reports'],
-  ['/commercial', 'Usage'],
-  ['/settings', 'Settings'],
-] as const;
 
 export function Shell() {
   const navigate = useNavigate();
   const { logout, principalId, source } = useAuth();
   const { tenantId, project, projects, setProjectId, connection, live, error, workspaceRole, managesWorkspace } = useWorkspace();
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
+  const { groups, total } = useWaiting();
+  const here = pageAddress(pathname, hash);
+  const area = areaOf(pathname, hash);
+  /** Only who can decide is told how much waits. */
+  const decides = project?.mayManage !== false;
+  const waitingIn = (id: string) => (!decides ? 0 : id === 'today' ? total : groups.filter((group) => group.area === id).reduce((sum, group) => sum + group.count, 0));
   /** On a phone the menu lies over the page, and only while it is open. */
   const [menuOpen, setMenuOpen] = useState(false);
-  const pendingPlanImports = usePendingPlanImports();
 
-  useEffect(() => setMenuOpen(false), [pathname]);
+  useEffect(() => setMenuOpen(false), [pathname, hash]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -66,7 +50,7 @@ export function Shell() {
         <div className="border-b border-[var(--line)] px-4 py-4">
           <BrandMark
             variant="icon"
-            to="/apps"
+            to="/today"
             imgClassName="h-12 w-12 rounded-xl object-contain bg-white ring-1 ring-[var(--line)]"
           />
           <p className="mt-3 font-display text-lg font-extrabold tracking-tight text-[var(--ink)]">DevWeave</p>
@@ -75,34 +59,39 @@ export function Shell() {
           </p>
         </div>
 
-        <p className="px-4 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
-          Menu
-        </p>
-        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3" aria-label="Primary">
-          {NAV.filter(([to]) => to !== '/agents' || managesWorkspace).map(([to, label]) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={to === '/apps'}
-              className={({ isActive }) =>
-                `flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition ${
-                  isActive
-                    ? 'bg-teal-50 text-[var(--signal)]'
-                    : 'text-[var(--ink-soft)] hover:bg-[var(--mist)] hover:text-[var(--ink)]'
-                }`
-              }
-            >
-              <span>{label}</span>
-              {to === '/plan-import' && pendingPlanImports > 0 ? (
-                <span
-                  className="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold leading-none text-white"
-                  aria-label={`${pendingPlanImports} plan ${pendingPlanImports === 1 ? 'proposal' : 'proposals'} awaiting review`}
+        <nav className="flex-1 space-y-1 overflow-y-auto px-2 py-3" aria-label="Primary">
+          {AREAS.map((entry) => {
+            const open = entry.id === area?.id;
+            const waits = waitingIn(entry.id);
+            return (
+              <div key={entry.id}>
+                <Link
+                  to={entry.to}
+                  aria-current={here === entry.to ? 'page' : undefined}
+                  className={`flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-base font-semibold transition ${open ? 'bg-teal-50 text-[var(--signal)]' : 'text-[var(--ink-soft)] hover:bg-[var(--mist)] hover:text-[var(--ink)]'}`}
                 >
-                  {pendingPlanImports}
-                </span>
-              ) : null}
-            </NavLink>
-          ))}
+                  <span>{entry.label}</span>
+                  {waits > 0 ? <span className="rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold leading-none text-white">{waits}<span className="sr-only"> waiting for you</span></span> : null}
+                </Link>
+                {/* Only the pages of the area somebody is in, so that the menu stays short. */}
+                {open && entry.pages.length > 0 ? (
+                  <ul className="mb-2 ml-3 mt-1 space-y-0.5 border-l border-[var(--line)] pl-2">
+                    {entry.pages.filter((page) => !page.managers || managesWorkspace).map((page) => (
+                      <li key={page.to}>
+                        <Link
+                          to={page.to}
+                          aria-current={here === page.to ? 'page' : undefined}
+                          className={`block rounded-lg px-3 py-1.5 text-sm transition ${here === page.to ? 'bg-teal-50 font-semibold text-[var(--signal)]' : 'text-[var(--ink-soft)] hover:bg-[var(--mist)] hover:text-[var(--ink)]'}`}
+                        >
+                          {page.label}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            );
+          })}
         </nav>
 
         <div className="mt-auto space-y-2 border-t border-[var(--line)] px-3 py-3">
@@ -145,13 +134,13 @@ export function Shell() {
               </div>
               <BrandMark
                 variant="icon"
-                to="/apps"
+                to="/today"
                 className="hidden shrink-0 md:block"
                 imgClassName="h-16 w-16 rounded-xl object-contain bg-white ring-1 ring-[var(--line)] sm:h-[72px] sm:w-[72px]"
               />
               <div className="min-w-0">
                 <Link
-                  to="/apps"
+                  to="/today"
                   className="hidden font-display text-3xl md:block font-extrabold leading-none tracking-tight text-[var(--ink)] hover:opacity-90 sm:text-[2.35rem]"
                 >
                   DevWeave

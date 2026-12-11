@@ -32,7 +32,7 @@ export function RegisterPage() {
     try {
       const outcome = await register(name, email);
       if (outcome === 'signed-in') {
-        navigate('/apps', { replace: true });
+        navigate('/today', { replace: true });
         return;
       }
       setCreated(true);

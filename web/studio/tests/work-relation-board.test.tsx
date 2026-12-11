@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkRelationBoard } from '../src/components/work/WorkRelationBoard';
 import type { KnowledgeItem, Milestone, WorkItem } from '../src/lib/types';
+import { pinPath, waitPath } from '../src/lib/workLines';
 
 const apiFetch = vi.hoisted(() => vi.fn());
 vi.mock('../src/lib/api', async (original) => ({ ...(await original<typeof import('../src/lib/api')>()), apiFetch }));
@@ -83,6 +84,30 @@ describe('relation board', () => {
     expect(store.textContent).toContain('waits for W-01');
     expect(screen.getByRole('button', { name: /W-01 · work item/ }).textContent).toContain('pinned to K-02');
     expect(screen.getByRole('button', { name: /W-04 · work item/ }).textContent).toContain('no knowledge pin');
+  });
+
+  it('draws a line for every wait, and for the pins of the card somebody points at', () => {
+    open();
+    const said = () => screen.getByRole('img').getAttribute('aria-label');
+    expect(said()).toBe('W-02 waits for W-01. W-03 waits for W-02');
+    const charge = screen.getByRole('button', { name: /W-01 · work item/ });
+    fireEvent.mouseEnter(charge);
+    expect(said()).toBe('W-02 waits for W-01. W-03 waits for W-02. W-01 builds K-02');
+    fireEvent.mouseLeave(charge);
+    expect(said()).toBe('W-02 waits for W-01. W-03 waits for W-02');
+  });
+
+  it('runs lines from side to side, and beside a column when both cards are in it', () => {
+    const box = (left: number, top: number) => ({ left, right: left + 100, top, bottom: top + 50 });
+    const ends = (d: string) => d.match(/-?[\d.]+/g)!.map(Number);
+    const across = ends(waitPath(box(0, 0), box(200, 100)));
+    expect([across.slice(0, 2), across.slice(-2)]).toEqual([[100, 31], [200, 118]]);
+    const back = ends(waitPath(box(200, 100), box(0, 0)));
+    expect([back.slice(0, 2), back.slice(-2)]).toEqual([[200, 131], [100, 18]]);
+    const down = ends(waitPath(box(0, 0), box(0, 100), 1));
+    expect([down[0], down.at(-2), down[2] > 100]).toEqual([100, 100, true]);
+    const up = ends(pinPath(box(0, 200), box(300, 0)));
+    expect([up.slice(0, 2), up.slice(-2)]).toEqual([[50, 200], [350, 50]]);
   });
 
   it('places a work item in a milestone, makes one wait, and pins knowledge', async () => {

@@ -6,6 +6,8 @@ const WORDS: Record<string, string> = {
   'agent.disconnected': 'disconnected',
   'agent.stopped': 'stopped',
   'agent.resumed': 'let work again:',
+  'agent.offer.accepted': 'will work on the campaign',
+  'agent.offer.declined': 'will not work on the campaign',
   'agent.permission.proposed': 'proposed a permission for',
   'agent.permission.approved': 'gave a permission to',
   'agent.permission.revoked': 'took a permission from',

@@ -26,11 +26,25 @@ public sealed class TransitionWorkItem
         _unitOfWork = unitOfWork;
     }
 
-    public Task<WorkItemChange> ChangePlannedAsync(TenantId tenantId, ProjectId projectId,
+    /// <summary>
+    /// What is planned is decided by people (rules 2 and 3 of docs/control-plane-rules.md). An agent says whether planned work is
+    /// ready to start, and nothing else: cancelling it, bringing it back or taking it off the list is not its decision.
+    /// </summary>
+    public async Task<WorkItemChange> ChangePlannedAsync(TenantId tenantId, ProjectId projectId,
         WorkItemId itemId, PlannedWorkState state, PrincipalId actorId, string reason,
-        int expectedVersion, CancellationToken ct = default) =>
-        ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: false, ct, item =>
-            [item.ChangePlannedState(state, actorId, reason, expectedVersion)]);
+        int expectedVersion, CancellationToken ct = default)
+    {
+        var byAgent = (await _principals.GetByIdAsync(tenantId, actorId, ct))?.Type == PrincipalType.AiAgent;
+        return await ExecuteAsync(tenantId, projectId, itemId, actorId, reviewerOnly: false, ct, item =>
+        {
+            if (byAgent && !(IsWaiting(item.PlannedState) && IsWaiting(state)))
+                throw new UnauthorizedTenantException(
+                    "An agent can only say that planned work is Planned or Ready. An Owner or Admin cancels it or brings it back: tell them why in a message or in your report. For how far it is, use report_work_item.");
+            return [item.ChangePlannedState(state, actorId, reason, expectedVersion)];
+        });
+
+        static bool IsWaiting(PlannedWorkState planned) => planned is PlannedWorkState.Planned or PlannedWorkState.Ready;
+    }
 
     public Task<WorkItemChange> ReportAsync(TenantId tenantId, ProjectId projectId,
         WorkItemId itemId, ReportedExecutionState state, PrincipalId actorId, string reason,

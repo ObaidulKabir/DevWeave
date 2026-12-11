@@ -235,7 +235,7 @@ public sealed class McpServer
             "work items in the bundle have no completion field. After approval, use propose_plan_expansion for incremental children and " +
             "register_codebase_target / list_codebase_targets for additional git pointers. Git hosting remains authoritative. " +
             "Planning agents update Work item status with list_work_items then report_work_item (reported/done) " +
-            "or update_work_item_plan_state (planned). Verify and approve stay human-only in Studio. " +
+            "or update_work_item_plan_state (Planned or Ready). Verifying, approving, cancelling and changing the plan stay with people in Studio. " +
             "You are one desktop agent (Cursor, Claude, or similar) among many, on any device, sharing one git " +
             "codebase. DevWeave is the control plane, not the IDE and not the git host. Pick one case: " +
             "C0 connect — register_runtime, list_codebase_targets, then get_plan_status or read_plan_outline; " +
@@ -415,10 +415,10 @@ public sealed class McpServer
                 billingMeter = StringProp(),
             },
             new[] { "runtimeClass", "protocolVersion", "attestationRef" }),
-        NamedTool("heartbeat_lease", "Renew an exclusive work-package lease fencing token",
+        NamedTool("heartbeat_lease", "Renew a lease you hold, before it runs out. One renewal is for 8 hours at most, and the answer says until when; renew as often as you need while you work. A lease that ran out cannot be renewed: take the work again with request_assignment",
             new { leaseId = UuidProp(), expectedFence = new { type = "integer" }, expiresAt = StringProp() },
             new[] { "leaseId", "expectedFence", "expiresAt" }),
-        NamedTool("request_assignment", "Acquire an exclusive lease for one disjoint resourceScope. One desktop agent and one device hold it. Another agent or device must choose a different scope or wait. Do not code before this succeeds. Write resourceScope as files and folders separated by commas, for example src/Shop, tests/Shop. The answer names the branch of the lease, and in rules what the project asks of you on GitHub, if anything",
+        NamedTool("request_assignment", "Acquire an exclusive lease for one disjoint resourceScope. One desktop agent and one device hold it. Nobody else can hold a part that overlaps it, in any campaign of the same repository: a conflict says who holds what until when, so choose files outside it or wait. Do not code before this succeeds. Write resourceScope as files and folders from the root of the repository, separated by commas, for example src/Shop, tests/Shop; wildcards are fine, descriptions are refused. Ask for what you will touch and no more. It is yours for 8 hours at most; expiresAt in the answer says until when, and heartbeat_lease renews it. The answer names the branch of the lease, and in rules what the project asks of you on GitHub, if anything",
             new { workPackageId = UuidProp(), resourceScope = StringProp(), expiresAt = StringProp(), idempotencyKey = StringProp() },
             new[] { "workPackageId", "resourceScope", "expiresAt", "idempotencyKey" }),
         NamedTool("get_plan_status", "Current plan version, every campaign, and approvedRevisionDrift when a newer approved revision is not in the lock yet. Call at start-up and whenever a request is refused. A drift entry is not permission to implement the new revision",
@@ -653,12 +653,12 @@ public sealed class McpServer
                 expectedVersion = new { type = "integer", description = "CAS version from list_work_items. Defaults to the current version. A mismatch is -32009 conflict." },
             },
             ["state", "reason"]),
-        NamedTool("update_work_item_plan_state", "Planning agent update of Work item planned state (backlog/workflow, not execution claim). Pass workItemId or key. state: Planned, Ready, InProgress, Blocked, Cancelled. Legal jumps: Planned→Ready|Cancelled; Ready→Planned|InProgress|Cancelled; InProgress→Blocked|Cancelled; Blocked→InProgress|Cancelled; Cancelled→Planned. Optional expectedVersion. Requires WriteKnowledge. Verify and approve stay human-only.",
+        NamedTool("update_work_item_plan_state", "Say whether planned work is ready to start: Planned or Ready. Pass workItemId or key. An agent cannot cancel planned work, bring it back or take it off the list: that is -32003. Say why it should happen in a message or in report_work_item, and an Owner or Admin decides. For how far the work is, use report_work_item. Optional expectedVersion. Requires WriteKnowledge.",
             new
             {
                 workItemId = UuidProp(),
                 key = StringProp("Work item key from list_work_items or plan import."),
-                state = StringProp("PlannedWorkState."),
+                state = StringProp("Planned or Ready."),
                 reason = StringProp("Why the planned state is changing."),
                 expectedVersion = new { type = "integer", description = "CAS version from list_work_items. Defaults to the current version. A mismatch is -32009 conflict." },
             },

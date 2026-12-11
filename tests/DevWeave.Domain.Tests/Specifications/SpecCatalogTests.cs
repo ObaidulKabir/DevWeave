@@ -25,7 +25,7 @@ public sealed class SpecCatalogTests
     [Fact]
     public void Every_built_in_profile_is_valid_once_all_packs_are_enabled()
     {
-        var catalog = Build("""{"scope":{"level":"tenant"},"enablePacks":["delivery"]}""");
+        var catalog = Build("""{"scope":{"level":"tenant"},"enablePacks":["delivery","readiness"]}""");
         Assert.Empty(catalog.Problems);
         foreach (var profile in catalog.Profiles)
         {
@@ -38,6 +38,38 @@ public sealed class SpecCatalogTests
                 Assert.True(issues.Count == 0, $"{profile.Id}/{d.Topic}: {issues.FirstOrDefault()?.Message}");
             }
         }
+    }
+
+    [Fact]
+    public void Readiness_is_optional_and_every_topic_recommends_one_answer_that_is_its_default()
+    {
+        var pack = Assert.Single(Packs, p => p.Id == "readiness");
+        Assert.False(pack.EnabledByDefault);
+        Assert.Null(SpecCatalog.Default.Find("sec.secrets"));
+        Assert.Equal(13, pack.Topics.Count);
+        foreach (var topic in pack.Topics)
+        {
+            var recommended = Assert.Single(topic.Choices, c => c.Support == SpecSupport.Recommended);
+            Assert.Equal(recommended.Id, topic.Default);
+            Assert.Contains(topic.Choices, c => c.Support == SpecSupport.Discouraged);
+        }
+    }
+
+    [Fact]
+    public void Readiness_profiles_choose_only_what_is_recommended_or_supported_and_each_topic_once()
+    {
+        var catalog = Build("""{"scope":{"level":"tenant"},"enablePacks":["readiness"]}""");
+        var profiles = catalog.Profiles.Where(p => p.Id.StartsWith("readiness-", StringComparison.Ordinal)).ToList();
+        Assert.Equal(["readiness-api-service", "readiness-internal-tool", "readiness-web-shop"], profiles.Select(p => p.Id).Order());
+        foreach (var profile in profiles)
+        {
+            Assert.Equal(profile.Decisions.Count, profile.Decisions.Select(d => d.Topic).Distinct().Count());
+            foreach (var d in profile.Decisions)
+                Assert.NotEqual(SpecSupport.Discouraged, catalog.Find(d.Topic)!.Choices.Single(c => c.Id == d.Choice).Support);
+        }
+
+        // Together the three cover every topic, so a project that follows one profile is left with nothing open but its own stack.
+        Assert.Equal(13, profiles.SelectMany(p => p.Decisions).Select(d => d.Topic).Distinct().Count());
     }
 
     [Fact]

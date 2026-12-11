@@ -1,0 +1,532 @@
+{
+  "id": "readiness",
+  "version": "1.0.0",
+  "description": "Optional readiness standards: security, testing, monitoring, data, environments, accessibility and speed. Each topic recommends the answer most products need.",
+  "enabledByDefault": false,
+  "topics": [
+    {
+      "id": "sec.secrets",
+      "title": "Secrets",
+      "domain": "security",
+      "default": "secret-manager",
+      "description": "Where passwords, keys and tokens are kept.",
+      "choices": [
+        {
+          "id": "secret-manager",
+          "label": "A secret manager, read when the app starts",
+          "support": "recommended"
+        },
+        {
+          "id": "environment-variables",
+          "label": "Environment variables set by the host",
+          "support": "supported"
+        },
+        {
+          "id": "in-repository",
+          "label": "Inside the repository",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "sec.dependency-scan",
+      "title": "Dependency checks",
+      "domain": "security",
+      "default": "automated-ci",
+      "description": "Whether the libraries used are checked for known weaknesses.",
+      "choices": [
+        {
+          "id": "automated-ci",
+          "label": "Checked on every build",
+          "support": "recommended"
+        },
+        {
+          "id": "manual",
+          "label": "Checked by hand now and then",
+          "support": "supported"
+        },
+        {
+          "id": "none",
+          "label": "Not checked",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "test.coverage-gate",
+      "title": "Tests required before work counts as done",
+      "domain": "testing",
+      "default": "risk-based",
+      "description": "What has to be tested before a piece of work is accepted.",
+      "choices": [
+        {
+          "id": "risk-based",
+          "label": "The risky parts, chosen with the work",
+          "support": "recommended"
+        },
+        {
+          "id": "line-threshold",
+          "label": "A minimum share of lines",
+          "support": "supported",
+          "parameters": [
+            {
+              "name": "minPercent",
+              "kind": "integer",
+              "required": false
+            }
+          ]
+        },
+        {
+          "id": "none",
+          "label": "Nothing is required",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "test.end-to-end",
+      "title": "Whole-flow tests",
+      "domain": "testing",
+      "default": "critical-paths",
+      "description": "Tests that walk through the product like a user.",
+      "choices": [
+        {
+          "id": "critical-paths",
+          "label": "The few paths that earn money or hold data",
+          "support": "recommended"
+        },
+        {
+          "id": "full",
+          "label": "Every screen and flow",
+          "support": "supported"
+        },
+        {
+          "id": "none",
+          "label": "None",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "obs.logging",
+      "title": "Logging",
+      "domain": "operations",
+      "default": "structured",
+      "description": "How the app writes down what it does.",
+      "choices": [
+        {
+          "id": "structured",
+          "label": "Structured, with a request id and no personal data",
+          "support": "recommended"
+        },
+        {
+          "id": "plain",
+          "label": "Plain text lines",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "obs.monitoring",
+      "title": "Monitoring",
+      "domain": "operations",
+      "default": "metrics-and-alerts",
+      "description": "How somebody finds out that it stopped working.",
+      "choices": [
+        {
+          "id": "metrics-and-alerts",
+          "label": "Measurements and alerts to a person",
+          "support": "recommended"
+        },
+        {
+          "id": "health-checks-only",
+          "label": "A health check somebody looks at",
+          "support": "supported"
+        },
+        {
+          "id": "none",
+          "label": "None",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "data.backup",
+      "title": "Backups",
+      "domain": "data",
+      "default": "daily-tested-restore",
+      "description": "How data can be brought back.",
+      "choices": [
+        {
+          "id": "daily-tested-restore",
+          "label": "Daily, and a restore is tried regularly",
+          "support": "recommended",
+          "parameters": [
+            {
+              "name": "retentionDays",
+              "kind": "integer",
+              "required": false
+            }
+          ]
+        },
+        {
+          "id": "daily-untested",
+          "label": "Daily, never tried",
+          "support": "supported",
+          "parameters": [
+            {
+              "name": "retentionDays",
+              "kind": "integer",
+              "required": false
+            }
+          ]
+        },
+        {
+          "id": "none",
+          "label": "None",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "data.retention",
+      "title": "Keeping data",
+      "domain": "data",
+      "default": "defined-per-type",
+      "description": "How long data is kept.",
+      "choices": [
+        {
+          "id": "defined-per-type",
+          "label": "A time for each kind of data, then it is removed",
+          "support": "recommended"
+        },
+        {
+          "id": "keep-forever",
+          "label": "Kept forever",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "data.personal",
+      "title": "Personal data",
+      "domain": "data",
+      "default": "minimise",
+      "description": "What the product keeps about people.",
+      "choices": [
+        {
+          "id": "minimise",
+          "label": "Only what the product needs, protected and removable",
+          "support": "recommended"
+        },
+        {
+          "id": "none-collected",
+          "label": "No personal data at all",
+          "support": "supported"
+        },
+        {
+          "id": "unrestricted",
+          "label": "Whatever is useful",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "ops.environments",
+      "title": "Environments",
+      "domain": "operations",
+      "default": "dev-staging-prod",
+      "description": "The places a change passes before customers see it.",
+      "choices": [
+        {
+          "id": "dev-staging-prod",
+          "label": "Development, staging, then production",
+          "support": "recommended"
+        },
+        {
+          "id": "dev-prod",
+          "label": "Development, then production",
+          "support": "supported"
+        },
+        {
+          "id": "prod-only",
+          "label": "Production only",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "ops.rollback",
+      "title": "Going back",
+      "domain": "operations",
+      "default": "automated",
+      "description": "How a bad release is undone.",
+      "choices": [
+        {
+          "id": "automated",
+          "label": "One step, tried before it is needed",
+          "support": "recommended"
+        },
+        {
+          "id": "manual-runbook",
+          "label": "A written list of steps",
+          "support": "supported"
+        },
+        {
+          "id": "none",
+          "label": "No way back",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "quality.accessibility",
+      "title": "Accessibility",
+      "domain": "quality",
+      "default": "wcag-aa",
+      "description": "How well people with disabilities can use the screens.",
+      "choices": [
+        {
+          "id": "wcag-aa",
+          "label": "WCAG 2.2 level AA",
+          "support": "recommended"
+        },
+        {
+          "id": "wcag-a",
+          "label": "WCAG 2.2 level A",
+          "support": "supported"
+        },
+        {
+          "id": "none",
+          "label": "Not considered",
+          "support": "discouraged"
+        }
+      ]
+    },
+    {
+      "id": "quality.performance",
+      "title": "Speed",
+      "domain": "quality",
+      "default": "budget-defined",
+      "description": "How fast a typical page or answer must be.",
+      "choices": [
+        {
+          "id": "budget-defined",
+          "label": "A number that is checked",
+          "support": "recommended",
+          "parameters": [
+            {
+              "name": "targetSeconds",
+              "kind": "integer",
+              "required": false
+            }
+          ]
+        },
+        {
+          "id": "checked-ad-hoc",
+          "label": "Looked at when somebody complains",
+          "support": "supported"
+        },
+        {
+          "id": "none",
+          "label": "Not considered",
+          "support": "discouraged"
+        }
+      ]
+    }
+  ],
+  "decisions": [],
+  "profiles": [
+    {
+      "id": "readiness-web-shop",
+      "label": "Web shop that takes money",
+      "projectType": "web-app",
+      "description": "Careful choices for a public product where money and customer data are involved.",
+      "decisions": [
+        {
+          "topic": "sec.secrets",
+          "choice": "secret-manager"
+        },
+        {
+          "topic": "sec.dependency-scan",
+          "choice": "automated-ci"
+        },
+        {
+          "topic": "test.coverage-gate",
+          "choice": "risk-based"
+        },
+        {
+          "topic": "test.end-to-end",
+          "choice": "critical-paths"
+        },
+        {
+          "topic": "obs.logging",
+          "choice": "structured"
+        },
+        {
+          "topic": "data.retention",
+          "choice": "defined-per-type"
+        },
+        {
+          "topic": "data.personal",
+          "choice": "minimise"
+        },
+        {
+          "topic": "obs.monitoring",
+          "choice": "metrics-and-alerts"
+        },
+        {
+          "topic": "data.backup",
+          "choice": "daily-tested-restore",
+          "params": {
+            "retentionDays": 30
+          }
+        },
+        {
+          "topic": "ops.environments",
+          "choice": "dev-staging-prod"
+        },
+        {
+          "topic": "ops.rollback",
+          "choice": "automated"
+        },
+        {
+          "topic": "quality.accessibility",
+          "choice": "wcag-aa"
+        },
+        {
+          "topic": "quality.performance",
+          "choice": "budget-defined",
+          "params": {
+            "targetSeconds": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "readiness-internal-tool",
+      "label": "Internal tool for a team",
+      "projectType": "web-app",
+      "description": "Lighter choices for a tool used by the people who run the business.",
+      "decisions": [
+        {
+          "topic": "sec.secrets",
+          "choice": "secret-manager"
+        },
+        {
+          "topic": "sec.dependency-scan",
+          "choice": "automated-ci"
+        },
+        {
+          "topic": "test.coverage-gate",
+          "choice": "risk-based"
+        },
+        {
+          "topic": "test.end-to-end",
+          "choice": "critical-paths"
+        },
+        {
+          "topic": "obs.logging",
+          "choice": "structured"
+        },
+        {
+          "topic": "data.retention",
+          "choice": "defined-per-type"
+        },
+        {
+          "topic": "data.personal",
+          "choice": "minimise"
+        },
+        {
+          "topic": "obs.monitoring",
+          "choice": "health-checks-only"
+        },
+        {
+          "topic": "data.backup",
+          "choice": "daily-tested-restore",
+          "params": {
+            "retentionDays": 14
+          }
+        },
+        {
+          "topic": "ops.environments",
+          "choice": "dev-prod"
+        },
+        {
+          "topic": "ops.rollback",
+          "choice": "manual-runbook"
+        },
+        {
+          "topic": "quality.accessibility",
+          "choice": "wcag-a"
+        },
+        {
+          "topic": "quality.performance",
+          "choice": "checked-ad-hoc"
+        }
+      ]
+    },
+    {
+      "id": "readiness-api-service",
+      "label": "Service other programs call",
+      "projectType": "web-api",
+      "description": "Choices for an API with no screens of its own.",
+      "decisions": [
+        {
+          "topic": "sec.secrets",
+          "choice": "secret-manager"
+        },
+        {
+          "topic": "sec.dependency-scan",
+          "choice": "automated-ci"
+        },
+        {
+          "topic": "test.coverage-gate",
+          "choice": "risk-based"
+        },
+        {
+          "topic": "test.end-to-end",
+          "choice": "critical-paths"
+        },
+        {
+          "topic": "obs.logging",
+          "choice": "structured"
+        },
+        {
+          "topic": "data.retention",
+          "choice": "defined-per-type"
+        },
+        {
+          "topic": "data.personal",
+          "choice": "minimise"
+        },
+        {
+          "topic": "obs.monitoring",
+          "choice": "metrics-and-alerts"
+        },
+        {
+          "topic": "data.backup",
+          "choice": "daily-tested-restore",
+          "params": {
+            "retentionDays": 30
+          }
+        },
+        {
+          "topic": "ops.environments",
+          "choice": "dev-staging-prod"
+        },
+        {
+          "topic": "ops.rollback",
+          "choice": "automated"
+        },
+        {
+          "topic": "quality.performance",
+          "choice": "budget-defined",
+          "params": {
+            "targetSeconds": 1
+          }
+        }
+      ]
+    }
+  ]
+}

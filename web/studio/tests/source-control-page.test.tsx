@@ -348,6 +348,14 @@ describe('the Source control page', () => {
     expect(workFlow(row, [], [merge('w1', [['OnPlan', false, 'The work cannot go on.']])], []).says).toBe('The work cannot go on.');
     expect(steps(workFlow({ ...row, report: { kind: 'Blocked', outcome: 'x', blockedReason: 'No access.' } as never }, [], [], []))).toBe('done problem open open | you');
     expect(steps(workFlow({ ...row, pullRequests: [pull({ state: 'Merged' })] }, [], [], []))).toBe('done open open done | merged');
+    // An agent reports once, on the package or on the work items it stands for. The newest report counts.
+    const ofItems = { ...row, itemIds: ['a', 'b'] };
+    const said = (id: string, reportedState: string) => workItem({ id, key: id, title: 'Cart', reportedState, updatedAt: '2026-12-09T12:00:00Z' });
+    expect(workFlow(ofItems, [], [], [], [said('a', 'Completed'), said('b', 'Completed')]).steps.reported).toBe('done');
+    expect(workFlow(ofItems, [], [], [], [said('a', 'Completed'), said('b', 'NotStarted')]).steps.reported).toBe('open');
+    expect(workFlow(ofItems, [], [], [], [said('a', 'Completed'), said('b', 'Blocked')]).says).toBe('Its agent is stuck on b Cart.');
+    const blocked = { kind: 'Blocked', outcome: 'x', blockedReason: 'No access.', recordedAt: '2026-12-09T11:00:00Z' } as never;
+    expect(workFlow({ ...ofItems, report: blocked }, [], [], [], [said('a', 'Completed'), said('b', 'Completed')]).steps.reported).toBe('done');
     // It goes on after a merge: there is an open pull request again.
     expect(workFlow({ ...row, pullRequests: [pull({ state: 'Merged' }), pull({ number: 8 })] }, [], [], []).group).toBe('going');
     expect(workRows([workPackage({ id: 'quiet' })], [], [], new Set(['quiet'])).map((entry) => entry.id)).toEqual(['quiet']);

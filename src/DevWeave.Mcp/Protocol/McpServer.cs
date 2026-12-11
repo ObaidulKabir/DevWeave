@@ -33,6 +33,14 @@ namespace DevWeave.Mcp.Protocol;
 /// </summary>
 public sealed class McpServer
 {
+    /// <summary>When and how to report, in the same words wherever an agent reads about it.</summary>
+    public const string Reporting =
+        "Report once, on what you took: report_work_item for a Work item you claimed, report_workthrough for a work package you leased. " +
+        "When it is finished, say what you built, which acceptance criteria are met and which are not, and how you checked each. " +
+        "Never say it is finished while a criterion is not met or a test fails. " +
+        "As soon as you are stuck, report Blocked with the one thing you need and from whom: people see it at once, and silence helps nobody. " +
+        "Plain words for a person, no source and no secrets.";
+
     private readonly ICoordinationChannels _channels;
     private readonly IRuntimeRegistry _runtimeRegistry;
     private readonly ILeaseAuthority _leases;
@@ -234,7 +242,7 @@ public sealed class McpServer
             "your own proposal. Proposal status is only Proposed, Approved, or Rejected; there is no Done, and " +
             "work items in the bundle have no completion field. After approval, use propose_plan_expansion for incremental children and " +
             "register_codebase_target / list_codebase_targets for additional git pointers. Git hosting remains authoritative. " +
-            "Planning agents update Work item status with list_work_items then report_work_item (reported/done) " +
+            "A Work item's status comes from list_work_items and is reported with report_work_item (reported/done) " +
             "or update_work_item_plan_state (Planned or Ready). Verifying, approving, cancelling and changing the plan stay with people in Studio. " +
             "You are one desktop agent (Cursor, Claude, or similar) among many, on any device, sharing one git " +
             "codebase. DevWeave is the control plane, not the IDE and not the git host. Pick one case: " +
@@ -264,13 +272,14 @@ public sealed class McpServer
             "settled. Read its warnings first, build from it, and read it again with get_implementation_bundle instead of guessing. " +
             "When you report Completed, a person checks the work in Studio and either finishes it or sends it back with a reason. " +
             "Work that was sent back is ready again for any agent: the first warning and history say what was wrong, so put that right " +
-            "instead of starting over. Say in your report what you built and how you checked it, because that is what the person reads. " +
+            "instead of starting over. " +
+            "Reporting: " + Reporting + " " +
             "If the bundle has a pullRequestRule, follow it: the project listens to GitHub, and the person sees the tests of a pull request " +
             "only if it names the work. The answer to your report says which tests failed there. " +
             "Projects can set rules for how agents use GitHub: read get_source_control_rules and follow what rules says. " +
             "C6 code — one execution agent, one live lease, one disjoint resourceScope, commit in git, never paste source here, " +
             "and submit_change_set your commit while you still hold the lease; " +
-            "C7 test and C8 quality — run locally, claim in report_workthrough or report_work_item; you cannot verify or approve, " +
+            "C7 test and C8 quality — run locally, then report as under Reporting; you cannot verify or approve, " +
             "and neither can the person who built the work; " +
             "C9 handoff — submit_change_set if there is a new commit, release_lease, then send_project_message the SHA, paths, and remaining scope before another device continues; " +
             "C10 integrate — request_integration queues a reference, it does not merge; read what became of it in integrations of get_work_status. " +
@@ -451,7 +460,7 @@ public sealed class McpServer
                 changedPaths = new { type = "array", items = StringProp("The name of one changed file, on one line. Never its content.") },
             },
             new[] { "workPackageId", "codebaseTargetId", "providerRef", "commitSha" }),
-        NamedTool("report_workthrough", "Case C7/C8 claim for a work package you leased: kind Succeeded (outcome + whatSucceeded) or Blocked (outcome + blockedReason). Use this for local test and quality results. Not verification, approval, merge, or production deploy. Allowed even when canProgress is false. Do not paste source, secrets, or secret-bearing logs",
+        NamedTool("report_workthrough", "Report on a work package you leased. " + Reporting + " kind is Succeeded, with outcome (what you built, in a sentence) and whatSucceeded (which acceptance criteria are met and how you checked each), or Blocked, with outcome and blockedReason (the one thing you need, and from whom). Optional steps and changeSetId. Allowed even when canProgress is false. It is your word, not verification, approval, merge, or deploy",
             new
             {
                 workPackageId = UuidProp(),
@@ -647,13 +656,13 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("list_work_items", "List this project's Work items with independent planned, reported, verification, and approval states. Use after Owner Plan import. A newly imported item is Planned / NotStarted / Unverified / Pending even when the git slice already exists; reportedState becomes Completed only after report_work_item done. ReadKnowledge. Verify and approve are not MCP tools — humans do those in Studio, one or two people depending on the project's settings. An item that goes from Completed back to NotStarted was sent back by a person; get_implementation_bundle says why. If the project is connected to GitHub, pullRequests says which pull requests name the item, whether they are merged, and which of their tests failed.",
             new { }, Array.Empty<string>()),
-        NamedTool("report_work_item", "Planning agent claim of Work item progress (reported state). Does not verify or approve. After an existing build is imported, call this once per work item: done when that slice already exists in git, InProgress when it is partial, and omit the call to leave NotStarted. Pass workItemId or key from list_work_items. state: NotStarted, InProgress, Blocked, Completed, Failed; aliases done=Completed and not-done=reopen or leave unfinished. There is no Done value. Legal jumps: NotStarted→InProgress|Blocked|Completed|Failed; InProgress/Blocked→Blocked|Completed|Failed|InProgress; Completed/Failed→InProgress only. Optional expectedVersion (defaults to current). Requires WriteKnowledge, or ExecuteWorkflow for work you hold. Then read work.completion_estimate. Humans still verify and approve in Studio. An agent with only ExecuteWorkflow may report the work it currently holds (claim_next_ready_work_item), not other work.",
+        NamedTool("report_work_item", "Report on a Work item you claimed. " + Reporting + " Put that in reason. state: InProgress, Blocked, Completed, Failed or NotStarted; done means Completed, not-done reopens it. Legal jumps: NotStarted to InProgress, Blocked, Completed or Failed; InProgress and Blocked to each other, Completed or Failed; Completed and Failed to InProgress only. Pass workItemId or key. Optional expectedVersion, the version from list_work_items. With ExecuteWorkflow you report the work you hold (claim_next_ready_work_item); with WriteKnowledge also other work, for example once for each slice of an existing build that was imported. It is your word and does not verify or approve the work: a person does that in Studio",
             new
             {
                 workItemId = UuidProp(),
                 key = StringProp("Work item key from list_work_items or plan import."),
                 state = StringProp("ReportedExecutionState or done / not-done."),
-                reason = StringProp("Why this report is true. References only — no source or secrets."),
+                reason = StringProp("Completed: what you built, which acceptance criteria are met, and how you checked each. Blocked: the one thing you need, and from whom. No source or secrets."),
                 expectedVersion = new { type = "integer", description = "CAS version from list_work_items. Defaults to the current version. A mismatch is -32009 conflict." },
             },
             ["state", "reason"]),
@@ -1545,7 +1554,7 @@ public sealed class McpServer
             hint = (claim.Reclaimed
                     ? "You took this over from an agent that stopped making progress. "
                     : string.Empty)
-                + "Send heartbeat_work_item while you work so it is not taken from you, release_work_item if you cannot finish, and report_work_item Completed when done. Humans verify and approve.",
+                + "Send heartbeat_work_item while you work so it is not taken from you, release_work_item if you cannot finish, and report_work_item when it is finished or as soon as you are stuck. Humans verify and approve.",
         };
     }
 

@@ -69,6 +69,12 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         Assert.Contains("C12 refused", instructions, StringComparison.Ordinal);
         Assert.Contains("there is no deploy tool", instructions, StringComparison.Ordinal);
         Assert.Contains("you cannot verify or approve", instructions, StringComparison.Ordinal);
+        // How to report is said in the same words wherever an agent reads about it.
+        Assert.Contains(McpServer.Reporting, instructions, StringComparison.Ordinal);
+        var tools = (await CallAsync(executor, url, 5, McpMethods.ListTools, new { })).GetProperty("result").GetProperty("tools").EnumerateArray()
+            .ToDictionary(tool => tool.GetProperty("name").GetString()!, tool => tool.GetProperty("description").GetString()!);
+        foreach (var name in new[] { "report_work_item", "report_workthrough" })
+            Assert.Contains(McpServer.Reporting, tools[name], StringComparison.Ordinal);
 
         var executionTools = await ToolNamesAsync(executor, url, 2);
         Assert.Contains("request_assignment", executionTools);

@@ -1,5 +1,5 @@
 import { isDecided, type WorkRow } from './sourceControl';
-import type { IntegrationQueueItem, MergeReadiness, SourceControlFinding } from './types';
+import type { IntegrationQueueItem, MergeReadiness, SourceControlFinding, WorkItem } from './types';
 import { whenWords } from './workStatus';
 
 /**
@@ -23,7 +23,7 @@ export interface WorkFlow {
   at: number;
 }
 
-export function workFlow(row: WorkRow, queue: IntegrationQueueItem[], merges: MergeReadiness[], findings: SourceControlFinding[]): WorkFlow {
+export function workFlow(row: WorkRow, queue: IntegrationQueueItem[], merges: MergeReadiness[], findings: SourceControlFinding[], workItems: WorkItem[] = []): WorkFlow {
   const own = <T,>(entries: T[], packageOf: (entry: T) => string | null | undefined) => (row.packageId ? entries.filter((entry) => packageOf(entry) === row.packageId) : []);
   const asks = own(queue, (item) => item.changeSet?.workPackageId).sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   const pulls = own(merges, (entry) => entry.workPackageId);
@@ -42,7 +42,13 @@ export function workFlow(row: WorkRow, queue: IntegrationQueueItem[], merges: Me
   const broken = noted.filter((entry) => entry.outcome !== 'Unknown');
   const rules = pulls.some((pull) => pull.asks.some((ask) => ask.ask === 'KeepsToRules' && !ask.met));
   const breaks = !merged && (pulls.length > 0 ? rules : broken.length > 0);
-  const stuck = row.report?.kind === 'Blocked' && !merged;
+  // An agent reports on what it took: the work package, or the work items it stands for. The newest report counts.
+  const items = workItems.filter((item) => row.itemIds.includes(item.id));
+  const said = items.filter((item) => ['Completed', 'Blocked', 'Failed'].includes(item.reportedState));
+  const onItems = said.length > 0 && (!row.report || Math.max(...said.map((item) => Date.parse(item.updatedAt ?? '') || 0)) > (Date.parse(row.report.recordedAt) || 0));
+  const halted = onItems ? said.find((item) => item.reportedState !== 'Completed') : undefined;
+  const works = onItems ? !halted && (said.length === items.length || row.report?.kind === 'Succeeded') : row.report?.kind === 'Succeeded';
+  const stuck = !merged && (halted !== undefined || (!onItems && row.report?.kind === 'Blocked'));
   const ready = pulls.find((pull) => pull.ready && !pull.draft);
   const off = pulls.flatMap((pull) => pull.asks).find((ask) => ask.ask === 'OnPlan' && !ask.met);
 
@@ -52,17 +58,17 @@ export function workFlow(row: WorkRow, queue: IntegrationQueueItem[], merges: Me
     : waiting.length > 0 ? ['you', 'An agent asks you to look at it and accept it.']
     : ready ? ['you', `Everything is there. Merge pull request #${ready.number} on GitHub.`]
     : breaks ? ['you', 'A push did not keep to your rules.']
-    : stuck ? ['you', `Its agent is stuck: ${row.report?.blockedReason ?? row.report?.outcome}`]
+    : stuck ? ['you', halted ? `Its agent is stuck on ${halted.key} ${halted.title}.` : `Its agent is stuck: ${row.report?.blockedReason ?? row.report?.outcome}`]
     : latest?.status === 'Rejected' && !accepted ? ['going', 'You rejected it. Its agent changes it and asks again.']
     : accepted ? ['going', 'It is accepted. It can be merged once its pull request has everything.']
-    : row.report?.kind === 'Succeeded' ? ['going', 'Its agent has not asked to integrate it yet.']
+    : works ? ['going', 'Its agent has not asked to integrate it yet.']
     : ['going', 'Its agent is still working on it.'];
 
   return {
     row, asks, merges: pulls, findings: noted, group, says,
     steps: {
       pushed: breaks ? 'problem' : row.changeSets.length > 0 || row.pullRequests.length > 0 || pulls.length > 0 ? 'done' : 'open',
-      reported: row.report ? (row.report.kind === 'Blocked' ? 'problem' : 'done') : 'open',
+      reported: halted || (!onItems && row.report?.kind === 'Blocked') ? 'problem' : works ? 'done' : 'open',
       accepted: accepted ? 'done' : latest?.status === 'Rejected' || early ? 'problem' : 'open',
       merged: merged ? 'done' : 'open',
     },

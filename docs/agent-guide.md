@@ -342,6 +342,21 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 
 **Human sees:** the claim, who holds it and the promised finish window on the Work page; an overrun shows as Overdue, then the work is taken over or listed as needing attention.
 
+### Reporting
+
+People see your reports at once, on Live, Work and Source control. One report is enough, on what you took:
+
+| You took | Report with |
+| --- | --- |
+| A Work item, with `claim_next_ready_work_item` | `report_work_item` |
+| A work package, with `request_assignment` | `report_workthrough` |
+
+- **Finished** (`Completed`, or `Succeeded`): what you built, which acceptance criteria are met and which are not, and how you checked each. Never say it is finished while a criterion is not met or a test fails.
+- **Stuck** (`Blocked`): as soon as it happens. Name the one thing you need and from whom, for example "I need a test card from the owner".
+- **Still at it:** `heartbeat_work_item` for a Work item, with a new estimate when you need longer. `heartbeat_lease` for a package.
+
+Write plain words for a person. No source, no secrets. Your report is your word: a person checks it.
+
 ### C7 — Test
 
 **When:** the code for your leased scope is committed.
@@ -349,7 +364,7 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 **Agent:** Execution. Tests run on your machine or in the pipeline you were given, not inside DevWeave.
 
 1. Run the tests for your scope.
-2. `report_workthrough`. Success needs `outcome` and `whatSucceeded`. Failure uses `kind: "Blocked"`, `outcome`, and `blockedReason`. Optional `steps` (at most 20, each at most 300 characters) and `changeSetId` for a change set of this same package.
+2. Report as described under Reporting. With `report_workthrough`, success needs `outcome` and `whatSucceeded`. Failure uses `kind: "Blocked"`, `outcome`, and `blockedReason`. Optional `steps` (at most 20, each at most 300 characters) and `changeSetId` for a change set of this same package.
 3. Say which commands passed or failed. Do not paste source, secrets, or logs that contain them.
 
 **Human gate:** accepted evidence and verification are recorded by a person in Studio. Your workthrough is not that record.
@@ -360,10 +375,10 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 
 **When:** you are checking whether the work meets the approved requirement and binding spec.
 
-**Agent:** Execution reports the claim. Planning may set the Work item's reported state. A human verifies.
+**Agent:** Execution, on what it took. A human verifies.
 
 1. Re-read the requirement you declared on the package (`get_plan_baseline`, `read_plan_outline`, `resolve_spec`).
-2. If the result matches, `report_workthrough` `Succeeded` and, from a planning agent, `report_work_item` `Completed` with the reason.
+2. If the result matches, report it finished, as described under Reporting.
 3. If it does not, `Blocked` / Work item `Blocked` or `Failed`, and name the gap.
 
 **Human gate:** in Studio, under Work, a person checks finished work and approves it or sends it back. Normally one person checks and another approves; an Owner can let one person do both. Reported `Completed` does not change verification or approval.
@@ -439,7 +454,7 @@ calling `POST .../coordination/integration-queue/{id}/decide` gets HTTP 403.
 | `heartbeat_lease` | Renew your lease (refused once the plan moved on) | `leaseId`, `expectedFence`, `expiresAt` |
 | `release_lease` | Let go of a lease (always allowed). Record your commits first | `leaseId`, `expectedFence` |
 | `submit_change_set` | Record your change by reference, while you hold a lease on the package | `workPackageId`, `codebaseTargetId`, `providerRef`, `commitSha`, `changedPaths` |
-| `report_workthrough` | Write success or blockage for a package (agent claim, not acceptance) | `workPackageId`, `kind` (`Succeeded`\|`Blocked`), `outcome`; success needs `whatSucceeded`; blockage needs `blockedReason`; optional `steps`, `changeSetId` |
+| `report_workthrough` | Report on a package you leased, see Reporting (agent claim, not acceptance) | `workPackageId`, `kind` (`Succeeded`\|`Blocked`), `outcome`; success needs `whatSucceeded`; blockage needs `blockedReason`; optional `steps`, `changeSetId` |
 | `request_integration` | Queue a change set of a package you leased; the decision re-checks the plan, and a person can reject it with a reason. Read the result in `get_work_status` | `changeSetId`, `idempotencyKey` |
 | `get_plan_baseline` | Read the export manifest of a locked plan version | `baselineId` |
 | `list_ready_work` | Deprecated alias of `create_work_package` | |
@@ -465,7 +480,7 @@ calling `POST .../coordination/integration-queue/{id}/decide` gets HTTP 403.
 | `get_project_metrics` | Read authorized metrics. `work.completion_estimate` is how much work is reported complete. `closedloop.evidence_backed_completion` counts only human-verified items. The ratios are separate | none |
 | `list_relation_types` | Discover active relation codes, how each reads from either end (`phrase`, `inversePhrase`), endpoint constraints, the `details` each can carry, direction and cardinality | none |
 | `list_work_items` | Read Work items and the four independent states. Imported items start Planned / NotStarted / Unverified / Pending | none |
-| `report_work_item` | Planning claim of reported progress. For an existing build, `done` means the slice is already in git. Not verification. | `workItemId` or `key`, `state` (`done`, `InProgress`, `NotStarted`, …), `reason`, optional `expectedVersion` |
+| `report_work_item` | Report on a Work item you claimed, see Reporting. For an existing build, `done` means the slice is already in git. Not verification. | `workItemId` or `key`, `state` (`done`, `InProgress`, `NotStarted`, …), `reason`, optional `expectedVersion` |
 | `update_work_item_plan_state` | Say whether planned work is `Planned` or `Ready` | `workItemId` or `key`, `state`, `reason`, optional `expectedVersion` |
 
 The same schema vocabulary is available to the authenticated agent at

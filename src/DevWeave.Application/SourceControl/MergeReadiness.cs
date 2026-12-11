@@ -4,6 +4,7 @@ using DevWeave.Application.Lifecycle;
 using DevWeave.Contracts.SourceControl.V1;
 using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
+using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Projects;
 using DevWeave.Domain.SourceControl;
 
@@ -19,6 +20,7 @@ public sealed class MergeReadiness(
     ISourceControlPolicyRepository policies,
     ICoordinationRepository coordination,
     IWorkStatusReader status,
+    IWorkPlanningRepository planned,
     IPrincipalRepository principals,
     IProjectMembershipRepository memberships,
     IMembershipRepository tenantMemberships)
@@ -36,6 +38,8 @@ public sealed class MergeReadiness(
         var accepted = await coordination.ListChangeSetsByIdsAsync(tenantId, projectId, decided.Select(item => item.ChangeSetId).Distinct().ToArray(), ct);
         var acceptedAt = decided.ToLookup(item => item.ChangeSetId, item => item.DecidedAt ?? item.CreatedAt);
 
+        var items = (await planned.ListWorkItemsAsync(tenantId, projectId, ct)).ToDictionary(item => item.Id.Value);
+
         var answers = new List<MergeReadinessResponse>();
         foreach (var pull in (await sourceControl.ListPullRequestsAsync(tenantId, projectId, SourceControlReader.MaxRows, ct))
                      .Where(pull => pull.State is PullRequestState.Open or PullRequestState.Draft && pull.Branch.Length > 0))
@@ -44,7 +48,7 @@ public sealed class MergeReadiness(
             if (await coordination.GetLeaseByBranchAsync(tenantId, projectId, pull.Branch, ct) is not { } lease)
                 continue;
             var work = await status.GetWorkStatusAsync(scope, lease.WorkPackageId.Value, ct);
-            var asks = await AsksAsync(tenantId, projectId, policy, pull, lease, work, accepted, acceptedAt, ct);
+            var asks = await AsksAsync(tenantId, projectId, policy, pull, lease, work, work.WorkItemIds.Select(items.GetValueOrDefault).OfType<WorkItem>().ToArray(), accepted, acceptedAt, ct);
             var repository = repositories[pull.ConnectionId];
             answers.Add(new MergeReadinessResponse(repository, pull.Number, $"https://github.com/{repository}/pull/{pull.Number}", pull.Branch, pull.HeadSha,
                 work.Id, work.Objective, pull.State == PullRequestState.Draft, asks.All(ask => ask.Met), asks));
@@ -53,8 +57,25 @@ public sealed class MergeReadiness(
         return answers;
     }
 
+    /// <summary>
+    /// An agent reports on what it took: the work package, or the work items it stands for. Either report counts, and the newest one
+    /// when they do not agree.
+    /// </summary>
+    public static MergeAskResponse Reported(WorkthroughView? report, IReadOnlyList<WorkItem> items)
+    {
+        var said = items.Where(item => item.ReportedState is ReportedExecutionState.Completed or ReportedExecutionState.Blocked or ReportedExecutionState.Failed).ToArray();
+        var newer = said.Length > 0 && (report is null || said.Max(item => item.UpdatedAt) > report.RecordedAt);
+        if (newer && said.FirstOrDefault(item => item.ReportedState != ReportedExecutionState.Completed) is { } stuck)
+            return new("Reported", false, $"Its agent reported that {stuck.Key} {(stuck.ReportedState == ReportedExecutionState.Blocked ? "is stuck" : "could not be finished")}.");
+        if (newer && said.Length == items.Count || report?.Kind == nameof(WorkthroughKind.Succeeded))
+            return new("Reported", true, "Its agent reported that it works.");
+        return report is null
+            ? new("Reported", false, said.Length > 0 ? $"Its agent reported {said.Length} of {items.Count} pieces of it finished." : "Its agent has not reported yet that it works.")
+            : new("Reported", false, $"Its agent is stuck: {report.BlockedReason ?? report.Outcome}");
+    }
+
     private async Task<IReadOnlyList<MergeAskResponse>> AsksAsync(
-        TenantId tenantId, ProjectId projectId, SourceControlPolicy? policy, PullRequest pull, TaskLease lease, WorkPackageStatusView work,
+        TenantId tenantId, ProjectId projectId, SourceControlPolicy? policy, PullRequest pull, TaskLease lease, WorkPackageStatusView work, IReadOnlyList<WorkItem> items,
         IReadOnlyList<ChangeSet> accepted, ILookup<ChangeSetId, DateTimeOffset> acceptedAt, CancellationToken ct)
     {
         var asks = new List<MergeAskResponse>
@@ -63,12 +84,7 @@ public sealed class MergeReadiness(
             work.CanProgress || work is { Status: nameof(WorkPackageStatus.Integrated), OnCurrentPlan: true }
                 ? new("OnPlan", true, "The work is part of the current plan.")
                 : new("OnPlan", false, $"The work cannot go on: {work.BlockedReason}"),
-            work.LatestWorkthrough switch
-            {
-                null => new("Reported", false, "Its agent has not reported yet that it works."),
-                { Kind: nameof(WorkthroughKind.Succeeded) } => new("Reported", true, "Its agent reported that it works."),
-                var report => new("Reported", false, $"Its agent is stuck: {report.BlockedReason ?? report.Outcome}"),
-            },
+            Reported(work.LatestWorkthrough, items),
         };
 
         var ofThisWork = accepted.Where(changeSet => changeSet.WorkPackageId == lease.WorkPackageId).ToArray();

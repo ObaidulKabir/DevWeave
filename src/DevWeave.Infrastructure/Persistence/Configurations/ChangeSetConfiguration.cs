@@ -41,5 +41,6 @@ public sealed class ChangeSetConfiguration : IEntityTypeConfiguration<ChangeSet>
             .HasColumnType("text[]");
 
         builder.Property(c => c.RecordedAt);
+        builder.Property(c => c.Origin).HasConversion<int>();
     }
 }

@@ -12,6 +12,7 @@ using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.SourceControl;
 using DevWeave.Domain.Relations;
 using DevWeave.Domain.Schema;
 using DevWeave.Domain.Schema.Templates;
@@ -78,6 +79,70 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
         Assert.Equal("github", target.Provider);
         Assert.Equal("acme/checkout", target.RepositoryId);
         Assert.Equal("main", target.TargetBranch);
+    }
+
+    [Fact]
+    public async Task A_plan_that_names_a_retired_repository_can_be_approved_and_does_not_bring_it_back()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        var payload = JsonSerializer.SerializeToElement(MinimalPlan($"import-{Guid.NewGuid():N}"));
+        var named = payload.GetProperty("codebaseTargets")[0];
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            var pointer = CodebaseTarget.Register(seed.Tenant.Id, seed.Project.Id, "github", "acme/checkout",
+                named.GetProperty("targetBranch").GetString()!, named.GetProperty("baseCommitSha").GetString()!.ToLowerInvariant());
+            pointer.Retire(seed.Owner.Id);
+            db.Add(pointer);
+            await db.SaveChangesAsync();
+        }
+
+        using var agentClient = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var propose = await agentClient.PostAsJsonAsync($"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc",
+            new JsonRpcRequest("2.0", 1, McpMethods.CallTool, new { name = "propose_initial_plan", arguments = payload }));
+        using var proposed = await propose.Content.ReadFromJsonAsync<JsonDocument>();
+        var proposalId = McpJson.Payload(proposed!.RootElement).GetProperty("id").GetGuid();
+
+        using var ownerClient = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        using var approve = await ownerClient.PostAsJsonAsync(
+            $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan-import-proposals/{proposalId}/approve", new DecideInitialPlanProposalRequest("Looks good"));
+        Assert.Equal(HttpStatusCode.OK, approve.StatusCode);
+        using var approved = await approve.Content.ReadFromJsonAsync<JsonDocument>();
+        // The owner sees that the repository was left out.
+        Assert.Equal($"codebase:{named.GetProperty("ref").GetString()}", Assert.Single(approved!.RootElement.GetProperty("declinedRefs").EnumerateArray()).GetString());
+
+        using var check = _factory.Services.CreateScope();
+        var after = check.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        Assert.True((await after.CodebaseTargets.SingleAsync(row => row.ProjectId == seed.Project.Id)).IsRetired);
+        Assert.Equal(2, await after.KnowledgeItems.CountAsync(row => row.ProjectId == seed.Project.Id));
+    }
+
+    [Fact]
+    public async Task A_repository_in_an_agents_plan_waits_for_the_owner_where_the_project_says_so()
+    {
+        var seed = await SeedAsync(planning: true, execution: false);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            db.Add(SourceControlPolicy.Next(seed.Tenant.Id, seed.Project.Id, null,
+                new Dictionary<AgentControl, ControlMode> { [AgentControl.AgentPointers] = ControlMode.Enforce }, seed.Owner.Id, "We choose the repositories."));
+            await db.SaveChangesAsync();
+        }
+
+        using var agentClient = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Planner.Id.Value);
+        using var propose = await agentClient.PostAsJsonAsync($"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc",
+            new JsonRpcRequest("2.0", 1, McpMethods.CallTool, new { name = "propose_initial_plan", arguments = MinimalPlan($"import-{Guid.NewGuid():N}") }));
+        using var proposed = await propose.Content.ReadFromJsonAsync<JsonDocument>();
+        var proposalId = McpJson.Payload(proposed!.RootElement).GetProperty("id").GetGuid();
+        using var ownerClient = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        using var approve = await ownerClient.PostAsJsonAsync(
+            $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/plan-import-proposals/{proposalId}/approve", new DecideInitialPlanProposalRequest("Looks good"));
+        Assert.Equal(HttpStatusCode.OK, approve.StatusCode);
+
+        // Approving the plan is not accepting its repository: that is decided on Source control.
+        using var check = _factory.Services.CreateScope();
+        var pointer = await check.ServiceProvider.GetRequiredService<DevWeaveDbContext>().CodebaseTargets.SingleAsync(row => row.ProjectId == seed.Project.Id);
+        Assert.Equal((CodebaseTargetState.Proposed, false, seed.Planner.Id), (pointer.State, pointer.IsPrimary, pointer.AddedByAgent));
     }
 
     [Fact]

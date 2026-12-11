@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { AwaitingReviewPanel } from '../components/AwaitingReviewPanel';
 import { GettingStarted } from '../components/GettingStarted';
+import { HistoryList } from '../components/HistoryList';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { PlanVersionStatusCard } from '../components/PlanVersionStatusCard';
 import { SpecStatusCard } from '../components/SpecStatusCard';
@@ -14,6 +15,7 @@ import { channelMessageCount } from '../lib/coordination';
 import { formatWhen, shortId } from '../lib/format';
 import { knowledgeKind } from '../lib/knowledgeKind';
 import { humanizeMetric } from '../lib/metricLabels';
+import { groupPointers } from '../lib/sourceControl';
 import type { CodebaseTarget } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
@@ -29,6 +31,8 @@ export function TenantAppsPage() {
     run,
     refreshProjects,
     refresh,
+    managesWorkspace,
+    knowledge,
   } = useWorkspace();
 
   const [form, setForm] = useState({ name: '', key: '', description: '' });
@@ -93,9 +97,10 @@ export function TenantAppsPage() {
         ) : null}
       </section>
 
-      <GettingStarted />
+      {knowledge.length === 0 ? <GettingStarted /> : null}
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+      <div className={`grid gap-6 ${managesWorkspace === false ? '' : 'xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]'}`}>
+        {managesWorkspace === false ? null : (
         <div className="order-2 xl:order-1" id="new-application">
         <Panel title="New application" subtitle="Creates a project under your tenant.">
           <form className="space-y-3 px-5 py-4" onSubmit={onCreate}>
@@ -146,6 +151,7 @@ export function TenantAppsPage() {
           </form>
         </Panel>
         </div>
+        )}
 
         <div className="order-1 xl:order-2">
         <Panel
@@ -243,11 +249,12 @@ const planningSteps = [
 
 /** Status of the application chosen in the list above. */
 function SelectedApplication() {
-  const { tenantId, project, metrics, knowledge, workItems, evidence, activities, campaigns, channels, live } =
+  const { tenantId, project, metrics, knowledge, workItems, evidence, campaigns, channels, live } =
     useWorkspace();
   const templates = useTemplates();
   const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
-  const [codebaseTargets, setCodebaseTargets] = useState<CodebaseTarget[]>([]);
+  /** How many repositories the project has, or null while that is not known. */
+  const [repositories, setRepositories] = useState<number | null>(null);
 
   const cards = metrics.length
     ? metrics.slice(0, 4)
@@ -260,19 +267,15 @@ function SelectedApplication() {
 
   useEffect(() => {
     let cancelled = false;
-    if (!live || !tenantId || !project) {
-      setCodebaseTargets([]);
-      return;
-    }
+    setRepositories(null);
+    if (!live || !tenantId || !project) return;
     apiFetch<CodebaseTarget[]>(
       `/tenants/${tenantId}/projects/${project.id}/coordination/codebase-targets`,
     )
       .then((rows) => {
-        if (!cancelled) setCodebaseTargets(Array.isArray(rows) ? rows : []);
+        if (!cancelled && Array.isArray(rows)) setRepositories(groupPointers(rows).length);
       })
-      .catch(() => {
-        if (!cancelled) setCodebaseTargets([]);
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -300,6 +303,10 @@ function SelectedApplication() {
       </div>
 
       <AwaitingReviewPanel />
+      <Panel title="What happened lately" subtitle="Who did what, newest first." actions={<Link className="text-xs font-semibold text-[var(--signal)] hover:underline" to="/activity">See all →</Link>}>
+        <HistoryList limit={6} />
+      </Panel>
+      {knowledge.length === 0 ? null : <GettingStarted />}
       <AgentPushCallout pendingPlanImports={0} channelMessageCount={postedMessages} />
 
       <div className="space-y-4">
@@ -337,33 +344,10 @@ function SelectedApplication() {
         <SpecStatusCard />
       </div>
 
-      <Panel
-        title="Linked repositories"
-        subtitle="Git-host identity only. Source and history stay in the remote. Campaigns pick a target on Coordination."
-      >
-        {codebaseTargets.length === 0 ? (
-          <EmptyState label="No git repositories registered yet. Planning agents send owner/name + branch + SHA via propose_initial_plan or register_codebase_target." />
-        ) : (
-          <div className="divide-y divide-[var(--line)]">
-            {codebaseTargets.map((target) => (
-              <Row
-                key={target.id}
-                title={`${target.provider}:${target.repositoryId}`}
-                subtitle={`${target.targetBranch} · ${target.baseCommitSha.slice(0, 12)}`}
-                meta={
-                  target.browseUrl ? (
-                    <a className="text-xs font-semibold text-[var(--signal)] hover:underline" href={target.browseUrl} target="_blank" rel="noreferrer">
-                      Open host
-                    </a>
-                  ) : (
-                    <span className="font-mono text-[11px] text-[var(--muted)]">{target.canonicalRef}</span>
-                  )
-                }
-              />
-            ))}
-          </div>
-        )}
-      </Panel>
+      <p className="panel rounded-2xl px-5 py-4 text-sm">
+        <Link className="font-semibold text-[var(--signal)] hover:underline" to="/source-control#repositories">Source control</Link>
+        {repositories === null ? null : <>: {repositories === 0 ? 'no repository yet' : `${repositories} ${repositories === 1 ? 'repository' : 'repositories'}`}</>}
+      </p>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((metric) => (
@@ -375,24 +359,7 @@ function SelectedApplication() {
         ))}
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-2">
-        <Panel title="Activity timeline" subtitle="Recent provenance across the project (AC-11).">
-          {activities.length === 0 ? (
-            <EmptyState label="No activities yet." />
-          ) : (
-            <div className="divide-y divide-[var(--line)]">
-              {activities.slice(0, 8).map((activity) => (
-                <Row
-                  key={activity.id}
-                  title={`${activity.type} · ${activity.status}`}
-                  subtitle={activity.purpose}
-                  meta={<span className="text-xs text-[var(--muted)]">{formatWhen(activity.startedAt)}</span>}
-                />
-              ))}
-            </div>
-          )}
-        </Panel>
-
+      <div className="grid gap-6">
         <Panel title="Knowledge snapshot" subtitle="Lifecycle and verification states stay independent (UI-03).">
           {knowledge.length === 0 ? (
             <EmptyState

@@ -283,11 +283,6 @@ public sealed class TwoRuntimeCoordinationAcceptanceTests : IClassFixture<Identi
         Assert.Contains("CustomerManaged", listed, StringComparison.Ordinal);
         Assert.Contains("DevWeaveManaged", listed, StringComparison.Ordinal);
 
-        var targetResponse = await human.PostAsJsonAsync($"{basePath}/codebase-targets",
-            new CodebaseTargetDraft("github", "acme/hybrid", "main", "abc1234"), Json);
-        targetResponse.EnsureSuccessStatusCode();
-        var targetId = (await targetResponse.Content.ReadFromJsonAsync<IdResponse>(Json))!.Id;
-
         async Task<Guid> QueueReference(HttpClient client, Guid packageId, Guid runtimeId, string key)
         {
             var leaseResponse = await client.PostAsJsonAsync($"{basePath}/leases",
@@ -296,7 +291,7 @@ public sealed class TwoRuntimeCoordinationAcceptanceTests : IClassFixture<Identi
             client.DefaultRequestHeaders.Remove("X-Runtime-Id");
             client.DefaultRequestHeaders.Add("X-Runtime-Id", runtimeId.ToString());
             var changeResponse = await client.PostAsJsonAsync($"{basePath}/change-sets",
-                new ChangeSetDraft(packageId, targetId, $"github:pr/{key}", "def5678", new[] { $"{key}/Program.cs" }), Json);
+                new ChangeSetDraft(packageId, campaignTargetId, $"github:pr/{key}", "def5678", new[] { $"{key}/Program.cs" }), Json);
             changeResponse.EnsureSuccessStatusCode();
             var changeSetId = (await changeResponse.Content.ReadFromJsonAsync<IdResponse>(Json))!.Id;
             var queueResponse = await human.PostAsJsonAsync($"{basePath}/integration-queue",
@@ -498,6 +493,212 @@ public sealed class TwoRuntimeCoordinationAcceptanceTests : IClassFixture<Identi
         Assert.NotEqual(leaseA.Fence, reassigned.Fence);
         Assert.Equal(runtimeB, reassigned.RuntimeId);
     }
+
+    [Fact]
+    public async Task An_agent_registers_a_runtime_only_in_its_own_name()
+    {
+        using var two = await ArrangeTwoAgentsAsync();
+
+        var impostor = await two.ClientB.PostAsJsonAsync($"{two.BasePath}/runtimes",
+            new RuntimeRegistration(two.AgentA, "laptop-b", "1.0", new[] { "code.write" }, $"attest-impostor-{Guid.NewGuid():N}"), Json);
+        await AssertRefusedAsync(impostor, "its own name");
+        Assert.Equal(2, (await ListRuntimesAsync(two)).Length);
+
+        // Leaving the id out registers the runtime to the caller, as register_runtime does over MCP.
+        var unnamed = await two.ClientB.PostAsJsonAsync($"{two.BasePath}/runtimes",
+            new RuntimeRegistration(Guid.Empty, "laptop-b2", "1.0", new[] { "code.write" }, $"attest-b2-{Guid.NewGuid():N}"), Json);
+        Assert.Equal(HttpStatusCode.Created, unnamed.StatusCode);
+        var unnamedId = (await unnamed.Content.ReadFromJsonAsync<IdResponse>(Json))!.Id;
+
+        var runtimes = await ListRuntimesAsync(two);
+        Assert.Equal(two.AgentA, Assert.Single(runtimes, r => r.Id == two.RuntimeA).PrincipalId);
+        Assert.Equal(two.AgentB, Assert.Single(runtimes, r => r.Id == two.RuntimeB).PrincipalId);
+        Assert.Equal(two.AgentB, Assert.Single(runtimes, r => r.Id == unnamedId).PrincipalId);
+    }
+
+    [Fact]
+    public async Task An_agent_cannot_take_a_lease_on_another_agents_runtime()
+    {
+        using var two = await ArrangeTwoAgentsAsync();
+
+        var stolen = await two.ClientB.PostAsJsonAsync($"{two.BasePath}/leases",
+            new LeaseRequest(two.PackageId, two.RuntimeA, "paths:/payments", DateTimeOffset.UtcNow.AddHours(1), 0, "lease-stolen"), Json);
+        await AssertRefusedAsync(stolen, "another agent");
+        Assert.Empty(await ListLeasesAsync(two));
+
+        var own = await two.ClientA.PostAsJsonAsync($"{two.BasePath}/leases",
+            new LeaseRequest(two.PackageId, two.RuntimeA, "paths:/payments", DateTimeOffset.UtcNow.AddHours(1), 0, "lease-own"), Json);
+        Assert.Equal(HttpStatusCode.Created, own.StatusCode);
+        Assert.Equal(two.RuntimeA, Assert.Single(await ListLeasesAsync(two)).RuntimeId);
+    }
+
+    [Fact]
+    public async Task An_agent_cannot_heartbeat_another_agents_runtime()
+    {
+        using var two = await ArrangeTwoAgentsAsync();
+        var before = Assert.Single(await ListRuntimesAsync(two), r => r.Id == two.RuntimeA).LastHeartbeatAt;
+
+        var foreign = await two.ClientB.PostAsync($"{two.BasePath}/runtimes/{two.RuntimeA}/heartbeat", null);
+        await AssertRefusedAsync(foreign, "another agent");
+        Assert.Equal(before, Assert.Single(await ListRuntimesAsync(two), r => r.Id == two.RuntimeA).LastHeartbeatAt);
+
+        var own = await two.ClientA.PostAsync($"{two.BasePath}/runtimes/{two.RuntimeA}/heartbeat", null);
+        Assert.Equal(HttpStatusCode.NoContent, own.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_agent_cannot_revoke_another_agents_runtime_but_a_person_can()
+    {
+        using var two = await ArrangeTwoAgentsAsync();
+        var held = await two.ClientA.PostAsJsonAsync($"{two.BasePath}/leases",
+            new LeaseRequest(two.PackageId, two.RuntimeA, "paths:/payments", DateTimeOffset.UtcNow.AddHours(1), 0, "lease-held"), Json);
+        Assert.Equal(HttpStatusCode.Created, held.StatusCode);
+
+        var foreign = await two.ClientB.PostAsync($"{two.BasePath}/runtimes/{two.RuntimeA}/revoke", null);
+        await AssertRefusedAsync(foreign, "another agent");
+        Assert.Equal("Connected", Assert.Single(await ListRuntimesAsync(two), r => r.Id == two.RuntimeA).Status);
+        Assert.Equal(two.RuntimeA, Assert.Single(await ListLeasesAsync(two)).RuntimeId);
+
+        // An agent may still disconnect its own runtime.
+        var own = await two.ClientB.PostAsync($"{two.BasePath}/runtimes/{two.RuntimeB}/revoke", null);
+        Assert.Equal(HttpStatusCode.NoContent, own.StatusCode);
+        Assert.Equal("Disconnected", Assert.Single(await ListRuntimesAsync(two), r => r.Id == two.RuntimeB).Status);
+
+        // A person may revoke any runtime in the project, as Studio's Agents page does.
+        var person = await two.Human.PostAsync($"{two.BasePath}/runtimes/{two.RuntimeA}/revoke", null);
+        Assert.Equal(HttpStatusCode.NoContent, person.StatusCode);
+        Assert.Equal("Disconnected", Assert.Single(await ListRuntimesAsync(two), r => r.Id == two.RuntimeA).Status);
+        Assert.Empty(await ListLeasesAsync(two));
+    }
+
+    [Fact]
+    public async Task An_agent_cannot_renew_or_release_a_lease_through_another_agents_runtime()
+    {
+        using var two = await ArrangeTwoAgentsAsync();
+        var held = await two.ClientA.PostAsJsonAsync($"{two.BasePath}/leases",
+            new LeaseRequest(two.PackageId, two.RuntimeA, "paths:/payments", DateTimeOffset.UtcNow.AddHours(1), 0, "lease-held"), Json);
+        Assert.Equal(HttpStatusCode.Created, held.StatusCode);
+        var lease = (await held.Content.ReadFromJsonAsync<LeaseView>(Json))!;
+
+        // Agent B names agent A's runtime, which does hold the lease.
+        two.ClientB.DefaultRequestHeaders.Add("X-Runtime-Id", two.RuntimeA.ToString());
+        var renew = await two.ClientB.PostAsJsonAsync($"{two.BasePath}/leases/{lease.Id}/renew",
+            new { expectedFence = lease.Fence, expiresAt = DateTimeOffset.UtcNow.AddHours(2) }, Json);
+        await AssertRefusedAsync(renew, "another agent");
+        var release = await two.ClientB.PostAsJsonAsync($"{two.BasePath}/leases/{lease.Id}/release",
+            new { expectedFence = lease.Fence }, Json);
+        await AssertRefusedAsync(release, "another agent");
+
+        var still = Assert.Single(await ListLeasesAsync(two));
+        Assert.Equal(lease.Id, still.Id);
+        Assert.True(still.ExpiresAt < lease.ExpiresAt.AddSeconds(1), "The refused renew must not extend the lease.");
+
+        two.ClientA.DefaultRequestHeaders.Add("X-Runtime-Id", two.RuntimeA.ToString());
+        var ownRenew = await two.ClientA.PostAsJsonAsync($"{two.BasePath}/leases/{lease.Id}/renew",
+            new { expectedFence = lease.Fence, expiresAt = DateTimeOffset.UtcNow.AddHours(2) }, Json);
+        Assert.Equal(HttpStatusCode.OK, ownRenew.StatusCode);
+        var renewed = (await ownRenew.Content.ReadFromJsonAsync<LeaseView>(Json))!;
+        var ownRelease = await two.ClientA.PostAsJsonAsync($"{two.BasePath}/leases/{lease.Id}/release",
+            new { expectedFence = renewed.Fence }, Json);
+        Assert.Equal(HttpStatusCode.NoContent, ownRelease.StatusCode);
+        Assert.Empty(await ListLeasesAsync(two));
+    }
+
+    [Fact]
+    public async Task An_agent_cannot_offer_or_send_a_message_as_another_agents_runtime()
+    {
+        using var two = await ArrangeTwoAgentsAsync();
+
+        var foreignOffer = await two.ClientB.PostAsJsonAsync($"{two.BasePath}/offers",
+            new OfferDraft(two.CampaignId, two.RuntimeA, new[] { "code.write" }, DateTimeOffset.UtcNow.AddHours(1)), Json);
+        await AssertRefusedAsync(foreignOffer, "another agent");
+        var ownOffer = await two.ClientB.PostAsJsonAsync($"{two.BasePath}/offers",
+            new OfferDraft(two.CampaignId, two.RuntimeB, new[] { "code.write" }, DateTimeOffset.UtcNow.AddHours(1)), Json);
+        Assert.Equal(HttpStatusCode.Created, ownOffer.StatusCode);
+
+        var channelId = await PostIdAsync(two.Human, $"{two.BasePath}/channels", new ChannelDraft("Campaign", two.CampaignId, null));
+        MessageDraft Message(string key) => new(
+            channelId, "Status", "1.0", "{\"note\":\"payments ready\"}", Array.Empty<ResourceRef>(), null, key);
+
+        two.ClientB.DefaultRequestHeaders.Add("X-Runtime-Id", two.RuntimeA.ToString());
+        var foreignSend = await two.ClientB.PostAsJsonAsync(
+            $"{two.BasePath}/channels/{channelId}/messages", Message($"msg-foreign-{Guid.NewGuid():N}"), Json);
+        await AssertRefusedAsync(foreignSend, "another agent");
+
+        two.ClientB.DefaultRequestHeaders.Remove("X-Runtime-Id");
+        two.ClientB.DefaultRequestHeaders.Add("X-Runtime-Id", two.RuntimeB.ToString());
+        var ownSend = await two.ClientB.PostAsJsonAsync(
+            $"{two.BasePath}/channels/{channelId}/messages", Message($"msg-own-{Guid.NewGuid():N}"), Json);
+        Assert.Equal(HttpStatusCode.OK, ownSend.StatusCode);
+    }
+
+    private sealed record TwoAgents(
+        string BasePath,
+        HttpClient Human,
+        Guid AgentA,
+        Guid AgentB,
+        HttpClient ClientA,
+        HttpClient ClientB,
+        Guid RuntimeA,
+        Guid RuntimeB,
+        Guid CampaignId,
+        Guid PackageId) : IDisposable
+    {
+        public void Dispose()
+        {
+            Human.Dispose();
+            ClientA.Dispose();
+            ClientB.Dispose();
+        }
+    }
+
+    /// <summary>Two agents in one project, each with its own connected runtime, and one open package.</summary>
+    private async Task<TwoAgents> ArrangeTwoAgentsAsync()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..12];
+        var tenant = await CreateTenantAsync($"Own {suffix}");
+        var owner = await CreateOwnerAsync(tenant.Id, $"lead-{suffix}@example.test");
+        var human = _factory.CreateAuthenticatedHumanClient(tenant.Id, owner.Id);
+        var profile = await CreateLifecycleProfileAsync(tenant.Id, $"w{suffix}"[..12], "Own", "1");
+        var project = await CreateProjectAsync(tenant.Id, $"w{suffix}"[..12], profile.Id, owner.Id);
+        var basePath = $"/tenants/{tenant.Id}/projects/{project.Id}/coordination";
+        var agentA = await CreateAgentAsync(tenant.Id, $"a-{suffix}@example.test");
+        var agentB = await CreateAgentAsync(tenant.Id, $"b-{suffix}@example.test");
+        await GrantProjectAccessAsync(tenant.Id, project.Id, agentA.Id, owner.Id);
+        await GrantProjectAccessAsync(tenant.Id, project.Id, agentB.Id, owner.Id);
+        var clientA = _factory.CreateAuthenticatedAgentClient(tenant.Id, agentA.Id);
+        var clientB = _factory.CreateAuthenticatedAgentClient(tenant.Id, agentB.Id);
+
+        await SeedApprovedPlanAsync(tenant.Id, project.Id, owner.Id);
+        var baselineId = await LockBaselineAsync(human, tenant.Id, project.Id, "Own runtimes");
+        var targetId = await PinTargetAsync(human, tenant.Id, project.Id, $"acme/own-{suffix}");
+        var campaignId = await CreateCampaignAsync(human, basePath, baselineId, targetId, $"Own runtimes {suffix}");
+        var runtimeA = await RegisterRuntimeAsync(clientA, basePath, agentA.Id, "laptop-a", new[] { "code.write" });
+        var runtimeB = await RegisterRuntimeAsync(clientB, basePath, agentB.Id, "laptop-b", new[] { "code.write" });
+        var packageId = await PostIdAsync(human, $"{basePath}/packages",
+            new PackageDraft(campaignId, baselineId, "Payments", Array.Empty<Guid>(), Array.Empty<string>(), Array.Empty<string>()));
+
+        return new TwoAgents(basePath, human, agentA.Id, agentB.Id, clientA, clientB, runtimeA, runtimeB, campaignId, packageId);
+    }
+
+    /// <summary>A refusal is HTTP 403 with a JSON <c>error</c>, never the bearer Forbid result (HTTP 500 here).</summary>
+    private static async Task AssertRefusedAsync(HttpResponseMessage response, string reason)
+    {
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Contains(reason, body.RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
+    }
+
+    private async Task<RuntimeRow[]> ListRuntimesAsync(TwoAgents two) =>
+        (await two.Human.GetFromJsonAsync<RuntimeRow[]>($"{two.BasePath}/runtimes", Json))!;
+
+    private async Task<LeaseRow[]> ListLeasesAsync(TwoAgents two) =>
+        (await two.Human.GetFromJsonAsync<LeaseRow[]>($"{two.BasePath}/leases", Json))!;
+
+    private sealed record RuntimeRow(Guid Id, Guid PrincipalId, string Status, DateTimeOffset? LastHeartbeatAt);
+
+    private sealed record LeaseRow(Guid Id, Guid RuntimeId, DateTimeOffset ExpiresAt);
 
     private async Task<Guid> PostIdAsync(HttpClient client, string path, object body)
     {

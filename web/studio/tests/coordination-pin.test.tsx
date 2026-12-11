@@ -54,6 +54,8 @@ describe('campaign pin', () => {
     );
 
     expect(await screen.findByText('Pinned campaign')).toBeTruthy();
-    expect(screen.getByText('Mediated · acme/r1a@abc1234')).toBeTruthy();
+    const pin = screen.getByRole('link', { name: 'acme/r1a@abc1234' });
+    expect(pin.getAttribute('href')).toBe('/source-control#pins');
+    expect(pin.parentElement!.textContent).toBe('Mediated · acme/r1a@abc1234');
   });
 });

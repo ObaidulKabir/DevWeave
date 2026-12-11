@@ -16,6 +16,7 @@ import { StateBadge } from '../components/StateBadge';
 import { ApiError, apiFetch } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import type {
+  AgentStop,
   Campaign,
   CoordinationChannel,
   CoordinationMessage,
@@ -25,6 +26,7 @@ import type {
   WorkPackageStatus,
 } from '../lib/types';
 import { messagePayloadText, summarizeCoordinationPayload } from '../lib/coordination';
+import { isOnline, presenceWords } from '../lib/presence';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 const POLL_MS = 4000;
@@ -42,11 +44,15 @@ interface FeedItem {
   detail: string;
   tone: 'neutral' | 'ok' | 'warn' | 'signal';
   claim?: boolean;
+  /** Where the reader finds more about it. */
+  link?: { to: string; text: string };
 }
 
 interface LiveSnapshot {
   planStatus: PlanStatus | null;
   runtimes: Runtime[];
+  /** Agents an Owner or Admin stopped. */
+  stopped: Set<string>;
   leases: Lease[];
   packages: WorkPackageStatus[];
   channels: CoordinationChannel[];
@@ -56,20 +62,12 @@ interface LiveSnapshot {
 const EMPTY: LiveSnapshot = {
   planStatus: null,
   runtimes: [],
+  stopped: new Set(),
   leases: [],
   packages: [],
   channels: [],
   messages: [],
 };
-
-function isActiveRuntime(runtime: Runtime, now: number): boolean {
-  if (runtime.status.toLowerCase() === 'revoked' || runtime.status.toLowerCase() === 'disconnected') {
-    return false;
-  }
-  if (!runtime.lastHeartbeatAt) return runtime.status.toLowerCase() === 'active';
-  const hb = new Date(runtime.lastHeartbeatAt).getTime();
-  return Number.isFinite(hb) && now - hb < 90_000;
-}
 
 function pageItems<T>(payload: unknown, preferredKey?: string): T[] {
   if (Array.isArray(payload)) return payload as T[];
@@ -122,9 +120,10 @@ export function LiveOperationsPage() {
         }
       };
 
-      const [planStatus, runtimes, leases, channels, ...packageBatches] = await Promise.all([
+      const [planStatus, runtimes, stops, leases, channels, ...packageBatches] = await Promise.all([
         soft<PlanStatus | null>(`${base}/plan-status`, null),
         soft(`${base}/runtimes`, [] as Runtime[]),
+        soft(`${base}/stops`, [] as AgentStop[]),
         soft(`${base}/leases`, [] as Lease[]),
         soft(`${base}/channels`, [] as CoordinationChannel[]),
         ...activeCampaigns.map((campaign) =>
@@ -157,6 +156,7 @@ export function LiveOperationsPage() {
       const next: LiveSnapshot = {
         planStatus: planStatus && Array.isArray(planStatus.campaigns) ? planStatus : null,
         runtimes: pageItems<Runtime>(runtimes),
+        stopped: new Set(pageItems<AgentStop>(stops).map((stop) => stop.agentId)),
         leases: pageItems<Lease>(leases),
         packages,
         channels: channelList,
@@ -210,7 +210,7 @@ export function LiveOperationsPage() {
 
   const now = Date.now();
   const runtimes = snapshot.runtimes.length ? snapshot.runtimes : contextRuntimes;
-  const activeRuntimes = runtimes.filter((r) => isActiveRuntime(r, now));
+  const activeRuntimes = runtimes.filter((r) => isOnline(r, now) && !snapshot.stopped.has(r.principalId));
   const campaignById = useMemo(() => {
     const map = new Map<string, Campaign>();
     for (const c of campaigns) map.set(c.id, c);
@@ -257,7 +257,7 @@ export function LiveOperationsPage() {
         </div>
 
         <div className="relative mt-6 grid gap-3 sm:grid-cols-4">
-          <Stat label="Active runtimes" value={String(activeRuntimes.length)} hint={`${runtimes.length} registered`} />
+          <Stat label="Agents online" value={String(activeRuntimes.length)} hint={`${runtimes.length} connected before`} />
           <Stat label="Open leases" value={String(snapshot.leases.length)} hint="Exclusive path scopes" />
           <Stat
             label="Work packages"
@@ -337,6 +337,7 @@ export function LiveOperationsPage() {
                   </div>
                   <p className="mt-1.5 text-sm font-semibold text-[var(--ink)]">{item.title}</p>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">{item.detail}</p>
+                  {item.link ? <Link className="mt-1 inline-block text-xs font-semibold text-[var(--signal)] hover:underline" to={item.link.to}>{item.link.text}</Link> : null}
                 </li>
               ))}
             </ol>
@@ -404,18 +405,18 @@ function buildFeed(
       id: `wt:${wt.id}`,
       kind: 'workthrough',
       at: wt.recordedAt,
-      title: `${pkg.key} · ${wt.kind}`,
+      title: `${pkg.objective} · ${wt.kind === 'Blocked' ? 'stuck' : 'works'}`,
       detail: [
         campaign?.objective ?? shortId(pkg.campaignId),
         wt.outcome,
         wt.kind === 'Blocked' && wt.blockedReason ? `Blocked: ${wt.blockedReason}` : null,
         wt.whatSucceeded ? `Succeeded: ${wt.whatSucceeded}` : null,
-        wt.changeSetId ? `change-set ${shortId(wt.changeSetId)}` : null,
       ]
         .filter(Boolean)
         .join(' · '),
       tone: wt.kind === 'Blocked' ? 'warn' : 'ok',
       claim: true,
+      link: wt.changeSetId ? { to: `/source-control#package-${pkg.id}`, text: 'See its commit' } : undefined,
     });
   }
 
@@ -425,8 +426,8 @@ function buildFeed(
       id: `lease:${lease.id}`,
       kind: 'lease',
       at: lease.createdAt ?? lease.expiresAt,
-      title: `Lease on ${pkg?.key ?? shortId(lease.workPackageId)}`,
-      detail: `Scope ${lease.resourceScope} · runtime ${shortId(lease.runtimeId)} · expires ${formatWhen(lease.expiresAt)}`,
+      title: `Taken: ${pkg?.objective ?? 'work of another campaign'}`,
+      detail: `${lease.resourceScope}, by ${snapshot.runtimes.find((runtime) => runtime.id === lease.runtimeId)?.runtimeClass ?? 'an agent'}, until ${formatWhen(lease.expiresAt)}`,
       tone: 'neutral',
     });
   }
@@ -439,7 +440,7 @@ function buildFeed(
       at: runtime.lastHeartbeatAt,
       title: `${runtime.runtimeClass} heartbeat`,
       detail: `${runtime.status} · agent ${shortId(runtime.principalId)}`,
-      tone: isActiveRuntime(runtime, Date.now()) ? 'ok' : 'warn',
+      tone: isOnline(runtime, Date.now()) ? 'ok' : 'warn',
     });
   }
 
@@ -500,8 +501,8 @@ function OperationsDiagram({
   const packageNodes: DiagramNode[] = shownPackages.map((p) => ({
     id: `p:${p.id}`,
     lane: 1,
-    label: p.key || shortId(p.id),
-    sub: `${p.status}${p.canProgress ? '' : ' · blocked'}`,
+    label: p.objective || p.key,
+    sub: `${leases.some((lease) => lease.workPackageId === p.id) ? 'Taken' : p.status}${p.canProgress ? '' : ' · blocked'}`,
     dim: !p.onCurrentPlan || !p.canProgress,
   }));
 
@@ -509,15 +510,15 @@ function OperationsDiagram({
     id: `l:${l.id}`,
     lane: 2,
     label: (l.resourceScope ?? shortId(l.id)).slice(0, 36),
-    sub: `→ ${shortId(l.runtimeId)} · fence ${l.fence}`,
+    sub: `until ${formatWhen(l.expiresAt)}`,
   }));
 
   const runtimeNodes: DiagramNode[] = runtimes.slice(0, 10).map((r) => ({
     id: `r:${r.id}`,
     lane: 3,
     label: r.runtimeClass,
-    sub: `${r.status}${isActiveRuntime(r, now) ? ' · live' : ''}`,
-    dim: !isActiveRuntime(r, now),
+    sub: presenceWords(r, now),
+    dim: !isOnline(r, now),
   }));
 
   const nodes = [...campaignNodes, ...packageNodes, ...leaseNodes, ...runtimeNodes];

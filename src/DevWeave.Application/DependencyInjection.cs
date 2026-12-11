@@ -65,6 +65,13 @@ public static class DependencyInjection
         services.AddScoped<CreateKnowledgeItem>();
         services.AddScoped<PlanDesignService>();
         services.AddScoped<ImplementationBundles>();
+        services.AddScoped<SourceControl.ManageRepositories>();
+        services.AddScoped<SourceControl.ReceiveGitHubMessage>();
+        services.AddScoped<SourceControl.PullRequestReader>();
+        services.AddScoped<SourceControl.RepositoryPointers>();
+        services.AddScoped<SourceControl.SourceControlRules>();
+        services.AddScoped<SourceControl.WatchPushes>();
+        services.AddScoped<SourceControl.SourceControlReader>();
         services.AddScoped<DevWeave.Application.Assistant.AssistantService>();
         services.AddScoped<DevWeave.Application.Knowledge.KnowledgeNeighbourhood>();
         services.AddScoped<DevWeave.Application.Knowledge.KnowledgeQuestionService>();
@@ -179,6 +186,8 @@ public static class DependencyInjection
         var coordinationService = typeof(CoordinationService);
         services.AddScoped<ICoordinationChannels>(sp => sp.GetRequiredService<CoordinationService>());
         services.AddScoped<IRuntimeRegistry>(sp => sp.GetRequiredService<CoordinationService>());
+        services.AddScoped<AgentStops>();
+        services.AddScoped<ProjectHistory>();
         services.AddScoped<ICampaignCoordinator>(sp => sp.GetRequiredService<CoordinationService>());
         services.AddScoped<ILeaseAuthority>(sp => sp.GetRequiredService<CoordinationService>());
         services.AddScoped<IPlanBaselines>(sp => sp.GetRequiredService<CoordinationService>());

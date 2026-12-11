@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 using DevWeave.Infrastructure.Security;
+using DevWeave.Domain.Agents;
 using DevWeave.Domain.Identity;
 using DevWeave.Contracts.Identity.V1;
 using DevWeave.Contracts.Projects.V1;
@@ -243,12 +244,36 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
     public HttpClient CreateAuthenticatedAgentClient(Guid tenantId, Guid principalId)
     {
         var client = CreateClient();
-        var service = new HmacAccessTokenService(TestAgentSigningKey);
         client.DefaultRequestHeaders.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue(
-                "Bearer",
-                service.Issue(new TenantId(tenantId), new PrincipalId(principalId), PrincipalType.AiAgent, TimeSpan.FromHours(1)));
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", IssueAgentToken(Services, tenantId, principalId));
         return client;
+    }
+
+    /// <summary>
+    /// A token made with the agent's own key, as the sign-in gives it. An agent that has no working key gets one first,
+    /// because a token does nothing without it.
+    /// </summary>
+    public static string IssueAgentToken(IServiceProvider services, Guid tenantId, Guid agentId) =>
+        Task.Run(() => IssueAgentTokenAsync(services, tenantId, agentId)).GetAwaiter().GetResult();
+
+    private static async Task<string> IssueAgentTokenAsync(IServiceProvider services, Guid tenantId, Guid agentId)
+    {
+        using var scope = services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<ITenantContext>().TenantId = tenantId;
+        var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+        var tenant = new TenantId(tenantId);
+        var agent = new PrincipalId(agentId);
+        var key = (await db.AgentCredentials.Where(k => k.TenantId == tenant && k.AgentId == agent).ToListAsync())
+            .FirstOrDefault(k => k.IsActive(DateTimeOffset.UtcNow));
+        if (key is null)
+        {
+            key = AgentCredential.Issue(tenant, agent, "Test key", "not-a-real-hash", expiresAt: null);
+            db.AgentCredentials.Add(key);
+            await db.SaveChangesAsync();
+        }
+
+        return scope.ServiceProvider.GetRequiredService<IAccessTokenService>()
+            .Issue(tenant, agent, PrincipalType.AiAgent, TimeSpan.FromHours(1), key.Id);
     }
 
     public HttpClient CreatePlatformAdminClient(Guid tenantId, Guid principalId)

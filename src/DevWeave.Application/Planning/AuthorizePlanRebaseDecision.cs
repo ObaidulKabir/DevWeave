@@ -3,6 +3,7 @@ using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Application.Coordination;
 using DevWeave.Application.Lifecycle;
+using DevWeave.Domain.Audit;
 using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Planning;
@@ -23,6 +24,8 @@ public sealed class AuthorizePlanRebaseDecision
     private readonly ITransactionalOutbox _outbox;
     private readonly IProjectMembershipRepository _memberships;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IContentInspector? _inspector;
+    private readonly IAuditRepository? _audit;
 
     public AuthorizePlanRebaseDecision(
         IImpactAnalysisReportRepository reports,
@@ -30,7 +33,9 @@ public sealed class AuthorizePlanRebaseDecision
         ICoordinationRepository coordination,
         ITransactionalOutbox outbox,
         IProjectMembershipRepository memberships,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IContentInspector? inspector = null,
+        IAuditRepository? audit = null)
     {
         _reports = reports;
         _decisions = decisions;
@@ -38,6 +43,8 @@ public sealed class AuthorizePlanRebaseDecision
         _outbox = outbox;
         _memberships = memberships;
         _unitOfWork = unitOfWork;
+        _inspector = inspector;
+        _audit = audit;
     }
 
     public async Task<PlanRebaseDecision> ExecuteAsync(
@@ -63,6 +70,10 @@ public sealed class AuthorizePlanRebaseDecision
         if (package.ProjectId != report.ProjectId)
             throw new NotFoundException($"Work package '{workPackageId}' was not found within this project.");
 
+        if (_inspector is not null && await _inspector.InspectAsync(string.Empty, "text/plain", System.Text.Encoding.UTF8.GetBytes(reason ?? string.Empty), ct)
+                is { Verdict: not ContentVerdict.Allow } refused)
+            throw new ArgumentException($"The content policy does not allow this reason. {string.Join(" ", refused.Reasons)}");
+
         if (package.IsUnscoped && kind is PlanRebaseDecisionKind.ContinueUnchanged
                 or PlanRebaseDecisionKind.ContinueAfterContextRefresh)
         {
@@ -77,7 +88,7 @@ public sealed class AuthorizePlanRebaseDecision
             impactReportId,
             kind,
             authorizedBy,
-            reason);
+            reason!);
 
         if (decision.CreatesContinuation)
         {
@@ -116,8 +127,18 @@ public sealed class AuthorizePlanRebaseDecision
                 package.Cancel();
             }
         }
+        else if (kind is PlanRebaseDecisionKind.Cancel && package.IsOpen)
+        {
+            // Dropped work is closed, so that nobody is asked about it again and no agent can take it.
+            foreach (var lease in (await _coordination.ListLeasesByWorkPackageAsync(tenantId, package.Id, ct)).Where(lease => lease.Status == LeaseStatus.Active))
+                lease.Revoke();
+            package.Cancel();
+        }
 
         await _decisions.AddAsync(decision, ct);
+        if (_audit is not null)
+            await _audit.AddAsync(AuditRecord.Record(tenantId, authorizedBy, "work.stopped.decided", "WorkPackage", package.Id.Value.ToString(),
+                JsonSerializer.Serialize(new { projectId = projectId.Value, subject = package.Objective, kind = kind.ToString(), reason = decision.Reason })), ct);
 
         await _outbox.EnqueueAsync(
             new AuthorizedScope(

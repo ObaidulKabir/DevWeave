@@ -62,7 +62,12 @@ public sealed record CodebaseTargetView(
     string BaseCommitSha,
     string CanonicalRef,
     string? BrowseUrl,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string State = "Accepted",
+    bool IsPrimary = false,
+    DateTimeOffset? RetiredAt = null,
+    Guid? AddedByAgent = null,
+    bool NeedsLook = false);
 public sealed record CampaignDraft(Guid BaselineId, IReadOnlyList<Guid> CodebaseTargetIds,
     string Objective, string ExecutionMode, string IdempotencyKey);
 public sealed record RuntimeRegistration(Guid AgentPrincipalId, string RuntimeClass,
@@ -81,10 +86,13 @@ public sealed record PackageDraft(Guid CampaignId, Guid BaselineId, string Objec
 public sealed record LeaseRequest(Guid WorkPackageId, Guid RuntimeId, string ResourceScope,
     DateTimeOffset ExpiresAt, long ExpectedFence, string IdempotencyKey);
 public sealed record LeaseView(Guid Id, Guid WorkPackageId, Guid RuntimeId, string ResourceScope,
-    long Fence, DateTimeOffset ExpiresAt, string State);
+    long Fence, DateTimeOffset ExpiresAt, string State, string? Branch = null);
 public sealed record ChangeSetDraft(Guid WorkPackageId, Guid CodebaseTargetId, string ProviderRef,
     string CommitSha, IReadOnlyList<string> ChangedPathMetadata);
 public sealed record WorkspaceDraft(Guid WorkPackageId, string BaseCommitSha);
+/// <summary>An agent that an Owner or Admin stopped in a project, and who may work again only when they say so.</summary>
+public sealed record AgentStopView(Guid Id, Guid AgentId, string Reason, Guid StoppedBy, DateTimeOffset StoppedAt);
+public sealed record AgentStopRequest(Guid AgentId, string Reason);
 public sealed record QueueDraft(Guid ChangeSetId, string IdempotencyKey);
 public sealed record ChannelDraft(string ChannelType, Guid? CampaignId, Guid? WorkPackageId);
 public sealed record CursorDraft(Guid ChannelId, long ProcessedThroughSequence);

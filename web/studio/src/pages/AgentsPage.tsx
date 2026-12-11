@@ -2,6 +2,7 @@ import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { ReasonDialog } from '../components/ReasonDialog';
 import { ConnectCommands } from '../components/ConnectCommands';
 import { ConnectionCheck } from '../components/ConnectionCheck';
 import { slugifyKey } from '../lib/apps';
@@ -13,17 +14,21 @@ import { agentConnectionPaste } from '../lib/agentConnection';
 import { projectRelation } from '../lib/agentRelation';
 import { ApiError, apiFetch, publicApiOrigin } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
+import { agentPresenceWords, isOnline, presenceWords } from '../lib/presence';
 import type {
   AgentConnected,
   AgentCredential,
   AgentCredentialIssued,
   AgentGrant,
   AgentPrincipal,
+  AgentStop,
   KeyTestResult,
   Lease,
   Membership,
   WhoAmI,
 } from '../lib/types';
+import { useActHere } from '../lib/useActHere';
+import { whenWords } from '../lib/workStatus';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 const CAPABILITIES: { value: string; label: string; help: string }[] = [
@@ -93,14 +98,6 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : 'Request failed.';
 }
 
-function ago(value?: string | null): string {
-  if (!value) return 'never';
-  const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1000));
-  if (seconds < 60) return `${seconds}s ago`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`;
-  return `${Math.round(seconds / 86400)}d ago`;
-}
 
 function Stat({ label, value, hint, tone = 'neutral' }: { label: string; value: number | string; hint?: string; tone?: 'neutral' | 'warn' | 'ok' }) {
   const toneClass = tone === 'warn' ? 'text-amber-700' : tone === 'ok' ? 'text-emerald-700' : 'text-[var(--ink)]';
@@ -170,12 +167,27 @@ function AgentAliasForm({
 }
 
 export function AgentsPage() {
+  const { managesWorkspace } = useWorkspace();
+  if (managesWorkspace === false) {
+    return (
+      <Panel title="Agents">
+        <EmptyState label="Owners and Admins of the workspace manage its agents. Ask one of them if an agent needs a key, a permission or a stop." />
+      </Panel>
+    );
+  }
+  return <ManageAgents />;
+}
+
+function ManageAgents() {
   const { principalId } = useAuth();
   const { tenantId, live, projects, project, setProjectId, members, runtimes, refresh } = useWorkspace();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [records, setRecords] = useState<AgentRecord[]>([]);
   const [leases, setLeases] = useState<Lease[]>([]);
+  const [stops, setStops] = useState<AgentStop[]>([]);
+  const [stopping, setStopping] = useState<AgentPrincipal | null>(null);
+  const here = useActHere();
   const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState(false);
@@ -249,10 +261,15 @@ export function AgentsPage() {
       setSelectedId((current) => (current && loaded.some((r) => r.agent.id === current) ? current : loaded[0]?.agent.id ?? ''));
 
       if (project) {
-        const active = await apiFetch<Lease[]>(`${base}/projects/${project.id}/coordination/leases`).catch(() => [] as Lease[]);
+        const [active, stopped] = await Promise.all([
+          apiFetch<Lease[]>(`${base}/projects/${project.id}/coordination/leases`).catch(() => [] as Lease[]),
+          apiFetch<AgentStop[]>(`${base}/projects/${project.id}/coordination/stops`).catch(() => [] as AgentStop[]),
+        ]);
         setLeases(Array.isArray(active) ? active : []);
+        setStops(Array.isArray(stopped) ? stopped : []);
       } else {
         setLeases([]);
+        setStops([]);
       }
     } catch (err) {
       setError(describeError(err));
@@ -288,10 +305,13 @@ export function AgentsPage() {
   const stats = useMemo(() => {
     const activeKeys = enriched.reduce((sum, r) => sum + r.credentials.filter((c) => credentialState(c) === 'Active').length, 0);
     const pending = enriched.reduce((sum, r) => sum + r.grants.filter((g) => g.status === 'Proposed').length, 0);
-    const connected = runtimes.filter((runtime) => runtime.status === 'Connected').length;
+    // One that was stopped, or has no key any more, cannot do anything, however lately it was seen.
+    const connected = enriched.filter((r) => !stops.some((stop) => stop.agentId === r.agent.id) &&
+      r.credentials.some((c) => credentialState(c) === 'Active') &&
+      runtimes.some((runtime) => runtime.principalId === r.agent.id && isOnline(runtime))).length;
     const activeAgents = enriched.filter((r) => r.agent.isActive && r.membership?.status !== 'Revoked').length;
     return { activeKeys, pending, connected, activeAgents };
-  }, [enriched, runtimes]);
+  }, [enriched, runtimes, stops]);
 
   const pendingGrants = useMemo(
     () =>
@@ -472,7 +492,7 @@ export function AgentsPage() {
     const agentId = selected.agent.id;
     setConfirmation({
       title: 'Revoke API key?',
-      body: <>Revoking <strong>{agentKeyTitle(selected.agent, credential.label, selectedRelation)}</strong> is permanent. Runtimes using it lose access at their next token exchange.</>,
+      body: <>Revoking <strong>{agentKeyTitle(selected.agent, credential.label, selectedRelation)}</strong> is permanent. Whatever uses it is refused from its next request. The agent’s other keys keep working, and work it has taken stays reserved until its time runs out.</>,
       confirmLabel: 'Revoke key',
       danger: true,
       action: async () => {
@@ -568,6 +588,36 @@ export function AgentsPage() {
         });
       },
     });
+  }
+
+  const stopOf = (agentId: string) => stops.find((stop) => stop.agentId === agentId);
+
+  /** One answer to "what is it doing", in the order that matters: stopped, no way in, then whether it is there. */
+  function stateOf(record: AgentRecord): string {
+    if (stopOf(record.agent.id)) return 'Stopped';
+    if (!record.agent.isActive || record.membership?.status === 'Revoked') return 'Offboarded';
+    if (!record.credentials.some((credential) => credentialState(credential) === 'Active')) return 'No working key';
+    return agentPresenceWords(runtimes.filter((runtime) => runtime.principalId === record.agent.id));
+  }
+
+  async function stopAgent(agent: AgentPrincipal, reason: string) {
+    if (!project) return;
+    const done = await here.act('stop', () => apiFetch(`${base}/projects/${project.id}/coordination/stops`, {
+      method: 'POST',
+      body: JSON.stringify({ agentId: agent.id, reason }),
+    }));
+    if (done === undefined) return;
+    setStopping(null);
+    setNote(`${agentListLabel(agent)} is stopped in ${project.name}.`);
+    await Promise.all([loadAll(), refresh()]);
+  }
+
+  function letWorkAgain(agent: AgentPrincipal) {
+    const stop = stopOf(agent.id);
+    if (!stop || !project) return;
+    void act(async () => {
+      await apiFetch(`${base}/projects/${project.id}/coordination/stops/${stop.id}/lift`, { method: 'POST' });
+    }, `${agentListLabel(agent)} may work again.`);
   }
 
   function confirmRevokeRuntime(runtimeId: string) {
@@ -823,7 +873,7 @@ export function AgentsPage() {
           <Stat label="Active API keys" value={stats.activeKeys} />
           <Stat label="Awaiting approval" value={stats.pending} tone={stats.pending > 0 ? 'warn' : 'neutral'} hint="Proposed grants" />
           <Stat
-            label="Connected runtimes"
+            label="Agents online"
             value={stats.connected}
             tone={stats.connected > 0 ? 'ok' : 'neutral'}
             hint={project ? `in ${project.name} · ${leases.length} active lease(s)` : 'select a project'}
@@ -914,17 +964,29 @@ export function AgentsPage() {
             <ul className="divide-y divide-[var(--line)]">
               {shownRelated.map(({ record, relation }) => {
                 const active = record.agent.id === selected?.agent.id;
+                const stop = stopOf(record.agent.id);
                 return (
-                  <li key={record.agent.id}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedId(record.agent.id)}
-                      aria-current={active ? 'true' : undefined}
-                      className={`flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-white/70 ${active ? 'bg-teal-50/70' : ''}`}
-                    >
-                      <span className="truncate text-sm font-semibold text-[var(--ink)]">{agentListLabel(record.agent)}</span>
-                      <span className="shrink-0 text-xs font-semibold text-[var(--muted)]">{relation}</span>
-                    </button>
+                  <li key={record.agent.id} className={`px-5 py-3 ${active && showDetails ? 'bg-teal-50/70' : ''}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedId(record.agent.id);
+                          setShowDetails(true);
+                        }}
+                        aria-current={active && showDetails ? 'true' : undefined}
+                        className="min-w-0 text-left hover:underline"
+                      >
+                        <span className="block truncate text-sm font-semibold text-[var(--ink)]">{agentListLabel(record.agent)}</span>
+                        <span className={`mt-0.5 block text-xs ${stop ? 'font-semibold text-rose-800' : 'text-[var(--muted)]'}`}>{relation} · {stateOf(record)}</span>
+                      </button>
+                      {stop ? (
+                        <button type="button" className="btn btn-primary shrink-0 px-3 py-1 text-xs" disabled={disabled} onClick={() => letWorkAgain(record.agent)}>Let it work again</button>
+                      ) : (
+                        <button type="button" className="btn btn-ghost shrink-0 px-3 py-1 text-xs text-rose-700" disabled={disabled} onClick={() => setStopping(record.agent)} aria-label={`Stop ${agentListLabel(record.agent)}`}>Stop</button>
+                      )}
+                    </div>
+                    {stop ? <p className="mt-1 break-words text-xs text-[var(--muted)]">{stop.reason} Stopped {whenWords(stop.stoppedAt)}.</p> : null}
                   </li>
                 );
               })}
@@ -944,7 +1006,9 @@ export function AgentsPage() {
               </h2>
               {selectedRelation ? <p className="mt-1 truncate text-sm text-[var(--muted)]">{selected.agent.email}</p> : null}
               <p className="mt-1 text-sm text-[var(--muted)]">
-                {selectedRuntimes.some((runtime) => runtime.status === 'Connected')
+                {stopOf(selected.agent.id)
+                  ? 'Stopped in this application. It is refused until you let it work again.'
+                  : selectedRuntimes.some((runtime) => isOnline(runtime)) && selected.credentials.some((credential) => credentialState(credential) === 'Active')
                   ? 'Online in this application.'
                   : !selected.agent.isActive || selected.membership?.status === 'Revoked'
                     ? 'This agent is offboarded.'
@@ -1007,53 +1071,41 @@ export function AgentsPage() {
                     return <p className="text-sm text-[var(--muted)]">No grants for this application.</p>;
                   }
                   return (
-                  <div className="overflow-x-auto rounded-xl border border-[var(--line)]">
-                    <table className="w-full min-w-[36rem] text-left text-sm">
-                      <thead className="bg-slate-50 text-[11px] uppercase tracking-[0.1em] text-[var(--muted)]">
-                        <tr>
-                          <th scope="col" className="px-3 py-2 font-semibold">Capability</th>
-                          <th scope="col" className="px-3 py-2 font-semibold">Scope</th>
-                          <th scope="col" className="px-3 py-2 font-semibold">Ceiling</th>
-                          <th scope="col" className="px-3 py-2 font-semibold">Status</th>
-                          <th scope="col" className="px-3 py-2 font-semibold">Expires</th>
-                          <th scope="col" className="px-3 py-2"><span className="sr-only">Actions</span></th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--line)]">
-                        {shown.map((grant) => {
-                          const state = grantState(grant);
-                          return (
-                            <tr key={grant.id} className={state === 'Revoked' ? 'text-[var(--muted)]' : ''}>
-                              <td className="px-3 py-2 font-medium">{capabilityLabel(grant.capability)}</td>
-                              <td className="px-3 py-2">{projectName(grant.projectId)}</td>
-                              <td className="px-3 py-2">{grant.classificationCeiling}</td>
-                              <td className="px-3 py-2"><StateBadge value={state} /></td>
-                              <td className="px-3 py-2 text-xs">{grant.expiresAt ? formatWhen(grant.expiresAt) : 'Never'}</td>
-                              <td className="px-3 py-2 text-right">
-                                <div className="flex justify-end gap-1.5">
-                                  {grant.status === 'Proposed' ? (
-                                    <button type="button" className="btn btn-primary px-2 py-1 text-xs" disabled={disabled} onClick={() => approveGrant(grant)}>
-                                      Approve
-                                    </button>
-                                  ) : null}
-                                  {grant.status !== 'Revoked' ? (
-                                    <button
-                                      type="button"
-                                      className="btn btn-ghost px-2 py-1 text-xs"
-                                      disabled={disabled}
-                                      onClick={() => confirmRevokeGrant(grant, selected.agent.email)}
-                                    >
-                                      {grant.status === 'Proposed' ? 'Reject' : 'Revoke'}
-                                    </button>
-                                  ) : null}
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ul className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)]">
+                    {shown.map((grant) => {
+                      const state = grantState(grant);
+                      return (
+                        <li key={grant.id} className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm ${state === 'Revoked' ? 'text-[var(--muted)]' : ''}`}>
+                          <div className="min-w-0">
+                            <p className="font-semibold">{capabilityLabel(grant.capability)}</p>
+                            <p className="mt-0.5 break-words text-xs text-[var(--muted)]">
+                              {projectName(grant.projectId)}, up to {grant.classificationCeiling}{grant.expiresAt ? `, ends ${formatWhen(grant.expiresAt)}` : ', never ends'}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StateBadge value={state} />
+                            <div className="flex justify-end gap-1.5">
+                              {grant.status === 'Proposed' ? (
+                                <button type="button" className="btn btn-primary px-2 py-1 text-xs" disabled={disabled} onClick={() => approveGrant(grant)}>
+                                  Approve
+                                </button>
+                              ) : null}
+                              {grant.status !== 'Revoked' ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost px-2 py-1 text-xs"
+                                  disabled={disabled}
+                                  onClick={() => confirmRevokeGrant(grant, selected.agent.email)}
+                                >
+                                  {grant.status === 'Proposed' ? 'Reject' : 'Revoke'}
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
                   );
                 })()}
                   </>
@@ -1160,64 +1212,51 @@ export function AgentsPage() {
                 {selected.credentials.length === 0 ? (
                   <p className="text-sm text-[var(--muted)]">No keys. Issue one so a runtime can exchange it for a bearer token.</p>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-[var(--line)]">
-                    <table className="w-full min-w-[40rem] text-left text-sm">
-                      <thead className="bg-slate-50 text-[11px] uppercase tracking-[0.1em] text-[var(--muted)]">
-                        <tr>
-                          <th scope="col" className="px-3 py-2 font-semibold">Key</th>
-                          <th scope="col" className="px-3 py-2 font-semibold">Status</th>
-                          <th scope="col" className="px-3 py-2 font-semibold">Expires</th>
-                          <th scope="col" className="px-3 py-2"><span className="sr-only">Actions</span></th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--line)]">
-                        {[...selected.credentials]
-                          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-                          .map((credential) => {
-                            const state = credentialState(credential);
-                            return (
-                              <tr key={credential.id} className={state === 'Revoked' ? 'text-[var(--muted)]' : ''}>
-                                <td className="px-3 py-2">
-                                  <p className={`font-semibold ${state === 'Revoked' ? 'line-through' : 'text-[var(--ink)]'}`}>
-                                    {agentKeyTitle(selected.agent, credential.label, selectedRelation)}
-                                  </p>
-                                  <p className="mt-0.5 font-mono text-[11px] text-[var(--muted)]">
-                                    {shortId(credential.id)} · created {formatWhen(credential.createdAt)}
-                                    {credential.revokedAt ? ` · revoked ${formatWhen(credential.revokedAt)}` : ''}
-                                  </p>
-                                </td>
-                                <td className="px-3 py-2"><StateBadge value={state} /></td>
-                                <td className="px-3 py-2 text-xs">{credential.expiresAt ? formatWhen(credential.expiresAt) : 'Never'}</td>
-                                <td className="px-3 py-2 text-right">
-                                  <div className="flex flex-wrap justify-end gap-1.5">
-                                    {credential.status === 'Active' ? (
-                                      <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => credentialAction(credential, 'disable')}>
-                                        Disable
-                                      </button>
-                                    ) : null}
-                                    {credential.status === 'Disabled' ? (
-                                      <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => credentialAction(credential, 'enable')}>
-                                        Enable
-                                      </button>
-                                    ) : null}
-                                    {credential.status !== 'Revoked' ? (
-                                      <>
-                                        <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => confirmRotate(credential)}>
-                                          Rotate
-                                        </button>
-                                        <button type="button" className="btn btn-ghost px-2 py-1 text-xs text-rose-700" disabled={disabled} onClick={() => confirmRevokeKey(credential)}>
-                                          Revoke
-                                        </button>
-                                      </>
-                                    ) : null}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ul className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)]">
+                    {[...selected.credentials]
+                      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+                      .map((credential) => {
+                        const state = credentialState(credential);
+                        return (
+                          <li key={credential.id} className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm ${state === 'Revoked' ? 'text-[var(--muted)]' : ''}`}>
+                            <div className="min-w-0">
+                              <p className={`break-words font-semibold ${state === 'Revoked' ? 'line-through' : 'text-[var(--ink)]'}`}>
+                                {agentKeyTitle(selected.agent, credential.label, selectedRelation)}
+                              </p>
+                              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                                Created {formatWhen(credential.createdAt)}
+                                {credential.revokedAt ? `, revoked ${formatWhen(credential.revokedAt)}` : credential.expiresAt ? `, ends ${formatWhen(credential.expiresAt)}` : ', never ends'}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <StateBadge value={state} />
+                          <div className="flex flex-wrap justify-end gap-1.5">
+                            {credential.status === 'Active' ? (
+                              <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => credentialAction(credential, 'disable')}>
+                                Disable
+                              </button>
+                            ) : null}
+                            {credential.status === 'Disabled' ? (
+                              <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => credentialAction(credential, 'enable')}>
+                                Enable
+                              </button>
+                            ) : null}
+                            {credential.status !== 'Revoked' ? (
+                              <>
+                                <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => confirmRotate(credential)}>
+                                  Rotate
+                                </button>
+                                <button type="button" className="btn btn-ghost px-2 py-1 text-xs text-rose-700" disabled={disabled} onClick={() => confirmRevokeKey(credential)}>
+                                  Revoke
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                  </ul>
                 )}
                 <form onSubmit={issueKey} className="flex flex-wrap items-end gap-3 rounded-xl border border-dashed border-[var(--line)] p-4">
                   <label className="min-w-[12rem] flex-1 space-y-1">
@@ -1251,7 +1290,7 @@ export function AgentsPage() {
 
               <Disclosure
                 title="Runtimes"
-                hint={selectedRuntimes.length === 0 ? 'none yet' : `${selectedRuntimes.filter((runtime) => runtime.status === 'Connected').length} online`}
+                hint={selectedRuntimes.length === 0 ? 'none yet' : `${selectedRuntimes.filter((runtime) => isOnline(runtime)).length} online`}
               >
                 {selectedRuntimes.length === 0 ? (
                   <p className="text-sm text-[var(--muted)]">
@@ -1267,12 +1306,12 @@ export function AgentsPage() {
                             <div>
                               <p className="text-sm font-semibold">{runtime.runtimeClass}</p>
                               <p className="mt-0.5 font-mono text-[11px] text-[var(--muted)]">
-                                {shortId(runtime.id)} · heartbeat {ago(runtime.lastHeartbeatAt)}
+                                {shortId(runtime.id)}
                               </p>
                             </div>
                             <div className="flex items-center gap-1.5">
-                              <StateBadge value={runtime.status} />
-                              {runtime.status !== 'Suspended' ? (
+                              <span className="text-xs text-[var(--muted)]">{presenceWords(runtime)}</span>
+                              {runtime.status === 'Connected' ? (
                                 <button type="button" className="btn btn-ghost px-2 py-1 text-xs" disabled={disabled} onClick={() => confirmRevokeRuntime(runtime.id)}>
                                   Disconnect
                                 </button>
@@ -1283,7 +1322,7 @@ export function AgentsPage() {
                             <ul className="mt-2 space-y-1">
                               {held.map((lease) => (
                                 <li key={lease.id} className="rounded-lg bg-slate-50 px-3 py-1.5 font-mono text-[11px] text-[var(--muted)]">
-                                  lease {lease.resourceScope} · package {shortId(lease.workPackageId)} · expires {formatWhen(lease.expiresAt)}
+                                  holds {lease.resourceScope} until {formatWhen(lease.expiresAt)}
                                 </li>
                               ))}
                             </ul>
@@ -1327,6 +1366,19 @@ export function AgentsPage() {
           </section>
         ) : null}
       </div>
+
+      <ReasonDialog
+        open={stopping !== null}
+        title={`Stop ${stopping ? agentListLabel(stopping) : 'this agent'}?`}
+        body={<p>It is refused at its next request, in {project?.name ?? 'this application'} only. The work it holds is free for other agents at once. What it recorded stays. You can let it work again at any time.</p>}
+        placeholder="For example: it keeps changing the wrong files"
+        confirmLabel="Stop agent"
+        danger
+        busy={here.busy}
+        refused={here.refused('stop')}
+        onCancel={() => setStopping(null)}
+        onConfirm={(reason) => stopping && void stopAgent(stopping, reason)}
+      />
 
       <ConfirmDialog
         open={confirmation !== null}

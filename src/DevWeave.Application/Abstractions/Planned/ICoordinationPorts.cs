@@ -1,3 +1,4 @@
+using DevWeave.Domain.Identity;
 using DevWeave.Application.Planning;
 using DevWeave.Contracts.Planned.V1;
 using DevWeave.Domain.Coordination;
@@ -46,7 +47,15 @@ public interface ICodebaseRegistry
 {
     Task<Guid> RegisterAsync(AuthorizedScope scope, string provider, string repositoryId,
         string targetBranch, string baseCommitSha, CancellationToken ct = default);
+    /// <summary>
+    /// Registers a pointer unless an Owner or Admin retired the very same one. That one stays retired, and the answer is null.
+    /// When an agent proposed it, the project's rule for pointers of agents holds, also when a person approved the plan it was in.
+    /// </summary>
+    Task<Guid?> RegisterUnlessRetiredAsync(AuthorizedScope scope, PrincipalId proposedBy, string provider, string repositoryId,
+        string targetBranch, string baseCommitSha, CancellationToken ct = default);
+    /// <summary>The pointers a campaign can start from, the primary one of each repository first.</summary>
     Task<IReadOnlyList<CodebaseTargetView>> ListAsync(AuthorizedScope scope, CancellationToken ct = default);
+    Task<IReadOnlyList<CodebaseTargetView>> ListWithRetiredAsync(AuthorizedScope scope, CancellationToken ct = default);
     Task<Guid> RecordChangeSetAsync(AuthorizedScope scope, ChangeSetDraft draft,
         CancellationToken ct = default);
 }
@@ -65,6 +74,8 @@ public interface IRuntimeRegistry
     Task HeartbeatAsync(AuthorizedScope scope, Guid runtimeId, DateTimeOffset observedAt,
         CancellationToken ct = default);
     Task RevokeAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct = default);
+    /// <summary>The runtime made a call, so its agent is there.</summary>
+    Task SeenAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct = default);
 }
 
 public interface IParticipationScheduler
@@ -101,6 +112,8 @@ public interface IIntegrationQueue
         CancellationToken ct = default);
     Task<Decision> DecideAsync(AuthorizedScope scope, Guid queueItemId, long expectedFence,
         CancellationToken ct = default);
+    /// <summary>A person says no, and why. <see cref="DecideAsync"/> only asks whether the work is still on the current plan.</summary>
+    Task<Decision> RejectAsync(AuthorizedScope scope, Guid queueItemId, string reason, CancellationToken ct = default);
     Task<Decision> RecordStageAsync(AuthorizedScope scope, Guid queueItemId, string stage, string note,
         CancellationToken ct = default);
 }
@@ -231,7 +244,31 @@ public sealed record WorkPackageStatusView(
     Guid? ContextSnapshotId = null,
     IReadOnlyList<Guid>? SnapshotRevisionIds = null,
     Guid? ContinuationWorkPackageId = null,
-    IReadOnlyList<ApprovedRevisionDrift>? RevisionDrift = null);
+    IReadOnlyList<ApprovedRevisionDrift>? RevisionDrift = null,
+    IReadOnlyList<WorkIntegrationView>? Integrations = null,
+    IReadOnlyList<WorkFindingView>? Findings = null);
+
+/// <summary>What DevWeave noticed about a push for the package while one of the project's rules was on. Advice, not a refusal.</summary>
+public sealed record WorkFindingView(
+    string Control,
+    string Outcome,
+    string Says,
+    string Branch,
+    string CommitSha,
+    DateTimeOffset SeenAt);
+
+/// <summary>
+/// What became of an integration that was asked for with one of the package's change sets. Outcome is the note of its last step:
+/// for a rejected one, the reason. Read-only for agents; a decision stays with people.
+/// </summary>
+public sealed record WorkIntegrationView(
+    Guid QueueItemId,
+    Guid ChangeSetId,
+    string? CommitSha,
+    string Status,
+    string? Outcome,
+    DateTimeOffset RequestedAt,
+    DateTimeOffset? DecidedAt);
 
 public sealed record WorkthroughView(
     Guid Id,

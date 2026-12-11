@@ -4,12 +4,14 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Lifecycle;
+using DevWeave.Application.SourceControl;
 using DevWeave.Application.Specifications;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Projects;
 using DevWeave.Domain.Relations;
+using DevWeave.Domain.SourceControl;
 
 namespace DevWeave.Application.Planning;
 
@@ -35,6 +37,7 @@ public sealed record BundleEntry(
 /// Everything recorded about what a piece of work has to build, in one answer. <see cref="LeftOut"/> names what did not
 /// fit; <see cref="Withheld"/> counts what the reader asked about may not see, and is only ever more than zero for a person
 /// looking at what an agent receives. <see cref="History"/> is what happened to the work before, as the reader would say it.
+/// <see cref="PullRequests"/> is what GitHub says about it, and <see cref="PullRequestRule"/> how a new one is found.
 /// </summary>
 public sealed record ImplementationBundle(
     WorkItem? Work,
@@ -43,7 +46,11 @@ public sealed record ImplementationBundle(
     IReadOnlyList<string> Technology,
     IReadOnlyList<string> Warnings,
     int Withheld,
-    IReadOnlyList<BundleEvent> History);
+    IReadOnlyList<BundleEvent> History)
+{
+    public IReadOnlyList<PullRequestView> PullRequests { get; init; } = [];
+    public string? PullRequestRule { get; init; }
+}
 
 /// <summary>Something that happened to the work: who did it ("You", "A person" or "Another agent"), what, and what they wrote.</summary>
 public sealed record BundleEvent(string Who, string What, string? Reason, DateTimeOffset At);
@@ -61,6 +68,8 @@ public sealed class ImplementationBundles(
     IWorkPlanningRepository work,
     IKnowledgeQuestionRepository questions,
     IPrincipalRepository principals,
+    PullRequestReader pullRequests,
+    ISourceControlPolicyRepository policies,
     SpecificationService specifications,
     IContentInspector inspector)
 {
@@ -79,6 +88,15 @@ public sealed class ImplementationBundles(
         var item = await work.GetWorkItemAsync(tenant, project, workItemId, ct)
             ?? throw new NotFoundException("Work item was not found in this project.");
         var (history, earlier) = await HistoryAsync(tenant, project, actor, workItemId, ct);
+        var onGitHub = await pullRequests.ReadAsync(tenant, project, ct);
+        var leased = (await policies.GetCurrentAsync(tenant, project, ct))?.ModeOf(AgentControl.LeaseBranch) is ControlMode.Watch or ControlMode.Enforce
+            ? " " + PullRequestAdvice.LeaseBranchComesFirst : "";
+        earlier = [.. earlier, .. PullRequestAdvice.Warnings(item, onGitHub.For(item.Id))];
+        ImplementationBundle WithGitHub(ImplementationBundle bundle) => bundle with
+        {
+            PullRequests = onGitHub.For(item.Id),
+            PullRequestRule = onGitHub.Connected ? PullRequestAdvice.Rule(item, onGitHub.ReadsTitles) + leased : null,
+        };
         var links = (await plans.ListLinksAsync(tenant, project, ct)).Where(link => link.WorkItemId == workItemId).ToArray();
         var pinned = links.Where(link => readable.Items.ContainsKey(link.KnowledgeItemId))
             .GroupBy(link => link.KnowledgeItemId)
@@ -90,11 +108,11 @@ public sealed class ImplementationBundles(
             .OrderBy(candidate => candidate.Key, StringComparer.Ordinal)
             .ToArray();
         if (pinned.Count > 0)
-            return await BuildAsync(tenant, project, actor, item, pinned, named, earlier, history, readable, ct);
+            return WithGitHub(await BuildAsync(tenant, project, actor, item, pinned, named, earlier, history, readable, ct));
         var subjects = named.ToDictionary(candidate => candidate.Id, candidate => candidate.CurrentRevisionId);
-        return await BuildAsync(tenant, project, actor, item, subjects, [], named.Length == 0 ? earlier :
+        return WithGitHub(await BuildAsync(tenant, project, actor, item, subjects, [], named.Length == 0 ? earlier :
             [.. earlier, $"This work is not linked to a design item you can read. {string.Join(", ", named.Select(candidate => candidate.Key))} is here because the work names it, " +
-             "so this is the newest version, and nobody approved the work for it. Ask a person if it is not what you expect."], history, readable, ct);
+             "so this is the newest version, and nobody approved the work for it. Ask a person if it is not what you expect."], history, readable, ct));
     }
 
     public async Task<ImplementationBundle> ForItemAsync(TenantId tenant, ProjectId project, PrincipalId actor, KnowledgeItemId itemId,

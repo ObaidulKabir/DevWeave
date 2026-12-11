@@ -8,6 +8,8 @@ export interface Project {
   createdAt?: string;
   /** The person who checked a piece of work may approve it too. */
   soloApproval?: boolean;
+  /** Whether the reader is an Owner or Admin of it. Absent when the server did not say. */
+  mayManage?: boolean | null;
 }
 
 export interface KnowledgeItem {
@@ -168,6 +170,82 @@ export interface CodebaseTarget {
   canonicalRef: string;
   browseUrl?: string | null;
   createdAt: string;
+  /** Accepted, Proposed while it waits for an Owner or Admin, or Retired by one. A campaign only starts from an accepted one. */
+  state?: string;
+  /** The one to start from when a repository has several. */
+  isPrimary?: boolean;
+  retiredAt?: string | null;
+  /** The agent that added it, when DevWeave knows one did. */
+  addedByAgent?: string | null;
+  /** The project watches what agents add, and nobody said yet that this one is fine. */
+  needsLook?: boolean;
+}
+
+/** One thing a project can ask of agents. With one mode only, the others are not built yet, and needs says what is missing. */
+export interface AgentControl {
+  control: string;
+  name: string;
+  says: string;
+  mode: string;
+  modes: string[];
+  needs?: string | null;
+}
+
+export interface SourceControlRules {
+  /** 0 when nobody ever set a rule. */
+  version: number;
+  controls: AgentControl[];
+  history: { version: number; modes: Record<string, string>; changedBy: string; changedAt: string; reason: string }[];
+}
+
+/** A commit for a work package: one an agent reported, or one GitHub said was pushed. */
+export interface ChangeSet {
+  id: string;
+  workPackageId: string;
+  packageKey?: string | null;
+  packageObjective?: string | null;
+  campaignId?: string | null;
+  workItemIds: string[];
+  provider?: string | null;
+  repositoryId?: string | null;
+  targetBranch?: string | null;
+  commitSha: string;
+  commitUrl?: string | null;
+  providerRef: string;
+  pullRequestUrl?: string | null;
+  changedPaths: string[];
+  recordedAt: string;
+  /** Agent, or GitHub when DevWeave recorded the push itself. */
+  origin?: string;
+  /** About an agent's report: Confirmed, NotSeen when GitHub should have told about it by now, or nothing when it was not compared. */
+  onGitHub?: string | null;
+}
+
+/** A change set an agent asked to integrate. Outcome is the note of its last step. */
+export interface IntegrationQueueItem {
+  id: string;
+  status: string;
+  outcome?: string | null;
+  createdAt: string;
+  decidedAt?: string | null;
+  changeSet?: ChangeSet | null;
+}
+
+/** An entry of the workspace's integration registry. Only workspace Owners and Admins can read it. */
+export interface IntegrationEntry {
+  id: string;
+  provider: string;
+  scope: string;
+  credentialReference?: string | null;
+  status: string;
+  allowedMetadataFields: string[];
+}
+
+export interface ProjectReference {
+  id: string;
+  type: string;
+  externalId: string;
+  url?: string | null;
 }
 
 export interface PlanOutline {
@@ -223,6 +301,56 @@ export interface WorkItem {
   reportedBy?: string | null;
   verifiedBy?: string | null;
   approvedBy?: string | null;
+  /** What GitHub says about it, the one that matters most first. */
+  pullRequests?: PullRequest[];
+}
+
+/** A pull request that names a piece of work, with the tests of its newest commit. */
+export interface PullRequest {
+  repository: string;
+  number: number;
+  title: string;
+  url: string;
+  branch: string;
+  state: 'Open' | 'Draft' | 'Merged' | 'Closed';
+  tests: 'None' | 'Running' | 'Passed' | 'Failed';
+  failed: { name: string; url?: string | null }[];
+  updatedAt: string;
+}
+
+/** A GitHub repository that writes to a project. Path is where, after the server's own address. */
+export interface ConnectedRepository {
+  id: string;
+  repository: string;
+  path: string;
+  connectedAt: string;
+  lastHeardAt?: string | null;
+  /** Whether DevWeave may keep pull request titles and find work by them. Off unless an Owner or Admin allows it. */
+  pullRequestTitles?: boolean;
+  /** Whether DevWeave may keep the names of the files a push changed. Off unless an Owner or Admin allows it. */
+  changedPaths?: boolean;
+  /** When GitHub last told about a push. Without one, the webhook probably does not send pushes. */
+  lastPushAt?: string | null;
+}
+
+/** Something DevWeave noticed about a push while a rule was on. */
+export interface SourceControlFinding {
+  id: string;
+  control: string;
+  controlName: string;
+  mode: string;
+  /** Flagged, Unknown when DevWeave could not tell, or Blocked. */
+  outcome: string;
+  says: string;
+  repository: string;
+  branch: string;
+  commitSha: string;
+  commitUrl: string;
+  workPackageId?: string | null;
+  packageKey?: string | null;
+  /** Who holds or held the lease. It may have been somebody else who pushed. */
+  agentId?: string | null;
+  seenAt: string;
 }
 
 export interface Milestone {
@@ -382,6 +510,27 @@ export interface WhoAmI {
   principalType?: string;
 }
 
+/** One thing that happened in a project. `action` is the code it was recorded under; lib/history puts it in words. */
+export interface HistoryEntry {
+  id: string;
+  at: string;
+  actorId: string;
+  actor: string;
+  byAgent: boolean;
+  action: string;
+  subject?: string | null;
+  detail?: string | null;
+}
+
+/** An agent an Owner or Admin stopped in a project. */
+export interface AgentStop {
+  id: string;
+  agentId: string;
+  reason: string;
+  stoppedBy: string;
+  stoppedAt: string;
+}
+
 export interface CampaignCodebasePin {
   codebaseTargetId: string;
   provider: string;
@@ -431,6 +580,7 @@ export interface RebaseDecision {
   impactReportId: string;
   kind: string;
   reason: string;
+  authorizedAt?: string;
   continuationWorkPackageId?: string | null;
   requiresContextRefresh: boolean;
 }
@@ -490,6 +640,7 @@ export interface Runtime {
   runtimeClass: string;
   status: string;
   lastHeartbeatAt?: string | null;
+  createdAt?: string;
 }
 
 /** Active exclusive hold on a work-package path scope. */

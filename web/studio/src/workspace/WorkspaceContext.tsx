@@ -26,7 +26,7 @@ import type {
   Project,
   Relationship,
   Runtime,
-  WorkItem,
+  WorkItem
 } from '../lib/types';
 import { asChannelList } from '../lib/coordination';
 
@@ -53,6 +53,10 @@ interface WorkspaceValue {
   mcp: McpDirectory | null;
   error: string | null;
   busy: boolean;
+  /** Owner, Admin or Member of the workspace. Null while it is not known. */
+  workspaceRole: string | null;
+  /** Owners and Admins manage agents and members. True while it is not known: the server decides anyway. */
+  managesWorkspace: boolean;
   refresh: () => Promise<void>;
   refreshProjects: () => Promise<Project[]>;
   run: <T>(action: () => Promise<T>) => Promise<T | undefined>;
@@ -142,6 +146,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [runtimes, setRuntimes] = useState<Runtime[]>([]);
   const [mcp, setMcp] = useState<McpDirectory | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Null until the server said it. */
+  const [workspaceRole, setWorkspaceRole] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const setProjectId = useCallback((id: string) => {
@@ -283,6 +289,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     });
   }, [authenticated, refresh]);
 
+  useEffect(() => {
+    setWorkspaceRole(null);
+    if (!authenticated || !tenantId || !hasLiveConfig()) return;
+    let cancelled = false;
+    apiFetch<{ workspaceRole?: string | null }>(`/tenants/${tenantId}/me`)
+      .then((me) => !cancelled && setWorkspaceRole(me.workspaceRole ?? null))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [authenticated, tenantId]);
+
   const run = useCallback(async <T,>(action: () => Promise<T>) => {
     setBusy(true);
     setError(null);
@@ -323,6 +341,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     mcp,
     error,
     busy,
+    workspaceRole,
+    managesWorkspace: workspaceRole !== 'Member',
     refresh,
     refreshProjects,
     run,

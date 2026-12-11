@@ -550,7 +550,7 @@ export function KnowledgePage() {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(280px,0.8fr)_1.6fr]">
         {/* ---- Queue ---- */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <section className="panel overflow-hidden rounded-2xl" aria-labelledby="queue-title">
             <header className="border-b border-[var(--line)] px-4 py-3">
               <h3 id="queue-title" className="font-display text-base font-bold">Review queue</h3>
@@ -706,7 +706,7 @@ export function KnowledgePage() {
         </div>
 
         {/* ---- Workbench ---- */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {notice ? (
             <p className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-sm text-teal-900" role="status">{notice}</p>
           ) : null}
@@ -931,6 +931,8 @@ export function KnowledgePage() {
                     <p className="text-sm text-[var(--muted)]">You are reading an older revision. Switch to revision {current.revisionNumber} before approving it.</p>
                     <button type="button" className="btn btn-ghost" onClick={() => setViewedId(null)}>Switch to current</button>
                   </div>
+                ) : project?.mayManage === false ? (
+                  <p className="mt-2 text-sm text-[var(--muted)]">An Owner or Admin approves it or sends it back. You can read it, and ask the agent about it.</p>
                 ) : !current ? (
                   <p className="mt-2 text-sm text-[var(--muted)]">Loading the revision…</p>
                 ) : (

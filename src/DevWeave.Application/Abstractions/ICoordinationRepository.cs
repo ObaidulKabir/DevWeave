@@ -34,6 +34,8 @@ public interface ICoordinationRepository : IWorkPackageImpactSource
     Task<WorkPackageAssignment?> GetAssignmentByPackageAsync(TenantId tenantId, WorkPackageId packageId, CancellationToken ct = default);
     Task<ParticipationOffer?> FindAcceptedOfferAsync(TenantId tenantId, CampaignId campaignId, RuntimeId runtimeId, CancellationToken ct = default);
     Task<WorkPackage?> GetWorkPackageByIdAsync(TenantId tenantId, WorkPackageId id, CancellationToken ct = default);
+    Task<List<WorkPackage>> ListWorkPackagesByIdsAsync(
+        TenantId tenantId, ProjectId projectId, IReadOnlyCollection<WorkPackageId> ids, CancellationToken ct = default);
     Task<WorkPackage?> GetWorkPackageByKeyAsync(TenantId tenantId, CampaignId campaignId, string key, CancellationToken ct = default);
 
     // Leases
@@ -73,6 +75,17 @@ public interface ICoordinationRepository : IWorkPackageImpactSource
     // Change Sets
     Task AddChangeSetAsync(ChangeSet changeSet, CancellationToken ct = default);
     Task<ChangeSet?> GetChangeSetByIdAsync(TenantId tenantId, ChangeSetId id, CancellationToken ct = default);
+    /// <summary>The newest change sets of the project, or of one work package in it.</summary>
+    Task<List<ChangeSet>> ListChangeSetsByProjectAsync(
+        TenantId tenantId, ProjectId projectId, WorkPackageId? workPackageId, int limit, CancellationToken ct = default);
+    Task<List<ChangeSet>> ListChangeSetsByIdsAsync(
+        TenantId tenantId, ProjectId projectId, IReadOnlyCollection<ChangeSetId> ids, CancellationToken ct = default);
+    /// <summary>Every change set of the package, to be changed.</summary>
+    Task<List<ChangeSet>> ListChangeSetsOfPackageAsync(TenantId tenantId, ProjectId projectId, WorkPackageId workPackageId, CancellationToken ct = default);
+    /// <summary>The lease a branch belongs to, also when it has ended.</summary>
+    Task<TaskLease?> GetLeaseByBranchAsync(TenantId tenantId, ProjectId projectId, string branch, CancellationToken ct = default);
+    /// <summary>The leases that are active and have not run out at this time.</summary>
+    Task<List<TaskLease>> ListLiveLeasesAsync(TenantId tenantId, ProjectId projectId, DateTimeOffset at, CancellationToken ct = default);
     Task<ChangeSet?> GetChangeSetByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default);
 
     // Offers
@@ -82,11 +95,19 @@ public interface ICoordinationRepository : IWorkPackageImpactSource
     // Integration Queue
     Task AddQueueItemAsync(IntegrationQueueItem item, CancellationToken ct = default);
     Task<IntegrationQueueItem?> GetQueueItemByIdAsync(TenantId tenantId, IntegrationQueueItemId id, CancellationToken ct = default);
+    Task<List<IntegrationQueueItem>> ListQueueItemsByProjectAsync(TenantId tenantId, ProjectId projectId, int limit, CancellationToken ct = default);
+    /// <summary>The newest integrations asked for with a change set of this work package.</summary>
+    Task<List<IntegrationQueueItem>> ListQueueItemsByPackageAsync(
+        TenantId tenantId, ProjectId projectId, WorkPackageId workPackageId, int limit, CancellationToken ct = default);
     Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default);
 
     // Kill Switches
     Task AddKillSwitchAsync(CoordinationKillSwitch killSwitch, CancellationToken ct = default);
-    Task<bool> IsTargetKilledAsync(TenantId tenantId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default);
+    /// <summary>A stop holds in the project it was made in. One without a project holds in all of them.</summary>
+    Task<bool> IsTargetKilledAsync(TenantId tenantId, ProjectId? projectId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default);
+    Task<CoordinationKillSwitch?> GetKillSwitchAsync(TenantId tenantId, Guid id, CancellationToken ct = default);
+    /// <summary>The stops that hold in a project now, newest first.</summary>
+    Task<List<CoordinationKillSwitch>> ListActiveKillSwitchesAsync(TenantId tenantId, ProjectId projectId, KillSwitchTargetType type, CancellationToken ct = default);
 
     // Campaigns
     Task<ExecutionCampaign?> GetCampaignByIdAsync(TenantId tenantId, CampaignId id, CancellationToken ct = default);

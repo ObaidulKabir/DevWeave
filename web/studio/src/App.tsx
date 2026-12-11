@@ -22,6 +22,7 @@ import { RegisterPage } from './pages/RegisterPage';
 import { RelationsPage } from './pages/RelationsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { SourceControlPage } from './pages/SourceControlPage';
 import { SpecificationsPage } from './pages/SpecificationsPage';
 import { TenantAppsPage } from './pages/TenantAppsPage';
 import { WorkPage } from './pages/WorkPage';
@@ -64,6 +65,7 @@ export default function App() {
               <Route path="agents" element={<AgentsPage />} />
               <Route path="live" element={<LiveOperationsPage />} />
               <Route path="coordination" element={<CoordinationPage />} />
+              <Route path="source-control" element={<SourceControlPage />} />
               <Route path="reports" element={<ReportsPage />} />
               <Route path="commercial" element={<CommercialPage />} />
               <Route path="settings" element={<SettingsPage />} />

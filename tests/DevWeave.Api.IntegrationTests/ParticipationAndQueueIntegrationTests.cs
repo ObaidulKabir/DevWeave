@@ -108,7 +108,9 @@ public sealed class ParticipationAndQueueIntegrationTests : IClassFixture<Identi
             var packageId = await scheduler.CreatePackageAsync(humanScope,
                 new PackageDraft(campaignId, campaign.BaselineId, "Fix the checkout bug",
                     Array.Empty<Guid>(), Array.Empty<string>(), Array.Empty<string>()));
-            var targetId = await registry.RegisterAsync(humanScope, "github", "acme/checkout", "main", "abc1234");
+            var targetId = await registry.RegisterAsync(humanScope, "github", "acme/bugs", "main", "abc1234");
+            await scope.ServiceProvider.GetRequiredService<ILeaseAuthority>().AcquireAsync(agentScope,
+                new LeaseRequest(packageId, runtimeId, "src", DateTimeOffset.UtcNow.AddMinutes(10), 0, "lease-1"));
             changeSetId = await registry.RecordChangeSetAsync(agentScope,
                 new ChangeSetDraft(packageId, targetId, "github:pr/7", "def5678", new[] { "src/Checkout.cs" }));
             queueItemId = await queue.EnqueueAsync(agentScope, changeSetId, "idempotency-queue-1");

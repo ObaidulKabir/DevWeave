@@ -332,6 +332,12 @@ public sealed class CoordinationRepository : ICoordinationRepository
             .ToListAsync(ct);
     }
 
+    public async Task<List<WorkPackage>> ListWorkPackagesByIdsAsync(
+        TenantId tenantId, ProjectId projectId, IReadOnlyCollection<WorkPackageId> ids, CancellationToken ct = default) =>
+        ids.Count == 0 ? [] : await _context.WorkPackages.AsNoTracking()
+            .Where(p => p.TenantId == tenantId && p.ProjectId == projectId && ids.Contains(p.Id))
+            .ToListAsync(ct);
+
     // Codebase Targets
     public async Task AddCodebaseTargetAsync(CodebaseTarget target, CancellationToken ct = default)
     {
@@ -386,6 +392,33 @@ public sealed class CoordinationRepository : ICoordinationRepository
             .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.Id == id, ct);
     }
 
+    public Task<List<ChangeSet>> ListChangeSetsByProjectAsync(
+        TenantId tenantId, ProjectId projectId, WorkPackageId? workPackageId, int limit, CancellationToken ct = default)
+    {
+        var changeSets = _context.ChangeSets.AsNoTracking().Where(c => c.TenantId == tenantId && c.ProjectId == projectId);
+        if (workPackageId is not null)
+            changeSets = changeSets.Where(c => c.WorkPackageId == workPackageId);
+        return changeSets.OrderByDescending(c => c.RecordedAt).Take(limit).ToListAsync(ct);
+    }
+
+    public async Task<List<ChangeSet>> ListChangeSetsByIdsAsync(
+        TenantId tenantId, ProjectId projectId, IReadOnlyCollection<ChangeSetId> ids, CancellationToken ct = default) =>
+        ids.Count == 0 ? [] : await _context.ChangeSets.AsNoTracking()
+            .Where(c => c.TenantId == tenantId && c.ProjectId == projectId && ids.Contains(c.Id))
+            .ToListAsync(ct);
+
+    public Task<List<ChangeSet>> ListChangeSetsOfPackageAsync(TenantId tenantId, ProjectId projectId, WorkPackageId workPackageId, CancellationToken ct = default) =>
+        _context.ChangeSets.Where(c => c.TenantId == tenantId && c.ProjectId == projectId && c.WorkPackageId == workPackageId).ToListAsync(ct);
+
+    public Task<TaskLease?> GetLeaseByBranchAsync(TenantId tenantId, ProjectId projectId, string branch, CancellationToken ct = default) =>
+        _context.TaskLeases.AsNoTracking().FirstOrDefaultAsync(l => l.TenantId == tenantId && l.ProjectId == projectId && l.Branch == branch, ct);
+
+    public Task<List<TaskLease>> ListLiveLeasesAsync(TenantId tenantId, ProjectId projectId, DateTimeOffset at, CancellationToken ct = default) =>
+        _context.TaskLeases.AsNoTracking()
+            .Where(l => l.TenantId == tenantId && l.ProjectId == projectId && l.Status == LeaseStatus.Active && l.ExpiresAt > at)
+            .OrderBy(l => l.CreatedAt)
+            .ToListAsync(ct);
+
     public async Task<ChangeSet?> GetChangeSetByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default)
     {
         return await _context.ChangeSets
@@ -417,6 +450,23 @@ public sealed class CoordinationRepository : ICoordinationRepository
             .FirstOrDefaultAsync(i => i.TenantId == tenantId && i.Id == id, ct);
     }
 
+    public Task<List<IntegrationQueueItem>> ListQueueItemsByProjectAsync(
+        TenantId tenantId, ProjectId projectId, int limit, CancellationToken ct = default) =>
+        _context.IntegrationQueueItems.AsNoTracking()
+            .Where(i => i.TenantId == tenantId && i.ProjectId == projectId)
+            .OrderByDescending(i => i.CreatedAt)
+            .Take(limit)
+            .ToListAsync(ct);
+
+    public Task<List<IntegrationQueueItem>> ListQueueItemsByPackageAsync(
+        TenantId tenantId, ProjectId projectId, WorkPackageId workPackageId, int limit, CancellationToken ct = default) =>
+        _context.IntegrationQueueItems.AsNoTracking()
+            .Where(i => i.TenantId == tenantId && i.ProjectId == projectId && _context.ChangeSets.Any(c =>
+                c.TenantId == tenantId && c.ProjectId == projectId && c.WorkPackageId == workPackageId && c.Id == i.ChangeSetId))
+            .OrderByDescending(i => i.CreatedAt)
+            .Take(limit)
+            .ToListAsync(ct);
+
     public async Task<IntegrationQueueItem?> GetQueueItemByIdempotencyKeyAsync(TenantId tenantId, string idempotencyKey, CancellationToken ct = default)
     {
         return await _context.IntegrationQueueItems
@@ -429,11 +479,26 @@ public sealed class CoordinationRepository : ICoordinationRepository
         await _context.CoordinationKillSwitches.AddAsync(killSwitch, ct);
     }
 
-    public async Task<bool> IsTargetKilledAsync(TenantId tenantId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default)
+    public async Task<CoordinationKillSwitch?> GetKillSwitchAsync(TenantId tenantId, Guid id, CancellationToken ct = default) =>
+        await _context.CoordinationKillSwitches.FirstOrDefaultAsync(k => k.TenantId == tenantId && k.Id == id, ct);
+
+    public async Task<List<CoordinationKillSwitch>> ListActiveKillSwitchesAsync(
+        TenantId tenantId, ProjectId projectId, KillSwitchTargetType type, CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return await _context.CoordinationKillSwitches
+            .Where(k => k.TenantId == tenantId && (k.ProjectId == null || k.ProjectId == projectId) && k.TargetType == type &&
+                        k.IsActive && (k.ExpiresAt == null || k.ExpiresAt > now))
+            .OrderByDescending(k => k.CreatedAt)
+            .ToListAsync(ct);
+    }
+
+    public async Task<bool> IsTargetKilledAsync(TenantId tenantId, ProjectId? projectId, KillSwitchTargetType type, Guid targetId, CancellationToken ct = default)
     {
         var now = DateTimeOffset.UtcNow;
         return await _context.CoordinationKillSwitches
             .AnyAsync(k => k.TenantId == tenantId && 
+                          (k.ProjectId == null || k.ProjectId == projectId) &&
                           k.TargetType == type && 
                           k.TargetId == targetId && 
                           k.IsActive &&

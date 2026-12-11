@@ -47,6 +47,11 @@ public sealed class DevWeaveDbContext : DbContext
     public DbSet<WorkItemProposal> WorkItemProposals => Set<WorkItemProposal>();
     public DbSet<RelationProposal> RelationProposals => Set<RelationProposal>();
     public DbSet<KnowledgeQuestion> KnowledgeQuestions => Set<KnowledgeQuestion>();
+    public DbSet<DevWeave.Domain.SourceControl.RepositoryConnection> RepositoryConnections => Set<DevWeave.Domain.SourceControl.RepositoryConnection>();
+    public DbSet<DevWeave.Domain.SourceControl.SourceControlPolicy> SourceControlPolicies => Set<DevWeave.Domain.SourceControl.SourceControlPolicy>();
+    public DbSet<DevWeave.Domain.SourceControl.SourceControlFinding> SourceControlFindings => Set<DevWeave.Domain.SourceControl.SourceControlFinding>();
+    public DbSet<DevWeave.Domain.SourceControl.PullRequest> PullRequests => Set<DevWeave.Domain.SourceControl.PullRequest>();
+    public DbSet<DevWeave.Domain.SourceControl.CommitCheck> CommitChecks => Set<DevWeave.Domain.SourceControl.CommitCheck>();
     public DbSet<DevWeave.Domain.Assistant.AssistantSettings> AssistantSettings => Set<DevWeave.Domain.Assistant.AssistantSettings>();
     public DbSet<DevWeave.Domain.Assistant.AssistantUsageRecord> AssistantUsage => Set<DevWeave.Domain.Assistant.AssistantUsageRecord>();
     public DbSet<InitialPlanProposal> InitialPlanProposals => Set<InitialPlanProposal>();

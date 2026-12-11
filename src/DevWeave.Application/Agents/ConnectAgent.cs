@@ -149,7 +149,7 @@ public sealed class ConnectAgent(
             var label = AgentPresets.IsGenericLabel(command.Label)
                 ? AgentPresets.KeyLabel(AgentPresets.DisplayName(agent), AgentPresets.Purpose(command.Capabilities))
                 : command.Label.Trim();
-            var credential = await issueCredential.ExecuteAsync(tenantId, agent.Id, label, command.ExpiresAt, innerCt);
+            var credential = await issueCredential.ExecuteAsync(tenantId, agent.Id, label, command.ExpiresAt, innerCt, actorId);
 
             var now = DateTimeOffset.UtcNow;
             var inForce = (await grants.ListForAgentAsync(tenantId, agent.Id, innerCt))

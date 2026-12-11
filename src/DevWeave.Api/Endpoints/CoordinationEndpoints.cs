@@ -1,9 +1,12 @@
 using DevWeave.Api.Security;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
+using DevWeave.Application.Coordination;
 using DevWeave.Application.Planning;
+using DevWeave.Application.SourceControl;
 using DevWeave.Contracts.Planned.V1;
 using DevWeave.Domain.Agents;
+using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Projects;
 using Microsoft.AspNetCore.Mvc;
@@ -18,8 +21,11 @@ public static class CoordinationEndpoints
 {
     public static IEndpointRouteBuilder MapCoordinationEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        // Agents need an active grant on this project for every route here, as they do for the matching
+        // MCP tools: ExecuteWorkflow unless a route names its own rule.
         var group = endpoints.MapGroup("/tenants/{tenantId:guid}/projects/{projectId:guid}/coordination")
-            .RequireAuthorization();
+            .RequireAuthorization()
+            .RequireAgentProjectGrant(AgentGrantRequirement.Of(AgentCapability.ExecuteWorkflow));
 
         group.MapGet("/baselines/preview", PreviewBaselineAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
@@ -31,9 +37,21 @@ public static class CoordinationEndpoints
         group.MapPost("/campaigns/suspend-drifted", SuspendDriftedCampaignsAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
 
-        group.MapPost("/codebase-targets", RegisterCodebaseTargetAsync);
-        group.MapGet("/codebase-targets", ListCodebaseTargetsAsync);
+        group.MapPost("/codebase-targets", RegisterCodebaseTargetAsync)
+            .RequireAgentGrant(AgentGrantRequirement.SameAsTool("register_codebase_target"));
+        group.MapGet("/codebase-targets", ListCodebaseTargetsAsync)
+            .RequireAgentGrant(AgentGrantRequirement.SameAsTool("list_codebase_targets"));
+        // What an Owner or Admin does with the pointers; RepositoryPointers checks that they are one.
+        group.MapPost("/codebase-targets/{targetId:guid}/accept", AcceptCodebaseTargetAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
+        group.MapPost("/codebase-targets/{targetId:guid}/retire", RetireCodebaseTargetAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
+        group.MapPost("/codebase-targets/{targetId:guid}/restore", RestoreCodebaseTargetAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
+        group.MapPost("/codebase-targets/{targetId:guid}/primary", MakeCodebaseTargetPrimaryAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapPost("/change-sets", RecordChangeSetAsync);
+        group.MapGet("/change-sets", ListChangeSetsAsync);
 
         group.MapPost("/campaigns", CreateCampaignAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
@@ -52,6 +70,15 @@ public static class CoordinationEndpoints
         group.MapPost("/runtimes/{runtimeId:guid}/heartbeat", HeartbeatRuntimeAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Agent);
         group.MapPost("/runtimes/{runtimeId:guid}/revoke", RevokeRuntimeAsync);
+
+        // Stopping one agent at once, and letting it work again (rule 11 of docs/control-plane-rules.md). The membership middleware lets
+        // only an Owner or Admin change it.
+        group.MapGet("/stops", ListStopsAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
+        group.MapPost("/stops", StopAgentAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
+        group.MapPost("/stops/{stopId:guid}/lift", LetAgentWorkAgainAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
 
         group.MapPost("/packages", CreatePackageAsync);
         group.MapPost("/packages/{workPackageId:guid}/assignments", AssignPackageAsync)
@@ -82,10 +109,16 @@ public static class CoordinationEndpoints
         group.MapGet("/channels/{channelId:guid}/delivery", DeliveryAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Agent);
 
+        group.MapGet("/integration-queue", ListIntegrationQueueAsync);
+        group.MapPost("/integration-queue/{queueItemId:guid}/reject", RejectIntegrationAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapPost("/integration-queue", EnqueueIntegrationAsync);
         group.MapPost("/integration-queue/{queueItemId:guid}/stage", RecordIntegrationStageAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Human);
-        group.MapPost("/integration-queue/{queueItemId:guid}/decide", DecideIntegrationAsync);
+        // Only people (or a future integration principal) advance merge state: DEVW-ARCH-001 §5.2, SRS
+        // IntegrationQueueItem. Agents may queue an integration but never decide one.
+        group.MapPost("/integration-queue/{queueItemId:guid}/decide", DecideIntegrationAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
 
         group.MapGet("/mcp", GetMcpDirectoryAsync);
 
@@ -184,6 +217,7 @@ public static class CoordinationEndpoints
             return Results.Created($"/tenants/{tenantId}/projects/{projectId}/coordination/codebase-targets/{id}", new { id });
         }
         catch (NotFoundException) { return Results.NotFound(); }
+        catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
         catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
     }
 
@@ -192,30 +226,44 @@ public static class CoordinationEndpoints
         Guid projectId,
         HttpContext http,
         ICodebaseRegistry registry,
-        IAgentGrantRepository grants,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool includeRetired = false)
     {
-        if (string.Equals(
-                http.User.FindFirst(AuthClaims.PrincipalType)?.Value,
-                "AiAgent",
-                StringComparison.Ordinal))
-        {
-            var tenant = new TenantId(tenantId);
-            var project = new ProjectId(projectId);
-            var actor = AuthenticatedPrincipal.GetId(http);
-            var now = DateTimeOffset.UtcNow;
-            var allowed = (await grants.ListForAgentAsync(tenant, actor, ct))
-                .Any(grant =>
-                    grant.IsActive(now) &&
-                    grant.CoversProject(project) &&
-                    grant.Capability is AgentCapability.ReadKnowledge or AgentCapability.ExecuteWorkflow);
-            if (!allowed)
-                return Results.Json(new { error = "This agent is not allowed to read codebase targets." }, statusCode: StatusCodes.Status403Forbidden);
-        }
-
-        var targets = await registry.ListAsync(Scope(tenantId, projectId, http, "List codebase targets"), ct);
-        return Results.Ok(targets);
+        var scope = Scope(tenantId, projectId, http, "List codebase targets");
+        return Results.Ok(includeRetired ? await registry.ListWithRetiredAsync(scope, ct) : await registry.ListAsync(scope, ct));
     }
+
+    private static Task<IResult> AcceptCodebaseTargetAsync(
+        Guid tenantId, Guid projectId, Guid targetId, RepositoryPointers pointers, HttpContext http, CancellationToken ct) =>
+        ChangePointerAsync(() => pointers.AcceptAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(targetId), ct));
+
+    private static Task<IResult> RetireCodebaseTargetAsync(
+        Guid tenantId, Guid projectId, Guid targetId, RepositoryPointers pointers, HttpContext http, CancellationToken ct) =>
+        ChangePointerAsync(() => pointers.RetireAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(targetId), ct));
+
+    private static Task<IResult> RestoreCodebaseTargetAsync(
+        Guid tenantId, Guid projectId, Guid targetId, RepositoryPointers pointers, HttpContext http, CancellationToken ct) =>
+        ChangePointerAsync(() => pointers.RestoreAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(targetId), ct));
+
+    private static Task<IResult> MakeCodebaseTargetPrimaryAsync(
+        Guid tenantId, Guid projectId, Guid targetId, RepositoryPointers pointers, HttpContext http, CancellationToken ct) =>
+        ChangePointerAsync(() => pointers.MakePrimaryAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new(targetId), ct));
+
+    private static async Task<IResult> ChangePointerAsync(Func<Task<CodebaseTargetView>> change)
+    {
+        try { return Results.Ok(await change()); }
+        catch (NotFoundException) { return Results.NotFound(); }
+        catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
+    }
+
+    private static async Task<IResult> ListChangeSetsAsync(
+        Guid tenantId, Guid projectId, SourceControlReader reader, CancellationToken ct, Guid? workPackageId = null) =>
+        Results.Ok(await reader.ListChangeSetsAsync(new(tenantId), new(projectId),
+            workPackageId is { } id ? new WorkPackageId(id) : null, ct));
+
+    private static async Task<IResult> ListIntegrationQueueAsync(
+        Guid tenantId, Guid projectId, SourceControlReader reader, CancellationToken ct) =>
+        Results.Ok(await reader.ListQueueAsync(new(tenantId), new(projectId), ct));
 
     private static async Task<IResult> RecordChangeSetAsync(
         Guid tenantId, Guid projectId, [FromBody] ChangeSetDraft draft,
@@ -226,6 +274,7 @@ public static class CoordinationEndpoints
             var id = await registry.RecordChangeSetAsync(Scope(tenantId, projectId, http, "Record change set"), draft, ct);
             return Results.Created($"/tenants/{tenantId}/projects/{projectId}/coordination/change-sets/{id}", new { id });
         }
+        catch (ProhibitedContentException ex) { return Results.UnprocessableEntity(new { error = ex.Message, reasons = ex.Reasons }); }
         catch (NotFoundException) { return Results.NotFound(); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
         catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
@@ -364,6 +413,8 @@ public static class CoordinationEndpoints
             approvedRevisionId = drift.ApprovedRevisionId,
             instruction = "Keep implementing the locked revision. A person must lock before execution follows the newer approved revision.",
         }),
+        integrations = p.Integrations ?? Array.Empty<WorkIntegrationView>(),
+        findings = p.Findings ?? Array.Empty<WorkFindingView>(),
         latestWorkthrough = p.LatestWorkthrough is null ? null : new
         {
             id = p.LatestWorkthrough.Id,
@@ -401,6 +452,31 @@ public static class CoordinationEndpoints
         }));
     }
 
+    private static async Task<IResult> ListStopsAsync(Guid tenantId, Guid projectId, AgentStops stops, CancellationToken ct) =>
+        Results.Ok(await stops.ListAsync(new(tenantId), new(projectId), ct));
+
+    private static async Task<IResult> StopAgentAsync(
+        Guid tenantId, Guid projectId, [FromBody] AgentStopRequest request, AgentStops stops, HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            return Results.Ok(await stops.StopAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new PrincipalId(request.AgentId), request.Reason, ct));
+        }
+        catch (NotFoundException) { return Results.NotFound(); }
+        catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    }
+
+    private static async Task<IResult> LetAgentWorkAgainAsync(
+        Guid tenantId, Guid projectId, Guid stopId, AgentStops stops, HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            await stops.LetWorkAgainAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), stopId, ct);
+            return Results.NoContent();
+        }
+        catch (NotFoundException) { return Results.NotFound(); }
+    }
+
     private static async Task<IResult> TransitionCampaignAsync(
         Guid tenantId, Guid projectId, Guid campaignId, [FromBody] TransitionCommand command,
         ICampaignCoordinator coordinator, HttpContext http, CancellationToken ct)
@@ -411,6 +487,7 @@ public static class CoordinationEndpoints
                 Scope(tenantId, projectId, http, "Transition campaign"), campaignId, command, ct);
             return Results.Ok(decision);
         }
+        catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
         catch (NotFoundException) { return Results.NotFound(); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
     }
@@ -419,6 +496,15 @@ public static class CoordinationEndpoints
         Guid tenantId, Guid projectId, [FromBody] RuntimeRegistration registration,
         IRuntimeRegistry registry, HttpContext http, CancellationToken ct)
     {
+        // The runtime is the caller's own, as with register_runtime over MCP. An empty id means "me".
+        if (AgentRuntimeOwnership.IsAgent(http))
+        {
+            var caller = AuthenticatedPrincipal.GetId(http).Value;
+            if (registration.AgentPrincipalId != Guid.Empty && registration.AgentPrincipalId != caller)
+                return AgentRuntimeOwnership.Forbidden(AgentRuntimeOwnership.OtherAgentsName);
+            registration = registration with { AgentPrincipalId = caller };
+        }
+
         try
         {
             var id = await registry.RegisterAsync(Scope(tenantId, projectId, http, "Register runtime"), registration, ct);
@@ -430,8 +516,11 @@ public static class CoordinationEndpoints
 
     private static async Task<IResult> HeartbeatRuntimeAsync(
         Guid tenantId, Guid projectId, Guid runtimeId,
-        IRuntimeRegistry registry, HttpContext http, CancellationToken ct)
+        IRuntimeRegistry registry, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, runtimeId, ct) is { } refused)
+            return refused;
+
         try
         {
             await registry.HeartbeatAsync(Scope(tenantId, projectId, http, "Runtime heartbeat"), runtimeId, DateTimeOffset.UtcNow, ct);
@@ -443,8 +532,13 @@ public static class CoordinationEndpoints
 
     private static async Task<IResult> RevokeRuntimeAsync(
         Guid tenantId, Guid projectId, Guid runtimeId,
-        IRuntimeRegistry registry, HttpContext http, CancellationToken ct)
+        IRuntimeRegistry registry, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        // A person may revoke any runtime in the project (Studio's Agents page does). An agent may
+        // revoke only its own, so it cannot disconnect another agent and expire that agent's leases.
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, runtimeId, ct) is { } refused)
+            return refused;
+
         try
         {
             await registry.RevokeAsync(Scope(tenantId, projectId, http, "Revoke runtime"), runtimeId, ct);
@@ -486,8 +580,11 @@ public static class CoordinationEndpoints
 
     private static async Task<IResult> OfferParticipationAsync(
         Guid tenantId, Guid projectId, [FromBody] OfferDraft draft,
-        IParticipationScheduler scheduler, HttpContext http, CancellationToken ct)
+        IParticipationScheduler scheduler, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, draft.RuntimeId, ct) is { } refused)
+            return refused;
+
         try
         {
             var id = await scheduler.OfferAsync(Scope(tenantId, projectId, http, "Offer participation"), draft, ct);
@@ -530,28 +627,9 @@ public static class CoordinationEndpoints
     private static async Task<IResult> ListChannelsAsync(
         Guid tenantId,
         Guid projectId,
-        HttpContext http,
         ICoordinationRepository repository,
-        IAgentGrantRepository grants,
         CancellationToken ct)
     {
-        if (string.Equals(
-                http.User.FindFirst(AuthClaims.PrincipalType)?.Value,
-                "AiAgent",
-                StringComparison.Ordinal))
-        {
-            var tenant = new TenantId(tenantId);
-            var project = new ProjectId(projectId);
-            var actor = AuthenticatedPrincipal.GetId(http);
-            var allowed = (await grants.ListForAgentAsync(tenant, actor, ct))
-                .Any(grant =>
-                    grant.IsActive(DateTimeOffset.UtcNow) &&
-                    grant.CoversProject(project) &&
-                    grant.Capability == AgentCapability.ExecuteWorkflow);
-            if (!allowed)
-                return Results.Json(new { error = "This agent is not allowed to read these channels." }, statusCode: StatusCodes.Status403Forbidden);
-        }
-
         var channels = await repository.ListChannelsByProjectAsync(
             new TenantId(tenantId), new ProjectId(projectId), ct);
         return Results.Ok(channels
@@ -570,8 +648,11 @@ public static class CoordinationEndpoints
 
     private static async Task<IResult> AcquireLeaseAsync(
         Guid tenantId, Guid projectId, [FromBody] LeaseRequest request,
-        ILeaseAuthority leases, HttpContext http, CancellationToken ct)
+        ILeaseAuthority leases, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, request.RuntimeId, ct) is { } refused)
+            return refused;
+
         try
         {
             var lease = await leases.AcquireAsync(Scope(tenantId, projectId, http, "Acquire lease"), request, ct);
@@ -584,8 +665,11 @@ public static class CoordinationEndpoints
     private static async Task<IResult> RenewLeaseAsync(
         Guid tenantId, Guid projectId, Guid leaseId, [FromBody] RenewLeaseRequest request,
         [FromHeader(Name = "X-Runtime-Id")] Guid? runtimeId,
-        ILeaseAuthority leases, HttpContext http, CancellationToken ct)
+        ILeaseAuthority leases, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, runtimeId ?? Guid.Empty, ct) is { } refused)
+            return refused;
+
         try
         {
             var lease = await leases.RenewAsync(
@@ -603,8 +687,11 @@ public static class CoordinationEndpoints
     private static async Task<IResult> ReleaseLeaseAsync(
         Guid tenantId, Guid projectId, Guid leaseId, [FromBody] ReleaseLeaseRequest request,
         [FromHeader(Name = "X-Runtime-Id")] Guid? runtimeId,
-        ILeaseAuthority leases, HttpContext http, CancellationToken ct)
+        ILeaseAuthority leases, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, runtimeId ?? Guid.Empty, ct) is { } refused)
+            return refused;
+
         try
         {
             await leases.ReleaseAsync(
@@ -637,8 +724,12 @@ public static class CoordinationEndpoints
         Guid tenantId, Guid projectId, Guid channelId,
         [FromHeader(Name = "X-Runtime-Id")] Guid runtimeId,
         [FromBody] MessageDraft draft,
-        ICoordinationChannels channels, HttpContext http, CancellationToken ct)
+        ICoordinationChannels channels, ICoordinationRepository repository, HttpContext http, CancellationToken ct)
     {
+        // The message names its sender's runtime, so it must be the sender's own.
+        if (await AgentRuntimeOwnership.RefuseOtherAgentsRuntimeAsync(http, repository, tenantId, projectId, runtimeId, ct) is { } refused)
+            return refused;
+
         try
         {
             var effective = draft with { ChannelId = channelId };
@@ -742,6 +833,7 @@ public static class CoordinationEndpoints
                 draft.ChangeSetId, draft.IdempotencyKey, ct);
             return Results.Created($"/tenants/{tenantId}/projects/{projectId}/coordination/integration-queue/{id}", new { id });
         }
+        catch (UnauthorizedTenantException ex) { return AgentRuntimeOwnership.Forbidden(ex.Message); }
         catch (NotFoundException) { return Results.NotFound(); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
     }
@@ -762,6 +854,20 @@ public static class CoordinationEndpoints
         catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
     }
 
+    private static async Task<IResult> RejectIntegrationAsync(
+        Guid tenantId, Guid projectId, Guid queueItemId, [FromBody] RejectIntegrationRequest request,
+        IIntegrationQueue queue, HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            return Results.Ok(await queue.RejectAsync(
+                Scope(tenantId, projectId, http, "Reject integration"), queueItemId, request.Reason, ct));
+        }
+        catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+        catch (NotFoundException) { return Results.NotFound(); }
+        catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
+    }
+
     private static async Task<IResult> DecideIntegrationAsync(
         Guid tenantId, Guid projectId, Guid queueItemId, [FromBody] DecideIntegrationRequest request,
         IIntegrationQueue queue, HttpContext http, CancellationToken ct)
@@ -775,6 +881,7 @@ public static class CoordinationEndpoints
         }
         catch (NotFoundException) { return Results.NotFound(); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
+        catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
     }
 
     private static async Task<IResult> GetMcpDirectoryAsync(
@@ -807,6 +914,7 @@ public static class CoordinationEndpoints
     private sealed record ReleaseLeaseRequest(long ExpectedFence);
     private sealed record DecideIntegrationRequest(long ExpectedFence);
     private sealed record IntegrationStageRequest(string Stage, string Note);
+    private sealed record RejectIntegrationRequest(string Reason);
 }
 
 public sealed record PlanLockItemResponse(

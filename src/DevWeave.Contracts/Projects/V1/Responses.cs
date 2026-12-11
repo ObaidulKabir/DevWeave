@@ -17,7 +17,9 @@ public sealed record ProjectResponse(
     DateTimeOffset? RestoredAt,
     DateTimeOffset? DeletedAt,
     bool IsDeleted,
-    bool SoloApproval = false);
+    bool SoloApproval = false,
+    // Whether the reader is an Owner or Admin of it. Only the list of projects says so.
+    bool? MayManage = null);
 
 public sealed record ProjectReferenceResponse(
     Guid Id,

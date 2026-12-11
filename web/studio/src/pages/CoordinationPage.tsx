@@ -1,6 +1,7 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { ReasonDialog } from '../components/ReasonDialog';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
@@ -21,15 +22,83 @@ import {
   prettyCoordinationPayload,
   summarizeCoordinationPayload,
 } from '../lib/coordination';
+import { useActHere } from '../lib/useActHere';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
-function campaignSubtitle(campaign: Campaign): string {
+/** How it runs, and the commit it started from. Source control says more about that commit. */
+function campaignSubtitle(campaign: Campaign): ReactNode {
   const pins = campaign.pins ?? [];
   if (pins.length === 0) return campaign.executionMode;
-  const pinned = pins
-    .map((pin) => `${pin.repositoryId}@${pin.baseCommitSha.slice(0, 7)}`)
-    .join(', ');
-  return `${campaign.executionMode} · ${pinned}`;
+  return (
+    <>
+      {campaign.executionMode} ·{' '}
+      <Link className="font-semibold text-[var(--signal)] hover:underline" to="/source-control#pins">
+        {pins.map((pin) => `${pin.repositoryId}@${pin.baseCommitSha.slice(0, 7)}`).join(', ')}
+      </Link>
+    </>
+  );
+}
+
+/** One campaign, with stopping it and starting it again. A campaign on an older plan never starts again as it was. */
+function CampaignRow({ campaign, onCurrentPlan, base, onChanged }: {
+  campaign: Campaign;
+  /** Undefined until it is known. Nothing is offered that depends on it before that. */
+  onCurrentPlan?: boolean;
+  base?: string;
+  onChanged: () => Promise<void>;
+}) {
+  const { live, project } = useWorkspace();
+  const { act, busy, refused } = useActHere();
+  const [asking, setAsking] = useState(false);
+  const running = campaign.status === 'Active' || campaign.status === 'Proposed';
+  const stopped = campaign.status === 'Suspended';
+
+  async function move(targetState: 'Active' | 'Suspended', reason: string) {
+    const moved = await act('move', () => apiFetch(`${base}/campaigns/${campaign.id}/transition`, {
+      method: 'POST',
+      body: JSON.stringify({ targetState, reason, expectedVersion: 1, idempotencyKey: crypto.randomUUID() }),
+    }));
+    if (moved === undefined) return;
+    setAsking(false);
+    await onChanged();
+  }
+
+  return (
+    <div className="px-5 py-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="break-words text-sm font-semibold">{campaign.objective}</p>
+          <p className="mt-1 break-words text-xs text-[var(--muted)]">{campaignSubtitle(campaign)}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <StateBadge value={campaign.status} />
+          {project?.mayManage === false ? null : running ? (
+            <button type="button" className="btn btn-ghost px-3 py-1 text-xs" disabled={!live || busy} onClick={() => setAsking(true)}>Stop</button>
+          ) : stopped && onCurrentPlan ? (
+            <button type="button" className="btn btn-ghost px-3 py-1 text-xs" disabled={!live || busy} onClick={() => void move('Active', '')}>Start again</button>
+          ) : null}
+        </div>
+      </div>
+      {stopped && onCurrentPlan === false ? (
+        <p className="mt-2 text-xs text-amber-900">
+          A newer plan replaced the one it was built on. <Link className="font-semibold underline" to="/plan-versions">Decide what happens to its work</Link>
+        </p>
+      ) : null}
+      {asking ? null : refused('move')}
+      <ReasonDialog
+        open={asking}
+        title="Stop this campaign?"
+        body={<p>Agents can no longer take its work, record commits for it or ask to integrate it. You can start it again later.</p>}
+        placeholder="For example: the payment rules are changing"
+        confirmLabel="Stop campaign"
+        danger
+        busy={busy}
+        refused={refused('move')}
+        onCancel={() => setAsking(false)}
+        onConfirm={(reason) => void move('Suspended', reason)}
+      />
+    </div>
+  );
 }
 
 export function CoordinationPage() {
@@ -37,18 +106,15 @@ export function CoordinationPage() {
   const [form, setForm] = useState({
     baselineId: '',
     objective: '',
-    repositoryId: '',
-    branch: 'main',
-    commitSha: '',
-    existingTargetId: '',
+    targetId: '',
   });
   const [confirmStart, setConfirmStart] = useState(false);
   // The objective is suggested from the chosen plan version; it only becomes the owner's text once they edit it.
   const [objectiveEdited, setObjectiveEdited] = useState(false);
-  // Typing a repository is the exception: agents register the pointers, so entering one is opt-in.
-  const [manualPointer, setManualPointer] = useState(false);
   const [baselines, setBaselines] = useState<PlanBaselineSummary[]>([]);
   const [planStatus, setPlanStatus] = useState<PlanStatus | null>(null);
+  /** The address whose plan versions were read. Before that the page does not know whether there are any. */
+  const [readFrom, setReadFrom] = useState<string | null>(null);
   const [channels, setChannels] = useState<CoordinationChannel[]>([]);
   const [selectedChannelId, setSelectedChannelId] = useState<string>('');
   const [messages, setMessages] = useState<CoordinationMessage[]>([]);
@@ -88,7 +154,8 @@ export function CoordinationPage() {
       setForm((current) => ({
         ...current,
         baselineId: current.baselineId || safeList[0]?.id || '',
-        existingTargetId: current.existingTargetId || safeTargets[0]?.id || '',
+        // Somebody may have retired the chosen one in the meantime.
+        targetId: (safeTargets.find((target) => target.id === current.targetId) ?? safeTargets.find((target) => target.isPrimary) ?? safeTargets[0])?.id ?? '',
       }));
     } catch {
       setBaselines([]);
@@ -97,6 +164,8 @@ export function CoordinationPage() {
       setSelectedChannelId('');
       setMessages([]);
       setCodebaseTargets([]);
+    } finally {
+      setReadFrom(base);
     }
   }, [base]);
 
@@ -130,32 +199,18 @@ export function CoordinationPage() {
   const chosenBaseline = baselines.find((b) => b.id === form.baselineId);
   const suggestedObjective = chosenBaseline ? `Deliver plan version ${chosenBaseline.planVersion}: ${chosenBaseline.goal}` : '';
   const objective = objectiveEdited ? form.objective : suggestedObjective;
-  const enteringPointer = !form.existingTargetId && (codebaseTargets.length > 0 || manualPointer);
-  const pointerReady = form.existingTargetId !== ''
-    || (enteringPointer && form.repositoryId.trim() !== '' && form.commitSha.trim() !== '');
+  const reading = live && Boolean(base) && readFrom !== base;
+  const isReplaced = (version: number) => planStatus !== null && version < planStatus.currentPlanVersion;
   const offCurrentPlan = campaignsStillOnOlderPlan(planStatus?.campaigns);
 
   async function startCampaign() {
-    if (!base || !form.baselineId) return;
+    if (!base || !form.baselineId || !form.targetId) return;
     await run(async () => {
-      let targetId = form.existingTargetId;
-      if (!targetId) {
-        const target = await apiFetch<{ id: string }>(`${base}/codebase-targets`, {
-          method: 'POST',
-          body: JSON.stringify({
-            provider: 'github',
-            repositoryId: form.repositoryId,
-            targetBranch: form.branch,
-            baseCommitSha: form.commitSha,
-          }),
-        });
-        targetId = target.id;
-      }
       const campaign = await apiFetch<{ id: string }>(`${base}/campaigns`, {
         method: 'POST',
         body: JSON.stringify({
           baselineId: form.baselineId,
-          codebaseTargetIds: [targetId],
+          codebaseTargetIds: [form.targetId],
           objective,
           executionMode: 'Mediated',
           idempotencyKey: `studio-${Date.now()}`,
@@ -187,33 +242,28 @@ export function CoordinationPage() {
 
   return (
     <div className="grid gap-6 xl:grid-cols-2">
-      <Panel title="Execution campaigns" subtitle="Plan-locked multi-agent coordination against external codebases. Git pointers are identity only — source stays on the host.">
-        {codebaseTargets.length > 0 ? (
-          <ul className="space-y-2 border-b border-[var(--line)] px-5 py-4 text-sm">
-            {codebaseTargets.map((target) => (
-              <li key={target.id} className="flex flex-wrap items-baseline justify-between gap-2">
-                <span className="font-semibold">{target.provider}:{target.repositoryId}</span>
-                <span className="font-mono text-[11px] text-[var(--muted)]">
-                  {target.targetBranch} · {target.baseCommitSha.slice(0, 12)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
+      <Panel title="Execution campaigns" subtitle="Agents working together on one locked plan version, each campaign from one pinned commit.">
         {campaigns.length === 0 ? (
           <EmptyState label="No campaigns yet." />
         ) : (
           <div className="divide-y divide-[var(--line)]">
             {campaigns.map((campaign) => (
-              <Row
+              <CampaignRow
                 key={campaign.id}
-                title={campaign.objective}
-                subtitle={campaignSubtitle(campaign)}
-                meta={<StateBadge value={campaign.status} />}
+                campaign={campaign}
+                onCurrentPlan={planStatus?.campaigns.find((entry) => entry.id === campaign.id)?.onCurrentPlan}
+                base={base}
+                onChanged={async () => {
+                  await refresh();
+                  await load();
+                }}
               />
             ))}
           </div>
         )}
+        {project?.mayManage === false ? (
+          <p className="border-t border-[var(--line)] px-5 py-4 text-sm text-[var(--muted)]">An Owner or Admin starts and stops campaigns.</p>
+        ) : (
         <form onSubmit={onSubmit} className="space-y-3 border-t border-[var(--line)] p-5">
           <h3 className="text-sm font-semibold">Start a campaign on a locked plan version</h3>
           <p className="text-xs text-[var(--muted)]">
@@ -221,7 +271,7 @@ export function CoordinationPage() {
             <Link className="font-semibold text-[var(--signal)] hover:underline" to="/plan-versions">Plan versions</Link> page.
             Here you pick a version that is already locked and start execution against it.
           </p>
-          {baselines.length === 0 ? (
+          {reading ? <p className="text-xs text-[var(--muted)]">Loading the plan versions…</p> : baselines.length === 0 ? (
             <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
               No plan version has been locked yet.{' '}
               <Link className="font-semibold underline" to="/plan-versions">Lock version 1 first →</Link>
@@ -232,17 +282,16 @@ export function CoordinationPage() {
               <select className="field mt-1 w-full" required value={form.baselineId}
                 onChange={(e) => setForm({ ...form, baselineId: e.target.value })}>
                 {baselines.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    v{b.planVersion}{b.planVersion === planStatus?.currentPlanVersion ? ' (current)' : ''} · {b.goal}
+                  <option key={b.id} value={b.id} disabled={isReplaced(b.planVersion)}>
+                    v{b.planVersion}{b.planVersion === planStatus?.currentPlanVersion ? ' (current)' : isReplaced(b.planVersion) ? ' (replaced)' : ''} · {b.goal}
                   </option>
                 ))}
               </select>
             </label>
           )}
-          {chosenBaseline && chosenBaseline.planVersion !== planStatus?.currentPlanVersion ? (
+          {chosenBaseline && isReplaced(chosenBaseline.planVersion) ? (
             <p className="text-xs text-amber-800" role="status">
-              A newer version (v{planStatus?.currentPlanVersion}) is locked. Starting on an older one is unusual — check the
-              Plan versions page first.
+              Version {chosenBaseline.planVersion} was replaced by version {planStatus?.currentPlanVersion}. New work starts on the current version.
             </p>
           ) : null}
           <label className="block text-xs font-semibold">
@@ -258,49 +307,33 @@ export function CoordinationPage() {
             />
             <span className="mt-1 block font-normal text-[var(--muted)]">Suggested from the plan version. Change it only if you want different wording.</span>
           </label>
-          {codebaseTargets.length > 0 ? (
-            <label className="block text-xs font-semibold">
-              Linked git repository
-              <select
-                className="field mt-1 w-full"
-                value={form.existingTargetId}
-                onChange={(e) => setForm({ ...form, existingTargetId: e.target.value })}
-              >
-                <option value="">Enter a different repository myself…</option>
-                {codebaseTargets.map((target) => (
-                  <option key={target.id} value={target.id}>
-                    {target.provider}:{target.repositoryId} @ {target.targetBranch} ({target.baseCommitSha.slice(0, 7)})
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              <p>
-                No repository pointer yet. An agent registers one with <code className="font-mono">register_codebase_target</code> when it
-                connects; it will appear here to select.
-              </p>
-              {!manualPointer ? (
-                <button type="button" className="mt-2 font-semibold underline" onClick={() => setManualPointer(true)}>
-                  Enter one myself instead
-                </button>
-              ) : null}
+          {reading ? null : codebaseTargets.length > 0 ? (
+            <div>
+              <label className="block text-xs font-semibold">
+                Repository and commit to start from
+                <select
+                  className="field mt-1 w-full"
+                  value={form.targetId}
+                  onChange={(e) => setForm({ ...form, targetId: e.target.value })}
+                >
+                  {codebaseTargets.map((target) => (
+                    <option key={target.id} value={target.id}>
+                      {target.repositoryId} @ {target.targetBranch} ({target.baseCommitSha.slice(0, 7)}){target.isPrimary ? ', primary' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Link className="mt-1 inline-block text-xs font-semibold text-[var(--signal)] hover:underline" to="/source-control#repositories">Manage on Source control</Link>
             </div>
+          ) : (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              There is no repository to start from. An agent adds one when it connects, or you{' '}
+              <Link className="font-semibold underline" to="/source-control#repositories">add it on Source control</Link>.
+            </p>
           )}
-          {enteringPointer ? (
-            <>
-              <input required className="field" placeholder="github owner/repo or https://github.com/owner/name" value={form.repositoryId} onChange={(e) => setForm({ ...form, repositoryId: e.target.value })} />
-              <div className="grid grid-cols-2 gap-3">
-                <input required className="field" placeholder="Branch" value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} />
-                <input required className="field" placeholder="Base SHA" value={form.commitSha} onChange={(e) => setForm({ ...form, commitSha: e.target.value })} />
-              </div>
-            </>
-          ) : null}
-          <button className="btn btn-primary" disabled={!live || busy || !form.baselineId || !pointerReady}>Start campaign</button>
-          {!pointerReady ? (
-            <p className="text-xs text-[var(--muted)]">Select a repository pointer to start. It becomes available once an agent registers one.</p>
-          ) : null}
+          <button className="btn btn-primary" disabled={!live || busy || !form.baselineId || !form.targetId || (chosenBaseline !== undefined && isReplaced(chosenBaseline.planVersion))}>Start campaign</button>
         </form>
+        )}
       </Panel>
 
       <div className="space-y-6">
@@ -309,10 +342,10 @@ export function CoordinationPage() {
             <p>
               Current version{' '}
               <span className="font-mono font-semibold text-[var(--ink)]">
-                {!planStatus || planStatus.currentPlanVersion === 0 ? 'none locked' : `v${planStatus.currentPlanVersion}`}
+                {reading ? '…' : !planStatus || planStatus.currentPlanVersion === 0 ? 'none locked' : `v${planStatus.currentPlanVersion}`}
               </span>
             </p>
-            {offCurrentPlan.length > 0 ? (
+            {reading ? null : offCurrentPlan.length > 0 ? (
               <p className="text-amber-900" role="status">
                 {offCurrentPlan.length} campaign{offCurrentPlan.length === 1 ? ' is' : 's are'} still on an older version.
               </p>

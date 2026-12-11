@@ -57,6 +57,7 @@ public static class McpToolAuthorization
         ["get_message_delivery"] = [AgentCapability.ExecuteWorkflow],
         ["open_channel"] = [AgentCapability.ExecuteWorkflow],
         ["list_channels"] = [AgentCapability.ExecuteWorkflow],
+        ["get_source_control_rules"] = [AgentCapability.ReadKnowledge, AgentCapability.ExecuteWorkflow],
         ["register_runtime"] = [AgentCapability.ExecuteWorkflow],
         ["heartbeat_lease"] = [AgentCapability.ExecuteWorkflow],
         ["request_assignment"] = [AgentCapability.ExecuteWorkflow],
@@ -86,22 +87,39 @@ public static class McpToolAuthorization
         if (!TryGetRequiredCapabilities(toolName, out var required))
             throw new InvalidOperationException($"Unknown tool: {toolName}");
 
+        await EnsureHasGrantAsync(grants, tenant, project, agent, $"Tool '{toolName}'", required, ct);
+    }
+
+    /// <summary>
+    /// The rule every agent call is held to, through MCP or REST: an active grant on this project for at
+    /// least one of <paramref name="required"/>. <paramref name="subject"/> names the tool or route in the
+    /// refusal, for example <c>Tool 'submit_change_set'</c>.
+    /// </summary>
+    public static async Task EnsureHasGrantAsync(
+        IAgentGrantRepository grants,
+        TenantId tenant,
+        ProjectId project,
+        PrincipalId agent,
+        string subject,
+        IReadOnlyCollection<AgentCapability> required,
+        CancellationToken ct)
+    {
         var now = DateTimeOffset.UtcNow;
         var all = await grants.ListForAgentAsync(tenant, agent, ct);
         var allowed = all.Any(g => g.IsActive(now) && g.CoversProject(project) && required.Contains(g.Capability));
         if (allowed)
             return;
 
-        throw DescribeMissingGrant(toolName, required, all, project, now);
+        throw DescribeMissingGrant(subject, required, all, project, now);
     }
 
     /// <summary>
-    /// Works out why no grant allows the tool, so the refusal says what to fix instead of only that access
+    /// Works out why no grant allows the call, so the refusal says what to fix instead of only that access
     /// is denied. Only the calling agent's own grants are described, which it can already discover.
     /// </summary>
     private static McpMissingGrantException DescribeMissingGrant(
-        string toolName,
-        AgentCapability[] required,
+        string subject,
+        IReadOnlyCollection<AgentCapability> required,
         IReadOnlyList<AgentGrant> all,
         ProjectId project,
         DateTimeOffset now)
@@ -136,7 +154,7 @@ public static class McpToolAuthorization
             .ToList();
 
         return new McpMissingGrantException(
-            $"Tool '{toolName}' requires an active {needed} grant for this project. {hint}",
+            $"{subject} requires an active {needed} grant for this project. {hint}",
             reason,
             required.Select(c => c.ToString()).ToList(),
             active,

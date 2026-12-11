@@ -36,6 +36,23 @@ released or expired row no longer blocks the next lease of that scope.
 `register_runtime` stores the attestation string as the runtime session key. That key is unique.
 A second registration must use a different attestation.
 
+## Runtime ownership
+
+Since 2026-12-10 an agent can use only a runtime it registered itself on the REST coordination
+routes, as it already could over `register_runtime`. A workthrough is allowed for whoever owns the
+runtime that held the lease, so a lease taken on another agent's runtime let one agent act as another.
+
+- `POST /coordination/runtimes` registers the runtime to the calling agent. `agentPrincipalId` may be
+  left out or empty. Another principal's id is refused.
+- Acquire a lease, heartbeat, renew, release, offer participation and send a message refuse a runtime
+  id (in the body, the path or `X-Runtime-Id`) that another principal registered.
+- `POST /coordination/runtimes/{runtimeId}/revoke` from an agent works only on its own runtime. A
+  person who is Owner or Admin of the tenant or the project may still revoke any runtime, as Studio's
+  Agents page does.
+
+Each refusal is HTTP 403 with `{ "error": "..." }`. An unknown runtime, or one in another project,
+is still HTTP 404. MCP is unchanged.
+
 ## Expired leases
 
 `GetActiveLeaseAsync` already ignored a row whose `ExpiresAt` had passed. The unique index still
@@ -58,6 +75,10 @@ which the API was turning into HTTP 500:
 | Renew or release by a non-holder, or with no runtime id | Only the runtime that holds this lease can renew or release it. |
 | List codebase targets without `ReadKnowledge` or `ExecuteWorkflow` | This agent is not allowed to read codebase targets. |
 | List channels without `ExecuteWorkflow` | This agent is not allowed to read these channels. |
+
+Since 2026-12-10 the last two refusals come from the grant check that now covers every coordination route,
+so their text is the shared one, for example `GET /coordination/channels requires an active ExecuteWorkflow
+grant for this project.` See "Access you need" in [agent-guide.md](agent-guide.md).
 
 ## Workthrough after a plan change
 

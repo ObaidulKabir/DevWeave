@@ -10,4 +10,6 @@ public static class AuthClaims
     public const string TenantId = "tenant_id";
     public const string PrincipalId = "principal_id";
     public const string PrincipalType = "principal_type";
+    /// <summary>The key an agent made its token with. People have none.</summary>
+    public const string CredentialId = "credential_id";
 }

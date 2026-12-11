@@ -264,6 +264,8 @@ app.UseExceptionHandler();
 
 app.UseAuthentication();
 app.UseMiddleware<TenantContextMiddleware>();
+app.UseMiddleware<AgentKeyMiddleware>();
+app.UseMiddleware<AgentStopMiddleware>();
 app.UseMiddleware<TenantMembershipAuthorizationMiddleware>();
 app.UseAuthorization();
 
@@ -327,6 +329,8 @@ app.MapPlanImportEndpoints();
 
 // Integration surface (SRS INT-001..INT-008).
 app.MapIntegrationEndpoints();
+app.MapRepositoryEndpoints();
+app.MapSourceControlRulesEndpoints();
 
 // Portable archive surface (SRS DATA-01..DATA-05).
 app.MapArchiveEndpoints();

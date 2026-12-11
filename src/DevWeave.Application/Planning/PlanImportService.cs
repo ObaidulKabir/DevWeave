@@ -137,7 +137,7 @@ public sealed class PlanImportService(
         IReadOnlyDictionary<string, Guid> mapping = new Dictionary<string, Guid>();
         await transactions.ExecuteAsync(async innerCt =>
         {
-            mapping = await MaterializeAsync(tenant, project, actor, payload, innerCt);
+            mapping = await MaterializeAsync(tenant, project, actor, proposal.ProposedBy, payload, innerCt);
             proposal.Approve(actor, JsonSerializer.Serialize(mapping, JsonOptions), note);
             await uow.SaveChangesAsync(innerCt);
         }, ct);
@@ -237,6 +237,7 @@ public sealed class PlanImportService(
         TenantId tenant,
         ProjectId project,
         PrincipalId actor,
+        PrincipalId proposedBy,
         InitialPlanProposalV1 payload,
         CancellationToken ct)
     {
@@ -319,9 +320,11 @@ public sealed class PlanImportService(
         var scope = new AuthorizedScope(tenant, actor, project, "Plan import codebase target", "plan-import");
         foreach (var target in payload.CodebaseTargets ?? Array.Empty<PlanImportCodebaseTargetDraftV1>())
         {
-            var id = await codebases.RegisterAsync(
-                scope, target.Provider, target.RepositoryId, target.TargetBranch, target.BaseCommitSha, ct);
-            mapping[$"codebase:{target.Ref}"] = id;
+            // People decide about repositories on Source control. One they retired stays retired, and it does not hold up the plan:
+            // it is listed with what the approval did not create. One an agent proposed may have to wait there until they accept it.
+            if (await codebases.RegisterUnlessRetiredAsync(
+                    scope, proposedBy, target.Provider, target.RepositoryId, target.TargetBranch, target.BaseCommitSha, ct) is { } id)
+                mapping[$"codebase:{target.Ref}"] = id;
         }
 
         return mapping;

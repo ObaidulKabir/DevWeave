@@ -49,6 +49,8 @@ public static class DependencyInjection
         services.AddScoped<IProjectGraphSource, EfProjectGraphSource>();
         services.AddScoped<ILifecycleProfileRepository, LifecycleProfileRepository>();
         services.AddScoped<IWorkPlanningRepository, WorkPlanningRepository>();
+        services.AddScoped<ISourceControlRepository, SourceControlRepository>();
+        services.AddScoped<ISourceControlPolicyRepository, SourceControlPolicyRepository>();
         services.AddScoped<IPlanDesignRepository, PlanDesignRepository>();
         services.AddScoped<IKnowledgeQuestionRepository, KnowledgeQuestionRepository>();
         services.AddScoped<IAssistantRepository, AssistantRepository>();
@@ -62,6 +64,7 @@ public static class DependencyInjection
         services.AddScoped<IRelationshipRepository, RelationshipRepository>();
         services.AddScoped<IActivityRepository, ActivityRepository>();
         services.AddScoped<IAuditRepository, AuditRepository>();
+        services.AddScoped<IProjectHistoryRepository, ProjectHistoryRepository>();
         services.AddScoped<IArtifactRepository, ArtifactRepository>();
         services.AddScoped<ICoordinationRepository, CoordinationRepository>();
         services.AddScoped<IWorkPackageImpactSource>(sp => sp.GetRequiredService<ICoordinationRepository>());
@@ -97,6 +100,9 @@ public static class DependencyInjection
                 ?? throw new InvalidOperationException("Configuration 'Auth:SigningKey' is required to issue access tokens.");
             return new HmacAccessTokenService(signingKey);
         });
+        services.AddSingleton<ISecretProtector>(serviceProvider => new AesSecretProtector(
+            serviceProvider.GetRequiredService<IConfiguration>()["Auth:SigningKey"]
+                ?? throw new InvalidOperationException("Configuration 'Auth:SigningKey' is required to keep secrets.")));
 
         // Object storage and content inspection are stateless adapters registered as singletons so
         // integration tests can swap them for in-memory fakes via ConfigureTestServices.

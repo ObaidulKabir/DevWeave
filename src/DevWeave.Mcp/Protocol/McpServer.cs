@@ -2,9 +2,11 @@ using System.Collections;
 using System.Text.Json;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
+using DevWeave.Application.Coordination;
 using DevWeave.Application.Knowledge;
 using DevWeave.Application.Lifecycle;
 using DevWeave.Application.Planning;
+using DevWeave.Application.SourceControl;
 using DevWeave.Application.Relations;
 using DevWeave.Application.Schema;
 using DevWeave.Application.Specifications;
@@ -20,6 +22,7 @@ using DevWeave.Domain.Projects;
 using DevWeave.Domain.Relations;
 using DevWeave.Domain.Schema;
 using DevWeave.Domain.Schema.Templates;
+using DevWeave.Domain.SourceControl;
 using Microsoft.Extensions.Logging;
 
 namespace DevWeave.Mcp.Protocol;
@@ -42,6 +45,8 @@ public sealed class McpServer
     private readonly KnowledgeQuestionService _knowledgeQuestions;
     private readonly PlanImportService _planImport;
     private readonly ImplementationBundles _bundles;
+    private readonly PullRequestReader _pullRequests;
+    private readonly SourceControlRules _sourceControlRules;
     private readonly ListWorkItems _listWorkItems;
     private readonly TransitionWorkItem _transitionWorkItem;
     private readonly ClaimNextReadyWorkItem _claimNextReadyWorkItem;
@@ -71,6 +76,8 @@ public sealed class McpServer
         KnowledgeQuestionService knowledgeQuestions,
         PlanImportService planImport,
         ImplementationBundles bundles,
+        PullRequestReader pullRequests,
+        SourceControlRules sourceControlRules,
         ListWorkItems listWorkItems,
         TransitionWorkItem transitionWorkItem,
         ClaimNextReadyWorkItem claimNextReadyWorkItem,
@@ -96,6 +103,8 @@ public sealed class McpServer
         _knowledgeQuestions = knowledgeQuestions;
         _planImport = planImport;
         _bundles = bundles;
+        _pullRequests = pullRequests;
+        _sourceControlRules = sourceControlRules;
         _listWorkItems = listWorkItems;
         _transitionWorkItem = transitionWorkItem;
         _claimNextReadyWorkItem = claimNextReadyWorkItem;
@@ -127,7 +136,10 @@ public sealed class McpServer
         try
         {
             if (request.Method is McpMethods.CallTool or McpMethods.SendMessage or McpMethods.ReplayMessages)
+            {
                 await RefuseIfKilledAsync(scope, runtimeId, ct);
+                await _runtimeRegistry.SeenAsync(scope, runtimeId, ct);
+            }
 
             object? result = request.Method switch
             {
@@ -160,11 +172,11 @@ public sealed class McpServer
     private async Task RefuseIfKilledAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct)
     {
         if (runtimeId != Guid.Empty &&
-            await _coordination.IsTargetKilledAsync(scope.TenantId, KillSwitchTargetType.Runtime, runtimeId, ct))
+            await _coordination.IsTargetKilledAsync(scope.TenantId, scope.ProjectId, KillSwitchTargetType.Runtime, runtimeId, ct))
             throw new ConflictException("This runtime has been stopped by a kill switch.");
         if (await _coordination.IsTargetKilledAsync(
-                scope.TenantId, KillSwitchTargetType.AgentPrincipal, scope.ActorId.Value, ct))
-            throw new ConflictException("This agent has been stopped by a kill switch.");
+                scope.TenantId, scope.ProjectId, KillSwitchTargetType.AgentPrincipal, scope.ActorId.Value, ct))
+            throw new ConflictException(AgentStops.Stopped);
     }
 
     private static object HandleInitialize(JsonRpcRequest request)
@@ -203,6 +215,7 @@ public sealed class McpServer
             "verification, or merge. Change sets are repository references only; never paste source code or secrets. " +
             "Export/import manifests include artifact checksums; mismatched checksums are rejected. " +
             "Production humans authenticate via OIDC; agents use issued credentials and active project grants. " +
+            "An agent token works only while the key it was made with does: on HTTP 401 sign in again, and if that is refused too, stop and tell the Owner. " +
             "Use a Planning agent (ReadKnowledge/WriteKnowledge) for propose_initial_plan and design tools; " +
             "use an Execution agent (ExecuteWorkflow) for leases and change sets. " +
             "Platform support access to tenant data requires a time-bounded TEN-009 grant (no standing access). " +
@@ -250,11 +263,16 @@ public sealed class McpServer
             "When you report Completed, a person checks the work in Studio and either finishes it or sends it back with a reason. " +
             "Work that was sent back is ready again for any agent: the first warning and history say what was wrong, so put that right " +
             "instead of starting over. Say in your report what you built and how you checked it, because that is what the person reads. " +
-            "C6 code — one execution agent, one live lease, one disjoint resourceScope, commit in git, never paste source here; " +
+            "If the bundle has a pullRequestRule, follow it: the project listens to GitHub, and the person sees the tests of a pull request " +
+            "only if it names the work. The answer to your report says which tests failed there. " +
+            "Projects can set rules for how agents use GitHub: read get_source_control_rules and follow what rules says. " +
+            "C6 code — one execution agent, one live lease, one disjoint resourceScope, commit in git, never paste source here, " +
+            "and submit_change_set your commit while you still hold the lease; " +
             "C7 test and C8 quality — run locally, claim in report_workthrough or report_work_item; you cannot verify or approve, " +
             "and neither can the person who built the work; " +
-            "C9 handoff — release_lease, then send_project_message the SHA, paths, and remaining scope before another device continues; " +
-            "C10 integrate — request_integration queues a reference, it does not merge; " +
+            "C9 handoff — submit_change_set if there is a new commit, release_lease, then send_project_message the SHA, paths, and remaining scope before another device continues; " +
+            "C10 integrate — request_integration queues a reference, it does not merge; read what became of it in integrations of get_work_status. " +
+            "If it is Rejected, outcome says why: put that right, take the lease again if it ended, submit a new change set and request again with a new idempotencyKey; " +
             "C11 production — there is no deploy tool; deploy only after a human has verified and approved in Studio or the API. " +
             "C12 refused — -32009 conflict, -32004 not-found, -32003 forbidden, -32602 invalid, -32601 unknown tool; do not retry a conflict. " +
             "A second device must register its own runtime and must not heartbeat a lease held elsewhere. " +
@@ -400,14 +418,14 @@ public sealed class McpServer
         NamedTool("heartbeat_lease", "Renew an exclusive work-package lease fencing token",
             new { leaseId = UuidProp(), expectedFence = new { type = "integer" }, expiresAt = StringProp() },
             new[] { "leaseId", "expectedFence", "expiresAt" }),
-        NamedTool("request_assignment", "Acquire an exclusive lease for one disjoint resourceScope. One desktop agent and one device hold it. Another agent or device must choose a different scope or wait. Do not code before this succeeds.",
+        NamedTool("request_assignment", "Acquire an exclusive lease for one disjoint resourceScope. One desktop agent and one device hold it. Another agent or device must choose a different scope or wait. Do not code before this succeeds. Write resourceScope as files and folders separated by commas, for example src/Shop, tests/Shop. The answer names the branch of the lease, and in rules what the project asks of you on GitHub, if anything",
             new { workPackageId = UuidProp(), resourceScope = StringProp(), expiresAt = StringProp(), idempotencyKey = StringProp() },
             new[] { "workPackageId", "resourceScope", "expiresAt", "idempotencyKey" }),
         NamedTool("get_plan_status", "Current plan version, every campaign, and approvedRevisionDrift when a newer approved revision is not in the lock yet. Call at start-up and whenever a request is refused. A drift entry is not permission to implement the new revision",
             new { }, Array.Empty<string>()),
         NamedTool("list_work_packages", "List a campaign's work packages with status, declared scope and whether each can still progress (and why not)",
             new { campaignId = UuidProp() }, new[] { "campaignId" }),
-        NamedTool("get_work_status", "Check whether one work package can still progress. continuationWorkPackageId is the package to take a lease on when this one was continued. revisionDrift lists a newer approved revision that execution does not follow until a person locks",
+        NamedTool("get_work_status", "Check whether one work package can still progress. continuationWorkPackageId is the package to take a lease on when this one was continued. revisionDrift lists a newer approved revision that execution does not follow until a person locks. integrations lists the newest integrations asked for with this package's change sets: status, and in outcome the note of the last step, for a Rejected one the reason. Accepted means it still fits the plan, not that it is merged. findings lists what DevWeave noticed about pushes for this package: put right what is Flagged",
             new { workPackageId = UuidProp() }, new[] { "workPackageId" }),
         NamedTool("create_work_package", "Create a work package under a campaign's plan version. Declare what it implements (approved knowledge revisions from that version, work items, specification topics) so plan changes can be traced to it",
             new
@@ -418,14 +436,17 @@ public sealed class McpServer
                 specTopics = new { type = "array", items = StringProp() },
             },
             new[] { "campaignId", "baselineId", "objective" }),
-        NamedTool("release_lease", "Release a lease you hold. Always allowed, including after the plan changed",
+        NamedTool("release_lease", "Release a lease you hold. Always allowed, including after the plan changed. Record your commits with submit_change_set first: without a lease you cannot",
             new { leaseId = UuidProp(), expectedFence = new { type = "integer" } },
             new[] { "leaseId", "expectedFence" }),
-        NamedTool("submit_change_set", "Record a change set for an open work package as repository references only (providerRef, commit SHA, paths) — never source code or secrets. Subject to content policy",
+        NamedTool("submit_change_set", "Record a commit for an open work package while you hold a lease on it, as repository references only (providerRef, commit SHA, paths) — never source code or secrets. If your lease ended, take it again with request_assignment first. Subject to content policy",
             new
             {
-                workPackageId = UuidProp(), codebaseTargetId = UuidProp(), providerRef = StringProp(),
-                commitSha = StringProp(), changedPaths = new { type = "array", items = StringProp() },
+                workPackageId = UuidProp(),
+                codebaseTargetId = new { type = "string", format = "uuid", description = "From list_codebase_targets: a pointer to a repository the campaign is pinned to." },
+                providerRef = StringProp("Where the change is, for example github:pr/42."),
+                commitSha = StringProp("The id of the commit: 7-64 character hex SHA. Not a branch or tag name."),
+                changedPaths = new { type = "array", items = StringProp("The name of one changed file, on one line. Never its content.") },
             },
             new[] { "workPackageId", "codebaseTargetId", "providerRef", "commitSha" }),
         NamedTool("report_workthrough", "Case C7/C8 claim for a work package you leased: kind Succeeded (outcome + whatSucceeded) or Blocked (outcome + blockedReason). Use this for local test and quality results. Not verification, approval, merge, or production deploy. Allowed even when canProgress is false. Do not paste source, secrets, or secret-bearing logs",
@@ -440,7 +461,7 @@ public sealed class McpServer
                 steps = new { type = "array", items = StringProp() },
             },
             new[] { "workPackageId", "kind", "outcome" }),
-        NamedTool("request_integration", "Queue a change set for integration. The decision re-checks the plan; work the plan has moved past is rejected, not merged. Ref-only change sets; no source payloads",
+        NamedTool("request_integration", "Queue a change set for integration. Only an agent that held a lease on its work package can ask. The decision re-checks the plan; work the plan has moved past is rejected, not merged. A person can also reject it and say why. Read the result in integrations of get_work_status. The same idempotencyKey returns the same queue item, also after it was decided. Ref-only change sets; no source payloads",
             new { changeSetId = UuidProp(), idempotencyKey = StringProp() },
             new[] { "changeSetId", "idempotencyKey" }),
         NamedTool("list_ready_work", "Deprecated alias of create_work_package: despite its name it creates a package. Use create_work_package",
@@ -599,9 +620,11 @@ public sealed class McpServer
                     "Optional git-host pointers. At most 10. Never source."),
             },
             ["idempotencyKey", "knowledge", "outline"]),
-        NamedTool("list_codebase_targets", "List registered git repository pointers for this project (provider, repositoryId, branch, SHA, canonical ref, browse URL). References only — DevWeave never stores clones or source. Planning and execution agents may call this.",
+        NamedTool("list_codebase_targets", "List registered git repository pointers for this project (provider, repositoryId, branch, SHA, canonical ref, browse URL). isPrimary marks the one to start from when a repository has several. Pointers an Owner or Admin retired are left out. References only — DevWeave never stores clones or source. Planning and execution agents may call this.",
             new { }, Array.Empty<string>()),
-        NamedTool("register_codebase_target", "Record a git repository identity as a references-only codebase target. Accepts owner/name or a clean GitHub remote URL, plus branch and commit SHA. Never send clones, blobs, diffs, or source. Does not start a campaign. Idempotent for the same provider/repo/branch/SHA. Requires WriteKnowledge.",
+        NamedTool("get_source_control_rules", "Read what this project's people ask of agents on GitHub: every control with its mode (Off, Watch or Enforce), and in rules what that means for you, one sentence each. No rules means nothing beyond the agent guide is asked. Read it before you register a repository. Only people change the rules",
+            new { }, Array.Empty<string>()),
+        NamedTool("register_codebase_target", "Record a git repository identity as a references-only codebase target. Accepts owner/name or a clean GitHub remote URL, plus branch and commit SHA. Never send clones, blobs, diffs, or source. Does not start a campaign. Idempotent for the same provider/repo/branch/SHA. The first pointer of a repository is its primary one; later ones wait until an Owner or Admin chooses them. A pointer they retired is refused: do not register it again. If the project accepts agents' pointers itself, the answer has state Proposed and a note: it waits for an Owner or Admin. Requires WriteKnowledge.",
             new
             {
                 provider = StringProp("Git host, for example github."),
@@ -618,7 +641,7 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("get_project_metrics", "Read authorized project metrics, including closed-loop verification, traceability, and evidence-backed completion. Each dimension is separate. For an existing build, work.completion_estimate is reported-complete work items divided by all work items, and work.reported_completed_count is that numerator. closedloop.evidence_backed_completion counts only items a human has verified. Reported completion is an estimate and is not verification. Read-only. Requires ReadKnowledge.",
             new { }, Array.Empty<string>()),
-        NamedTool("list_work_items", "List this project's Work items with independent planned, reported, verification, and approval states. Use after Owner Plan import. A newly imported item is Planned / NotStarted / Unverified / Pending even when the git slice already exists; reportedState becomes Completed only after report_work_item done. ReadKnowledge. Verify and approve are not MCP tools — humans do those in Studio, one or two people depending on the project's settings. An item that goes from Completed back to NotStarted was sent back by a person; get_implementation_bundle says why.",
+        NamedTool("list_work_items", "List this project's Work items with independent planned, reported, verification, and approval states. Use after Owner Plan import. A newly imported item is Planned / NotStarted / Unverified / Pending even when the git slice already exists; reportedState becomes Completed only after report_work_item done. ReadKnowledge. Verify and approve are not MCP tools — humans do those in Studio, one or two people depending on the project's settings. An item that goes from Completed back to NotStarted was sent back by a person; get_implementation_bundle says why. If the project is connected to GitHub, pullRequests says which pull requests name the item, whether they are merged, and which of their tests failed.",
             new { }, Array.Empty<string>()),
         NamedTool("report_work_item", "Planning agent claim of Work item progress (reported state). Does not verify or approve. After an existing build is imported, call this once per work item: done when that slice already exists in git, InProgress when it is partial, and omit the call to leave NotStarted. Pass workItemId or key from list_work_items. state: NotStarted, InProgress, Blocked, Completed, Failed; aliases done=Completed and not-done=reopen or leave unfinished. There is no Done value. Legal jumps: NotStarted→InProgress|Blocked|Completed|Failed; InProgress/Blocked→Blocked|Completed|Failed|InProgress; Completed/Failed→InProgress only. Optional expectedVersion (defaults to current). Requires WriteKnowledge, or ExecuteWorkflow for work you hold. Then read work.completion_estimate. Humans still verify and approve in Studio. An agent with only ExecuteWorkflow may report the work it currently holds (claim_next_ready_work_item), not other work.",
             new
@@ -771,6 +794,7 @@ public sealed class McpServer
             "answer_knowledge_question" => await AnswerKnowledgeQuestionFromArgsAsync(scope, args, ct),
             "propose_initial_plan" => await ProposeInitialPlanFromArgsAsync(scope, args, ct),
             "list_codebase_targets" => await ListCodebaseTargetsFromArgsAsync(scope, ct),
+            "get_source_control_rules" => await DescribeSourceControlRulesAsync(scope, ct),
             "register_codebase_target" => await RegisterCodebaseFromArgsAsync(scope, args, ct),
             "list_schemas" => await ListSchemasAsync(ct),
             "get_template" => KnowledgeTemplateView.Project(KnowledgeTemplateView.Require(RequireString(args, "typeId"))),
@@ -1006,9 +1030,40 @@ public sealed class McpServer
             args.GetProperty("targetBranch").GetString()!,
             args.GetProperty("baseCommitSha").GetString()!,
             ct);
-        var listed = await _codebases.ListAsync(scope, ct);
-        var target = listed.First(t => t.Id == id);
-        return target;
+        var target = (await _codebases.ListWithRetiredAsync(scope, ct)).First(t => t.Id == id);
+        return new
+        {
+            target.Id,
+            target.Provider,
+            target.RepositoryId,
+            target.TargetBranch,
+            target.BaseCommitSha,
+            target.CanonicalRef,
+            target.BrowseUrl,
+            target.CreatedAt,
+            target.State,
+            target.IsPrimary,
+            note = target.State == nameof(CodebaseTargetState.Proposed)
+                ? "It waits until an Owner or Admin accepts it on Source control. No campaign can start from it before that. Do not register it again: ask them to look."
+                : null,
+        };
+    }
+
+    private async Task<object> DescribeSourceControlRulesAsync(AuthorizedScope scope, CancellationToken ct)
+    {
+        var policy = await _sourceControlRules.CurrentAsync(scope.TenantId, scope.ProjectId!, ct);
+        return new
+        {
+            version = policy?.Version ?? 0,
+            changedAt = policy?.ChangedAt,
+            rules = AgentControls.ForAgents(policy),
+            controls = AgentControls.All.Select(info => new
+            {
+                control = info.Control.ToString(),
+                name = info.Name,
+                mode = (policy?.ModeOf(info.Control) ?? ControlMode.Off).ToString(),
+            }),
+        };
     }
 
     private async Task<object> ProposeBundleFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
@@ -1287,7 +1342,20 @@ public sealed class McpServer
             DateTimeOffset.Parse(args.GetProperty("expiresAt").GetString()!),
             0,
             args.GetProperty("idempotencyKey").GetString()!);
-        return await _leases.AcquireAsync(scope, request, ct);
+        var lease = await _leases.AcquireAsync(scope, request, ct);
+        var rules = AgentControls.ForAgents(await _sourceControlRules.CurrentAsync(scope.TenantId, scope.ProjectId!, ct));
+        return new
+        {
+            lease.Id,
+            lease.WorkPackageId,
+            lease.RuntimeId,
+            lease.ResourceScope,
+            lease.Fence,
+            lease.ExpiresAt,
+            lease.State,
+            lease.Branch,
+            rules = rules.Count > 0 ? rules : null,
+        };
     }
 
     private async Task<object> CreatePackageFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
@@ -1316,7 +1384,8 @@ public sealed class McpServer
     private async Task<object> ListWorkItemsFromArgsAsync(AuthorizedScope scope, CancellationToken ct)
     {
         var items = await _listWorkItems.ExecuteAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, ct);
-        return new { workItems = items.Select(MapWorkItem).ToArray() };
+        var onGitHub = await _pullRequests.ReadAsync(scope.TenantId, scope.ProjectId!, ct);
+        return new { workItems = items.Select(details => MapWorkItem(details.Item, details.DependsOn, onGitHub.For(details.Item.Id))).ToArray() };
     }
 
     private async Task<object> ReportWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
@@ -1340,7 +1409,10 @@ public sealed class McpServer
 
         var change = await _transitionWorkItem.ReportAsync(
             scope.TenantId, scope.ProjectId!, details.Item.Id, target.Value, scope.ActorId, reason, expectedVersion, ct);
-        return MapWorkChange(change);
+        if (target.Value != ReportedExecutionState.Completed)
+            return MapWorkChange(change);
+        var onGitHub = await _pullRequests.ReadAsync(scope.TenantId, scope.ProjectId!, ct);
+        return MapWorkChange(change.Item, change.DependsOn, change.Transitions, onGitHub.For(change.Item.Id), PullRequestAdvice.AfterFinishing(change.Item, onGitHub));
     }
 
     private async Task<object> ListKnowledgeQuestionsFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
@@ -1642,9 +1714,7 @@ public sealed class McpServer
         raw.Trim().Replace("-", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal)
             .Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant();
 
-    private object MapWorkItem(WorkItemDetails details) => MapWorkItem(details.Item, details.DependsOn);
-
-    private object MapWorkItem(WorkItem item, IReadOnlyList<WorkItemId> dependsOn) => new
+    private object MapWorkItem(WorkItem item, IReadOnlyList<WorkItemId> dependsOn, IReadOnlyList<PullRequestView>? pullRequests = null) => new
     {
         claim = ClaimView(item),
         id = item.Id.Value,
@@ -1661,6 +1731,7 @@ public sealed class McpServer
         approvalState = item.ApprovalState.ToString(),
         version = item.Version,
         dependsOn = dependsOn.Select(d => d.Value).ToArray(),
+        pullRequests = pullRequests is { Count: > 0 } ? pullRequests.Select(PullRequestAdvice.ForAgent).ToArray() : null,
         createdAt = item.CreatedAt,
         updatedAt = item.UpdatedAt,
     };
@@ -1669,9 +1740,10 @@ public sealed class McpServer
         MapWorkChange(change.Item, change.DependsOn, change.Transitions);
 
     private object MapWorkChange(WorkItem item, IReadOnlyList<WorkItemId> dependsOn,
-        IReadOnlyList<WorkItemTransition> transitions) => new
+        IReadOnlyList<WorkItemTransition> transitions, IReadOnlyList<PullRequestView>? pullRequests = null, string? note = null) => new
     {
-        item = MapWorkItem(item, dependsOn),
+        item = MapWorkItem(item, dependsOn, pullRequests),
+        note,
         transitions = transitions.Select(t => new
         {
             id = t.Id.Value,

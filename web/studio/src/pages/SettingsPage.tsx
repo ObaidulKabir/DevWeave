@@ -1,4 +1,4 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ApprovalSettingsPanel } from '../components/ApprovalSettingsPanel';
 import { AssistantSettingsPanel } from '../components/AssistantSettingsPanel';
@@ -7,6 +7,7 @@ import { useWorkspace } from '../workspace/WorkspaceContext';
 
 export function SettingsPage() {
   const navigate = useNavigate();
+  const { hash } = useLocation();
   const { logout, principalId, source } = useAuth();
   const { tenantId, project, live, connection } = useWorkspace();
 
@@ -14,6 +15,9 @@ export function SettingsPage() {
     logout();
     navigate('/', { replace: true });
   }
+
+  // GitHub was set up here once. Old links still find it.
+  if (hash === '#github') return <Navigate to="/source-control#github" replace />;
 
   return (
     <div className="space-y-6">

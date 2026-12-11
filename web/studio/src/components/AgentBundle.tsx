@@ -29,6 +29,8 @@ export interface Bundle {
   technology: string[];
   leftOut: { id: string; key: string; title: string }[];
   withheld?: number | null;
+  /** How a pull request is found, when the project listens to GitHub. */
+  pullRequestRule?: string | null;
 }
 
 const LIMITS = ['Public', 'Internal', 'Confidential', 'Restricted'] as const;
@@ -112,6 +114,12 @@ function BundleBody({ bundle }: { bundle: Bundle }) {
         <section>
           <h4 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Technology to use</h4>
           <p className="mt-1 text-xs">{bundle.technology.join(' · ')}</p>
+        </section>
+      ) : null}
+      {bundle.pullRequestRule ? (
+        <section>
+          <h4 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">For its pull request</h4>
+          <p className="mt-1 text-xs">{bundle.pullRequestRule}</p>
         </section>
       ) : null}
       {bundle.leftOut.length > 0 ? (

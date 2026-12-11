@@ -13,6 +13,12 @@ public enum LeaseStatus
 
 public sealed class TaskLease
 {
+    /// <summary>
+    /// The longest an agent holds a part of the code without asking again (rule 7 of docs/control-plane-rules.md). Claimed work
+    /// items have the same limit. Who is still working renews it as often as needed.
+    /// </summary>
+    public static readonly TimeSpan MaxHold = TimeSpan.FromHours(8);
+
     public LeaseId Id { get; }
     public TenantId TenantId { get; }
     public ProjectId ProjectId { get; }
@@ -72,7 +78,7 @@ public sealed class TaskLease
             runtimeId,
             resourceScope,
             fence,
-            DateTimeOffset.UtcNow.Add(duration),
+            DateTimeOffset.UtcNow.Add(duration < MaxHold ? duration : MaxHold),
             LeaseStatus.Active,
             DateTimeOffset.UtcNow);
     }
@@ -87,7 +93,12 @@ public sealed class TaskLease
         if (Status != LeaseStatus.Active)
             throw new InvalidOperationException("Lease is not active.");
 
-        ExpiresAt = newExpiry;
+        // Somebody else may have taken this part since it ran out.
+        var now = DateTimeOffset.UtcNow;
+        if (ExpiresAt <= now)
+            throw new InvalidOperationException("This lease ran out, so it cannot be renewed. Take the work again with request_assignment.");
+
+        ExpiresAt = newExpiry < now + MaxHold ? newExpiry : now + MaxHold;
     }
 
     public void Release(long expectedFence)

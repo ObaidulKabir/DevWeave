@@ -172,6 +172,160 @@ public sealed class ControlPlaneRuleTests : IClassFixture<IdentityTestFactory>, 
     }
 
     [Fact]
+    public async Task Rule07_Two_agents_never_hold_overlapping_parts_of_the_same_repository()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var one = Agent(seed, seed.Agent);
+        using var other = Agent(seed, seed.OtherAgent);
+        var baseline = await LockAsync(seed, 1, Guid.NewGuid());
+        async Task<Guid> WorkAsync(string repository)
+        {
+            var campaign = await IdAsync(await owner.PostAsJsonAsync($"{seed.Coordination}/campaigns", new CampaignDraft(baseline, [await PointerAsync(owner, seed, repository)], $"Build {repository}", "Mediated", Guid.NewGuid().ToString("N")), Json));
+            Assert.Equal(HttpStatusCode.OK, (await MoveAsync(owner, seed, campaign, "Active")).StatusCode);
+            return await IdAsync(await owner.PostAsJsonAsync($"{seed.Coordination}/packages", new PackageDraft(campaign, baseline, "Build the cart", [], [], []), Json));
+        }
+        var (shop, sameShop, admin) = (await WorkAsync("acme/shop"), await WorkAsync("acme/shop"), await WorkAsync("acme/admin"));
+        var (mine, theirs) = (await RuntimeAsync(one, seed), await RuntimeAsync(other, seed));
+
+        Assert.Equal(HttpStatusCode.Created, (await TakeAsync(one, seed, shop, mine, "src/Shop, docs")).StatusCode);
+        // Inside it, around it, with a wildcard, and from another campaign in the same repository.
+        foreach (var (work, scope) in new[] { (shop, "src/Shop/Cart.cs"), (shop, "src"), (shop, "**/*.cs"), (sameShop, "paths:/docs/guide.md") })
+        {
+            using var refused = await TakeAsync(other, seed, work, theirs, scope);
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            Assert.Contains("Another agent holds src/Shop, docs until", await refused.Content.ReadAsStringAsync());
+        }
+        Assert.Equal(HttpStatusCode.Created, (await TakeAsync(other, seed, sameShop, theirs, "src/Pay")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await TakeAsync(other, seed, admin, theirs, "src/Shop")).StatusCode);
+        // What an agent holds itself is no obstacle for it.
+        Assert.Equal(HttpStatusCode.Created, (await TakeAsync(one, seed, shop, mine, "src/Shop/Cart.cs")).StatusCode);
+
+        foreach (var scope in new[] { "the order page", "src/Pay/../Shop", " " })
+            Assert.Equal(HttpStatusCode.BadRequest, (await TakeAsync(other, seed, shop, theirs, scope)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Rule07_Work_of_a_stopped_campaign_keeps_nobody_out()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var one = Agent(seed, seed.Agent);
+        using var other = Agent(seed, seed.OtherAgent);
+        var work = await ReadyWorkAsync(owner, seed);
+        await LeaseAsync(one, seed, work);
+        var runtime = await RuntimeAsync(other, seed);
+        var campaign = Guid.Empty;
+        await InDatabaseAsync(async db => campaign = (await db.WorkPackages.SingleAsync(package => package.Id == new WorkPackageId(work.Package))).CampaignId.Value);
+        await MoveAsync(owner, seed, campaign, "Suspended");
+
+        var next = await LockAsync(seed, 2, Guid.NewGuid());
+        var package = await IdAsync(await owner.PostAsJsonAsync($"{seed.Coordination}/packages", new PackageDraft(await StartAsync(owner, seed, next), next, "Build the cart again", [], [], []), Json));
+        Assert.Equal(HttpStatusCode.Created, (await TakeAsync(other, seed, package, runtime, "src/shop")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Rule07_When_two_agents_ask_at_the_same_moment_one_gets_the_part()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var one = Agent(seed, seed.Agent);
+        using var other = Agent(seed, seed.OtherAgent);
+        var work = await ReadyWorkAsync(owner, seed);
+        var (mine, theirs) = (await RuntimeAsync(one, seed), await RuntimeAsync(other, seed));
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, 8).Select(turn => turn % 2 == 0
+            ? TakeAsync(one, seed, work.Package, mine, $"src/Shop/Part{turn}")
+            : TakeAsync(other, seed, work.Package, theirs, "src/Shop")));
+
+        var holders = answers.Select((answer, turn) => (answer.StatusCode, Agent: turn % 2)).Where(answer => answer.StatusCode == HttpStatusCode.Created).Select(answer => answer.Agent).Distinct();
+        Assert.Single(holders);
+        Assert.All(answers, answer => Assert.Contains(answer.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.Conflict }));
+    }
+
+    [Fact]
+    public async Task Rule07_Nobody_holds_work_longer_than_the_limit_or_renews_what_ran_out()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var holder = Agent(seed, seed.Agent);
+        var work = await ReadyWorkAsync(owner, seed);
+        var runtime = await RuntimeAsync(holder, seed);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await TakeAsync(holder, seed, work.Package, runtime, "src", DateTimeOffset.UtcNow.AddMinutes(-1))).StatusCode);
+        using var taken = await TakeAsync(holder, seed, work.Package, runtime, "src", DateTimeOffset.UtcNow.AddYears(10));
+        var lease = (await taken.Content.ReadFromJsonAsync<LeaseView>(Json))!;
+        Assert.InRange(lease.ExpiresAt, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow + TaskLease.MaxHold);
+
+        Task<HttpResponseMessage> RenewAsync(DateTimeOffset until) => holder.PostAsJsonAsync($"{seed.Coordination}/leases/{lease.Id}/renew", new { expectedFence = lease.Fence, expiresAt = until }, Json);
+        using (var renewed = await RenewAsync(DateTimeOffset.UtcNow.AddYears(10)))
+            Assert.InRange((await renewed.Content.ReadFromJsonAsync<LeaseView>(Json))!.ExpiresAt, lease.ExpiresAt, DateTimeOffset.UtcNow + TaskLease.MaxHold);
+
+        await InDatabaseAsync(async db =>
+        {
+            var row = await db.TaskLeases.SingleAsync(entry => entry.Id == new LeaseId(lease.Id));
+            db.Entry(row).Property(nameof(TaskLease.ExpiresAt)).CurrentValue = DateTimeOffset.UtcNow.AddMinutes(-1);
+            await db.SaveChangesAsync();
+        });
+        Assert.Equal(HttpStatusCode.Conflict, (await RenewAsync(DateTimeOffset.UtcNow.AddMinutes(10))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Rule03_An_agent_does_not_cancel_planned_work_bring_it_back_or_take_it_off_the_list()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var planner = Agent(seed, seed.Agent);
+        var item = WorkItem.Create(seed.Tenant.Id, seed.Project.Id, "W-1", "Build the cart", "Done when a cake is in it.", null, null, null, WorkPriority.Normal, seed.Owner.Id);
+        await InDatabaseAsync(async db =>
+        {
+            var grants = new[] { AgentCapability.ReadKnowledge, AgentCapability.WriteKnowledge }.Select(capability => AgentGrant.Propose(seed.Tenant.Id, seed.Project.Id, seed.Agent.Id, capability, null, Classification.Internal)).ToList();
+            grants.ForEach(grant => grant.Approve(seed.Owner.Id));
+            db.Add(item);
+            db.AddRange(grants);
+            await db.SaveChangesAsync();
+        });
+        async Task<string> ToAsync(string state) => await (await planner.PostAsJsonAsync($"{seed.Route}/mcp/rpc",
+            new JsonRpcRequest("2.0", 1, McpMethods.CallTool, new { name = "update_work_item_plan_state", arguments = new { key = "W-1", state, reason = "I think so." } }))).Content.ReadAsStringAsync();
+        async Task<PlannedWorkState> NowAsync()
+        {
+            var state = PlannedWorkState.Planned;
+            await InDatabaseAsync(async db => state = (await db.WorkItems.SingleAsync(row => row.Id == item.Id)).PlannedState);
+            return state;
+        }
+
+        Assert.Contains("-32003", await ToAsync("Cancelled"));
+        Assert.Equal(PlannedWorkState.Planned, await NowAsync());
+        Assert.DoesNotContain("\"error\"", await ToAsync("Ready"));
+        Assert.Contains("-32003", await ToAsync("InProgress"));
+        Assert.Equal(PlannedWorkState.Ready, await NowAsync());
+
+        using (var cancelled = await owner.PatchAsJsonAsync($"{seed.Route}/work-items/{item.Id.Value}/planned-state", new { state = "Cancelled", reason = "We sell no carts.", expectedVersion = 2 }, Json))
+            Assert.True(cancelled.IsSuccessStatusCode, await cancelled.Content.ReadAsStringAsync());
+        Assert.Contains("-32003", await ToAsync("Planned"));
+        Assert.Equal(PlannedWorkState.Cancelled, await NowAsync());
+    }
+
+    [Fact]
+    public async Task Rule06_An_offer_is_answered_by_the_agent_it_was_made_to()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var invited = Agent(seed, seed.Agent);
+        using var other = Agent(seed, seed.OtherAgent);
+        using var neighbour = Person(seed, seed.Neighbour);
+        var campaign = await StartAsync(owner, seed, await LockAsync(seed, 1, Guid.NewGuid()));
+        var runtime = await RuntimeAsync(invited, seed);
+        var offer = await IdAsync(await owner.PostAsJsonAsync($"{seed.Coordination}/offers", new OfferDraft(campaign, runtime, ["code.write"], DateTimeOffset.UtcNow.AddHours(1)), Json));
+        Task<HttpResponseMessage> AnswerAsync(HttpClient client, string coordination) => client.PostAsJsonAsync($"{coordination}/offers/{offer}/decide", new { accept = true }, Json);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await AnswerAsync(other, seed.Coordination)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await AnswerAsync(neighbour, seed.OtherCoordination)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await AnswerAsync(invited, seed.Coordination)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await AnswerAsync(invited, seed.Coordination)).StatusCode);
+    }
+
+    [Fact]
     public async Task Rule07_A_commit_belongs_to_a_repository_the_campaign_builds_in()
     {
         var seed = await SeedAsync();
@@ -433,6 +587,16 @@ public sealed class ControlPlaneRuleTests : IClassFixture<IdentityTestFactory>, 
         var package = await IdAsync(await owner.PostAsJsonAsync($"{seed.Coordination}/packages", new PackageDraft(campaign, baseline, "Build the cart", [], [], []), Json));
         return new Work(package, await PointerAsync(owner, seed));
     }
+
+    private static async Task<Guid> RuntimeAsync(HttpClient agent, Seed seed)
+    {
+        var runtime = await IdAsync(await agent.PostAsJsonAsync($"{seed.Coordination}/runtimes", new RuntimeRegistration(Guid.Empty, "laptop", "1.0", ["code.write"], $"attest-{Guid.NewGuid():N}"), Json));
+        agent.DefaultRequestHeaders.Add("X-Runtime-Id", runtime.ToString());
+        return runtime;
+    }
+
+    private static Task<HttpResponseMessage> TakeAsync(HttpClient agent, Seed seed, Guid package, Guid runtime, string scope, DateTimeOffset? until = null) =>
+        agent.PostAsJsonAsync($"{seed.Coordination}/leases", new LeaseRequest(package, runtime, scope, until ?? DateTimeOffset.UtcNow.AddMinutes(20), 0, Guid.NewGuid().ToString("N")), Json);
 
     private async Task<LeaseView> LeaseAsync(HttpClient agent, Seed seed, Work work)
     {

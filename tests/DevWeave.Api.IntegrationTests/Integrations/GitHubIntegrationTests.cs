@@ -490,8 +490,8 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
         Assert.Contains("1 file outside the scope of the lease (src/Shop, tests/Shop): src/Pay/Card.cs", outside.Says);
         Assert.Contains(branch, found.Single(row => row.Branch == "feature/w-1-quick").Says);
 
-        // A scope in words cannot be compared, and DevWeave says so instead of guessing.
-        var (words, _, _) = await LeaseAsync("the order page");
+        // One word may be a folder or an area. It cannot be compared for certain, and DevWeave says so instead of guessing.
+        var (words, _, _) = await LeaseAsync("orders");
         await gitHub.SendAsync("push", Push(words, '8', ["src/Pay/Card.cs"]));
         Assert.Equal("Unknown", (await FindingsAsync()).Single(row => row.Branch == words).Outcome);
 

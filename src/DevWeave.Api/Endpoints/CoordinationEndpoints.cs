@@ -604,6 +604,8 @@ public static class CoordinationEndpoints
             return Results.Ok(decision);
         }
         catch (NotFoundException) { return Results.NotFound(); }
+        catch (UnauthorizedTenantException ex) { return AgentRuntimeOwnership.Forbidden(ex.Message); }
+        catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
     }
 
     private static async Task<IResult> ListActiveLeasesAsync(
@@ -659,6 +661,7 @@ public static class CoordinationEndpoints
             return Results.Created($"/tenants/{tenantId}/projects/{projectId}/coordination/leases/{lease.Id}", lease);
         }
         catch (NotFoundException) { return Results.NotFound(); }
+        catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
     }
 
@@ -677,6 +680,7 @@ public static class CoordinationEndpoints
             return Results.Ok(lease);
         }
         catch (NotFoundException) { return Results.NotFound(); }
+        catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
         catch (UnauthorizedTenantException ex)
         {

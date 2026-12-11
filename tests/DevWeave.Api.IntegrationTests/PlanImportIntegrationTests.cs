@@ -340,7 +340,8 @@ public sealed class PlanImportIntegrationTests : IClassFixture<IdentityTestFacto
                 arguments = new { key, state = "InProgress", reason = "Skip ready" },
             }));
         using var illegalPlanDoc = await illegalPlan.Content.ReadFromJsonAsync<JsonDocument>();
-        Assert.Equal(-32009, illegalPlanDoc!.RootElement.GetProperty("error").GetProperty("code").GetInt32());
+        // How far the work is, the agent says with report_work_item. The plan itself is a person's.
+        Assert.Equal(-32003, illegalPlanDoc!.RootElement.GetProperty("error").GetProperty("code").GetInt32());
 
         using var ready = await planner.PostAsJsonAsync(url, new JsonRpcRequest("2.0", 4, McpMethods.CallTool,
             new

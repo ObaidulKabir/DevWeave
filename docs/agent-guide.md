@@ -228,7 +228,7 @@ a person approved it, tests passed, git merged, or production changed.
 
 **Human gate:** Plan import approval. Verify and approve of Work stay in Studio. Reported completion is your claim of how much is built, not acceptance.
 
-**Do not:** send proposal status Done. `update_work_item_plan_state` has no Done state. Do not paste source.
+**Do not:** send proposal status Done. `update_work_item_plan_state` only says `Planned` or `Ready`. Do not paste source.
 
 ### Changing a requirement
 
@@ -247,7 +247,7 @@ A new revision clears review. `propose_plan_expansion` under that item is refuse
 1. `read_plan_outline` and `list_work_items`.
 2. New child idea: `propose_plan_expansion`. Read the type's template first and write the rationale so a person can fill the required fields from it. It waits for human review. It does not create an approved item; the unreviewed draft it creates uses the type's newest schema version.
 3. Connect what is already there: `list_relations` (pass `itemId` for one item), then `propose_relations` with up to 50 relations, each with its `rationale` and any `details`. Do this for every child you add, once you have its draft's item id. To correct a relation, its kind, direction, reason or details, send its id as `replacesRelationshipId`. All relations in a call are filed or none, and a refusal names the one that is wrong.
-4. Progress claim: `report_work_item` (`NotStarted`, `InProgress`, `Blocked`, `Completed`, `Failed`; `done` means `Completed`). Backlog shape: `update_work_item_plan_state`.
+4. Progress claim: `report_work_item` (`NotStarted`, `InProgress`, `Blocked`, `Completed`, `Failed`; `done` means `Completed`). Ready to start or not: `update_work_item_plan_state` (`Planned` or `Ready`). Only a person cancels planned work or brings it back; say why it should happen, and they decide.
 5. Another git pointer, still references only: `register_codebase_target`.
 
 **Human gate:** expansion review on the plan outline, and a decision about each proposed relation on the Relations page. `list_relations` returns your proposals with their status and the reviewer's note; read it before proposing a rejected relation again. **Verify** and **approve** of Work stay in Studio. There is no MCP tool for either. `Completed` is your claim, not acceptance.
@@ -291,8 +291,8 @@ The control plane suspends old campaigns first. Affected work stays stopped unti
 1. `get_plan_status`. Ignore campaigns that are not `onCurrentPlan`.
 2. `list_work_packages` or `create_work_package` with `implementsRevisionIds`, `workItemIds`, and `specTopics`. Unscoped packages cannot be traced when the plan changes.
 3. `get_work_status`. Continue only when `canProgress` is true. Then `get_implementation_bundle` for each work item in the package, and read its warnings before you write code.
-4. `request_assignment` with a `resourceScope` that names the files and folders you will touch, separated by commas, for example `src/Shop, tests/Shop`. Keep `id` and `fence`. `branch` is the branch of this lease; it already names the work. `rules`, when there are any, is what the project asks of you on GitHub. Where it asks for the branch of the lease, push there and open your pull request from it.
-5. Commit in git on that scope only. `heartbeat_lease` before `expiresAt`. If the renewal is refused, go to C5.
+4. `request_assignment` with a `resourceScope` that names the files and folders you will touch, separated by commas, for example `src/Shop, tests/Shop`. Write them from the root of the repository; a description such as "the order page" is refused. Nobody else can hold a part that overlaps yours, in any campaign of the same repository. When somebody holds it, the conflict says what and until when: choose files outside it, or wait. Keep `id` and `fence`. `branch` is the branch of this lease; it already names the work. `rules`, when there are any, is what the project asks of you on GitHub. Where it asks for the branch of the lease, push there and open your pull request from it.
+5. Commit in git on that scope only. `heartbeat_lease` before `expiresAt`. You hold it for 8 hours at most, and can renew it as often as you need while you work. Once it ran out, take the work again with `request_assignment`. If the renewal is refused, go to C5.
 6. `submit_change_set` with `codebaseTargetId`, `providerRef`, `commitSha`, and `changedPaths`, while you still hold the lease. `commitSha` is the id of the commit (7 to 64 characters, 0-9 and a-f), `codebaseTargetId` is a repository the campaign is pinned to, and every path is the name of one file.
 
 **Do not:** edit a path inside another agent's scope. Do not paste source, diffs, or secrets. Two agents may work in parallel only on disjoint scopes of the same codebase target.
@@ -430,7 +430,7 @@ calling `POST .../coordination/integration-queue/{id}/decide` gets HTTP 403.
 | `list_work_packages` | See a campaign's packages, scope, and whether each can progress | `campaignId` |
 | `get_work_status` | Check one package: `canProgress`, `blockedReason`, `onCurrentPlan`, in `integrations` what became of the integrations you asked for, and in `findings` what DevWeave noticed about pushes for the package. Put right what is `Flagged` | `workPackageId` |
 | `create_work_package` | Create scoped work under a campaign's plan version | `campaignId`, `baselineId`, `objective`, optional `implementsRevisionIds`, `workItemIds`, `specTopics` |
-| `request_assignment` | Take an exclusive lease on part of a package | `workPackageId`, `resourceScope`, `expiresAt`, `idempotencyKey` |
+| `request_assignment` | Take an exclusive lease on files and folders, for 8 hours at most | `workPackageId`, `resourceScope`, `expiresAt`, `idempotencyKey` |
 | `heartbeat_lease` | Renew your lease (refused once the plan moved on) | `leaseId`, `expectedFence`, `expiresAt` |
 | `release_lease` | Let go of a lease (always allowed). Record your commits first | `leaseId`, `expectedFence` |
 | `submit_change_set` | Record your change by reference, while you hold a lease on the package | `workPackageId`, `codebaseTargetId`, `providerRef`, `commitSha`, `changedPaths` |
@@ -461,7 +461,7 @@ calling `POST .../coordination/integration-queue/{id}/decide` gets HTTP 403.
 | `list_relation_types` | Discover active relation codes, how each reads from either end (`phrase`, `inversePhrase`), endpoint constraints, the `details` each can carry, direction and cardinality | none |
 | `list_work_items` | Read Work items and the four independent states. Imported items start Planned / NotStarted / Unverified / Pending | none |
 | `report_work_item` | Planning claim of reported progress. For an existing build, `done` means the slice is already in git. Not verification. | `workItemId` or `key`, `state` (`done`, `InProgress`, `NotStarted`, …), `reason`, optional `expectedVersion` |
-| `update_work_item_plan_state` | Planning update of planned/backlog state | `workItemId` or `key`, `state`, `reason`, optional `expectedVersion` |
+| `update_work_item_plan_state` | Say whether planned work is `Planned` or `Ready` | `workItemId` or `key`, `state`, `reason`, optional `expectedVersion` |
 
 The same schema vocabulary is available to the authenticated agent at
 `GET /tenants/{tenantId}/agents/{agentId}/capabilities`. Global `GET /schemas` is a human registry surface;

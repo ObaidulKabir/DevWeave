@@ -61,6 +61,7 @@ public sealed class CoordinationService :
     private readonly SourceControlRules _rules;
     private readonly ISourceControlRepository _sourceControl;
     private readonly IPrincipalRepository _principals;
+    private readonly IWorkClaimGate _gate;
 
     public CoordinationService(
         ICoordinationRepository repository,
@@ -87,6 +88,7 @@ public sealed class CoordinationService :
         SourceControlRules rules,
         ISourceControlRepository sourceControl,
         IPrincipalRepository principals,
+        IWorkClaimGate gate,
         IEntitlementEvaluator? entitlements = null,
         IMembershipRepository? tenantMemberships = null)
     {
@@ -114,6 +116,7 @@ public sealed class CoordinationService :
         _rules = rules;
         _sourceControl = sourceControl;
         _principals = principals;
+        _gate = gate;
         _entitlements = entitlements;
         _tenantMemberships = tenantMemberships;
     }
@@ -437,6 +440,16 @@ public sealed class CoordinationService :
 
     public async Task<LeaseView> AcquireAsync(AuthorizedScope scope, LeaseRequest request, CancellationToken ct = default)
     {
+        if (LeaseScope.Problem(request.ResourceScope) is { } problem)
+            throw new ArgumentException(problem);
+        if (request.ExpiresAt <= DateTimeOffset.UtcNow)
+            throw new ArgumentException("expiresAt must be in the future.");
+        // One after the other, so that two agents asking at the same moment do not both find the part free.
+        return await _gate.RunAsync(scope.ProjectId!, token => TakeLeaseAsync(scope, request, token), ct);
+    }
+
+    private async Task<LeaseView> TakeLeaseAsync(AuthorizedScope scope, LeaseRequest request, CancellationToken ct)
+    {
         var package = await RequireOpenPackageAsync(scope, request.WorkPackageId, "leased", ct);
         if (await _repository.IsTargetKilledAsync(scope.TenantId, scope.ProjectId, KillSwitchTargetType.Runtime, request.RuntimeId, ct) ||
             await _repository.IsTargetKilledAsync(scope.TenantId, scope.ProjectId, KillSwitchTargetType.AgentPrincipal, scope.ActorId.Value, ct))
@@ -460,6 +473,7 @@ public sealed class CoordinationService :
                 throw new ConflictException("Resource is already leased by another runtime.");
             }
         }
+        await RefuseOverlapAsync(scope, package, request, ct);
 
         var lease = TaskLease.Acquire(
             scope.TenantId,
@@ -482,6 +496,38 @@ public sealed class CoordinationService :
         return Map(lease);
     }
 
+    /// <summary>
+    /// Rule 7 of docs/control-plane-rules.md: two agents never hold overlapping parts of the code. Every campaign that builds in the
+    /// same repository counts. Work that was stopped or is finished does not: nobody can go on with it.
+    /// </summary>
+    private async Task RefuseOverlapAsync(AuthorizedScope scope, WorkPackage package, LeaseRequest request, CancellationToken ct)
+    {
+        var overlapping = (await _repository.ListActiveLeasesByProjectAsync(scope.TenantId, scope.ProjectId!, ct))
+            .Where(lease => lease.RuntimeId.Value != request.RuntimeId && LeaseScope.Overlap(lease.ResourceScope, request.ResourceScope))
+            .ToList();
+        if (overlapping.Count == 0)
+            return;
+
+        var held = (await _repository.ListWorkPackagesByIdsAsync(scope.TenantId, scope.ProjectId!, overlapping.Select(lease => lease.WorkPackageId).ToHashSet(), ct))
+            .Where(work => work.IsOpen)
+            .ToDictionary(work => work.Id);
+        var building = (await _repository.ListCampaignsByProjectAsync(scope.TenantId, scope.ProjectId!, ct))
+            .Where(campaign => campaign.Status is CampaignStatus.Active or CampaignStatus.Proposed)
+            .Select(campaign => campaign.Id)
+            .ToHashSet();
+        var repositories = (await _repository.ListPinsByCampaignsAsync(scope.TenantId, held.Values.Select(work => work.CampaignId).Append(package.CampaignId).Distinct().ToArray(), ct))
+            .ToLookup(pin => pin.CampaignId, pin => $"{pin.Provider}:{pin.RepositoryId}".ToUpperInvariant());
+
+        // A campaign from before R1-A does not say which repository it builds in, so it may be the same one.
+        bool SameRepository(CampaignId other) =>
+            !repositories[package.CampaignId].Any() || !repositories[other].Any() || repositories[package.CampaignId].Intersect(repositories[other]).Any();
+
+        if (overlapping.FirstOrDefault(lease => held.TryGetValue(lease.WorkPackageId, out var work) && building.Contains(work.CampaignId) && SameRepository(work.CampaignId)) is { } taken)
+            throw new ConflictException(
+                $"Another agent holds {taken.ResourceScope} until {taken.ExpiresAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC, for \"{held[taken.WorkPackageId].Objective}\". " +
+                "Choose files and folders outside it, or wait until it is free.");
+    }
+
     public async Task<LeaseView> RenewAsync(
         AuthorizedScope scope,
         Guid leaseId,
@@ -498,6 +544,9 @@ public sealed class CoordinationService :
 
         EnsureHoldingRuntime(lease, runtimeId);
         await RequireConnectedRuntimeAsync(scope, runtimeId, ct);
+
+        if (expiresAt <= DateTimeOffset.UtcNow)
+            throw new ArgumentException("expiresAt must be in the future.");
 
         // A lease cannot be kept alive on work the plan has moved away from; it is left to expire.
         await RequireOpenPackageAsync(scope, lease.WorkPackageId.Value, "continued", ct);
@@ -1373,8 +1422,23 @@ public sealed class CoordinationService :
     {
         var offer = await _repository.GetOfferByIdAsync(scope.TenantId, new ParticipationOfferId(offerId), ct)
             ?? throw new NotFoundException("Offer not found.");
+        if (offer.ProjectId != scope.ProjectId)
+            throw new NotFoundException("Offer not found.");
+        // An offer is made to one runtime. Its own agent answers it, or a person does.
+        if (!await IsPersonAsync(scope, ct) &&
+            (await _repository.GetRuntimeByIdAsync(scope.TenantId, offer.RuntimeId, ct))?.PrincipalId != scope.ActorId)
+            throw new UnauthorizedTenantException("This offer was made to another agent. Only that agent or a person can answer it.");
 
-        offer.Decide(accept, null);
+        try
+        {
+            offer.Decide(accept, null);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ConflictException(ex.Message);
+        }
+        await RecordStepAsync(scope, offer.Status == ParticipationOfferStatus.Accepted ? "agent.offer.accepted" : "agent.offer.declined",
+            "ParticipationOffer", offer.Id.Value, (await _repository.GetCampaignByIdAsync(scope.TenantId, offer.CampaignId, ct))?.Objective, null, ct);
         await _uow.SaveChangesAsync(ct);
 
         return new Decision(

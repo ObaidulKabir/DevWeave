@@ -5,9 +5,9 @@ import { pullRequestInShort } from '../src/lib/pullRequests';
 import type { PullRequest } from '../src/lib/types';
 import { CoordinationPage } from '../src/pages/CoordinationPage';
 import { LiveOperationsPage } from '../src/pages/LiveOperationsPage';
-import { OverviewPage } from '../src/pages/OverviewPage';
 import { PlanImportPage } from '../src/pages/PlanImportPage';
 import { SettingsPage } from '../src/pages/SettingsPage';
+import { TenantAppsPage } from '../src/pages/TenantAppsPage';
 
 /** ADR-003: source control is seen and done on one page. The others only say a little about it and lead there. */
 
@@ -46,10 +46,10 @@ afterEach(() => {
 
 const open = (page: React.ReactElement, at = '/') => render(<MemoryRouter initialEntries={[at]}>{page}</MemoryRouter>);
 
-describe('Overview', () => {
+describe('Applications', () => {
   it('counts repositories in one line that leads to Source control', async () => {
     answers[`${PROJECT}/coordination/codebase-targets`] = [target('a', 'acme/shop'), target('b', 'Acme/Shop'), target('c', 'acme/admin')];
-    open(<OverviewPage />);
+    open(<TenantAppsPage />);
     const link = await screen.findByRole('link', { name: 'Source control' });
     await waitFor(() => expect(link.parentElement!.textContent).toBe('Source control: 2 repositories'));
     expect(link.getAttribute('href')).toBe('/source-control#repositories');

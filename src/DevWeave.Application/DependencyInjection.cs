@@ -188,6 +188,7 @@ public static class DependencyInjection
         services.AddScoped<IRuntimeRegistry>(sp => sp.GetRequiredService<CoordinationService>());
         services.AddScoped<AgentStops>();
         services.AddScoped<ProjectHistory>();
+        services.AddScoped<PlanCoverage>();
         services.AddScoped<ICampaignCoordinator>(sp => sp.GetRequiredService<CoordinationService>());
         services.AddScoped<ILeaseAuthority>(sp => sp.GetRequiredService<CoordinationService>());
         services.AddScoped<IPlanBaselines>(sp => sp.GetRequiredService<CoordinationService>());

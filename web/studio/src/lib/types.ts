@@ -80,6 +80,22 @@ export interface PlanLockPreview {
   drift: PlanDrift;
 }
 
+/** Work that has not started and is not part of the locked plan. */
+export interface WorkOutsidePlan {
+  id: string;
+  key: string;
+  title: string;
+  reason: 'NoLockedPlan' | 'NamesNoRequirement' | 'NotInLockedPlan' | string;
+}
+
+/** How the work of one application that has not started fits its locked plan. Version 0 means that none is locked. */
+export interface PlanCoverage {
+  projectId: string;
+  planVersion: number;
+  waiting: number;
+  outside: WorkOutsidePlan[];
+}
+
 export interface PlanBaselineSummary {
   id: string;
   goal: string;

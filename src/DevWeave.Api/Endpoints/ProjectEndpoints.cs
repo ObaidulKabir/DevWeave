@@ -1,6 +1,7 @@
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Application.Lifecycle;
+using DevWeave.Application.Planning;
 using DevWeave.Application.ProjectGraph;
 using DevWeave.Application.Projects;
 using DevWeave.Application.Security;
@@ -30,6 +31,8 @@ public static class ProjectEndpoints
 
         group.MapPost("/projects", CreateProjectAsync);
         group.MapGet("/projects", ListProjectsAsync);
+        group.MapGet("/plan-coverage", ListPlanCoverageAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
         group.MapGet("/projects/{projectId:guid}", GetProjectAsync);
         group.MapPatch("/projects/{projectId:guid}/archive", ArchiveProjectAsync);
         group.MapPatch("/projects/{projectId:guid}/restore", RestoreProjectAsync);
@@ -118,6 +121,14 @@ public static class ProjectEndpoints
                 .Select(membership => membership.ProjectId).ToHashSet();
         return Results.Ok(projects.Select(project => Map(project) with { MayManage = administersAll || administered.Contains(project.Id) }).ToList());
     }
+
+    private static async Task<IResult> ListPlanCoverageAsync(
+        Guid tenantId, PlanCoverage coverage, HttpContext http, CancellationToken ct) =>
+        Results.Ok(await coverage.ListAsync(
+            new(tenantId),
+            AuthenticatedPrincipal.GetId(http),
+            string.Equals(http.User.FindFirst("platform_admin")?.Value, "true", StringComparison.Ordinal),
+            ct));
 
     private static async Task<IResult> ListHistoryAsync(
         Guid tenantId, Guid projectId, ProjectHistory history, HttpContext http, CancellationToken ct, int limit = 50) =>

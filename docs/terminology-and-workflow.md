@@ -170,7 +170,7 @@ There is no way to lock one branch of the outline.
 3. Each requirement has acceptance criteria an agent can check.
 4. Work is split into pieces an agent can finish in a sitting, with explicit dependencies.
 5. The specification topics the work touches have approved decisions.
-6. The Overview "Awaiting your review" panel has no plan, knowledge or work proposals waiting.
+6. **Design** in Owner Studio says that nothing is waiting there.
 
 If you would rewrite a decision after seeing the first result, do not lock that part yet.
 

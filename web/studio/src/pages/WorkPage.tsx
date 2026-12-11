@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { WorkDetail } from '../components/work/WorkDetail';
@@ -48,7 +48,9 @@ export function WorkPage() {
   const nameOf = usePrincipalLabels();
   const gitHub = useFreshWork();
   const gitHubConnected = gitHub.connected;
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const { hash } = useLocation();
+  const navigate = useNavigate();
   const [milestoneId, setMilestoneId] = useState('');
   const detail = useRef<HTMLDivElement>(null);
   const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
@@ -66,16 +68,24 @@ export function WorkPage() {
   const asked = params.get('item');
   const selected = entries.find(({ item }) => item.id === asked) ?? groups[0]?.entries[0] ?? null;
 
+  /** Shows one piece of work. Somebody who came for the work plan stays there. */
+  const show = (id: string | null) => navigate({ search: id ? `?item=${id}` : '', hash }, { replace: true });
+
   function open(id: string) {
-    setParams({ item: id }, { replace: true });
+    show(id);
     // On a narrow screen the explanation is below the list.
-    if (window.matchMedia?.('(max-width: 1023px)').matches) detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (hash !== '#board' && window.matchMedia?.('(max-width: 1023px)').matches) detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   // A filter that hides the work being read shows something the list no longer has.
   useEffect(() => {
-    if (milestoneId && selected && !shown.includes(selected)) setParams({}, { replace: true });
+    if (milestoneId && selected && !shown.includes(selected)) show(null);
   }, [milestoneId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The page grows once the project loads, so it goes to the picture again when the work arrives.
+  useEffect(() => {
+    if (hash === '#board') document.getElementById('board')?.scrollIntoView?.({ block: 'start' });
+  }, [hash, project?.id, workItems.length > 0]);
 
   return (
     <div className="space-y-5">
@@ -114,7 +124,7 @@ export function WorkPage() {
         </div>
       ) : null}
 
-      <WorkRelationBoard onOpen={open} />
+      <WorkRelationBoard onOpen={open} statusOf={(id) => entries.find(({ item }) => item.id === id)?.status} />
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
         <div className="space-y-4">

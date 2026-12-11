@@ -7,6 +7,7 @@ import { AgentsPage } from './pages/AgentsPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { CommercialPage } from './pages/CommercialPage';
 import { ActivityPage } from './pages/ActivityPage';
+import { AreaPage } from './pages/AreaPage';
 import { CoordinationPage } from './pages/CoordinationPage';
 import { DocumentsPage } from './pages/DocumentsPage';
 import { EvidencePage } from './pages/EvidencePage';
@@ -24,7 +25,9 @@ import { SettingsPage } from './pages/SettingsPage';
 import { SourceControlPage } from './pages/SourceControlPage';
 import { SpecificationsPage } from './pages/SpecificationsPage';
 import { TenantAppsPage } from './pages/TenantAppsPage';
+import { TodayPage } from './pages/TodayPage';
 import { WorkPage } from './pages/WorkPage';
+import { WaitingProvider } from './lib/waiting';
 import { WorkspaceProvider } from './workspace/WorkspaceContext';
 
 export default function App() {
@@ -42,12 +45,19 @@ export default function App() {
             <Route
               element={
                 <WorkspaceProvider>
-                  <Shell />
+                  <WaitingProvider>
+                    <Shell />
+                  </WaitingProvider>
                 </WorkspaceProvider>
               }
             >
               <Route path="apps" element={<TenantAppsPage />} />
-              <Route path="overview" element={<Navigate to="/apps" replace />} />
+              <Route path="today" element={<TodayPage />} />
+              <Route path="design" element={<AreaPage key="design" area="design" />} />
+              <Route path="monitor" element={<AreaPage key="monitor" area="monitor" />} />
+              <Route path="govern" element={<AreaPage key="govern" area="govern" />} />
+              <Route path="setup" element={<AreaPage key="setup" area="setup" />} />
+              <Route path="overview" element={<Navigate to="/today" replace />} />
               <Route path="plan-map" element={<PlanMapPage />} />
               <Route path="plan-outline" element={<PlanOutlinePage />} />
               <Route path="plan-import" element={<PlanImportPage />} />
@@ -68,7 +78,7 @@ export default function App() {
               <Route path="reports" element={<ReportsPage />} />
               <Route path="commercial" element={<CommercialPage />} />
               <Route path="settings" element={<SettingsPage />} />
-              <Route path="*" element={<Navigate to="/apps" replace />} />
+              <Route path="*" element={<Navigate to="/today" replace />} />
             </Route>
           </Route>
         </Routes>

@@ -46,7 +46,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
-  const destination = from && from !== '/login' && from !== '/' ? from : '/apps';
+  const destination = from && from !== '/login' && from !== '/' ? from : '/today';
 
   const [loginOptions, setLoginOptions] = useState<LoginOptions | null>(null);
   const oidcAuthorizeUrl = useMemo(() => resolveOidcAuthorizeUrl(loginOptions), [loginOptions]);

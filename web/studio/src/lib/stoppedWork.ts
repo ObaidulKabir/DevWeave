@@ -12,7 +12,7 @@ const NOTHING: StoppedWork = { report: null, decisions: [], packages: [] };
 const OPEN = new Set(['Proposed', 'Available', 'Leased', 'Submitted']);
 const asArray = <T,>(value: T[] | null | undefined): T[] => (Array.isArray(value) ? value : []);
 
-/** `base` is the address of the project. Plan versions shows this, and the Overview counts what nobody decided about yet. */
+/** `base` is the address of the project. Plan versions shows this, and Today counts what nobody decided about yet. */
 export async function loadStoppedWork(base: string): Promise<StoppedWork> {
   const reports = asArray(await apiFetch<ImpactReport[]>(`${base}/impact-reports`));
   const report = reports.slice().sort((left, right) => right.analyzedAt.localeCompare(left.analyzedAt))[0];

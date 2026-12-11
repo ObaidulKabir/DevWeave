@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AwaitingReviewPanel } from '../src/components/AwaitingReviewPanel';
+import { WaitingList } from '../src/components/areas/WaitingList';
 import { HistoryList } from '../src/components/HistoryList';
 import { Shell } from '../src/components/Shell';
 import { agentPresenceWords, presenceOf } from '../src/lib/presence';
+import { WaitingProvider } from '../src/lib/waiting';
 import { AgentsPage } from '../src/pages/AgentsPage';
 import { CoordinationPage } from '../src/pages/CoordinationPage';
 import { PlanOutlinePage } from '../src/pages/PlanOutlinePage';
@@ -36,7 +37,7 @@ beforeEach(() => {
   workspace.current = {
     tenantId: 't1', project: { id: 'p1', name: 'Cakes', key: 'cakes', mayManage: true }, projects: [{ id: 'p1', name: 'Cakes', key: 'cakes' }], live: true, connection: 'online', busy: false,
     members: [], runtimes: [], campaigns: [], channels: [], knowledge: [], workItems: [], evidence: [], outline: { nodes: [], links: [], proposals: [] }, managesWorkspace: true, workspaceRole: 'Owner',
-    run: async (work: () => Promise<unknown>) => work(), refresh: vi.fn(async () => undefined), setCampaigns: vi.fn(), setProjectId: vi.fn(),
+    run: async (work: () => Promise<unknown>) => work(), refresh: vi.fn(async () => undefined), setCampaigns: vi.fn(), setProjectId: vi.fn(), setWorkItems: vi.fn(), setKnowledge: vi.fn(), setEvidence: vi.fn(),
   };
 });
 afterEach(() => cleanup());
@@ -110,23 +111,27 @@ describe('stopping', () => {
 
 describe('following along', () => {
   it('counts everything that waits, and nothing twice', async () => {
-    workspace.current.campaigns = [{ id: 'k1', status: 'Active' }];
-    workspace.current.outline = { nodes: [], links: [], proposals: [{ id: 'x', key: 'K-08', status: 'Proposed' }] };
+    answers[`${P}/coordination/campaigns`] = [{ id: 'k1', status: 'Active' }];
+    answers[`${P}/plan/`] = { nodes: [], links: [], proposals: [{ id: 'x', key: 'K-08', status: 'Proposed' }] };
     workspace.current.knowledge = [{ id: 'i1', key: 'K-08', state: 'Proposed' }, { id: 'i2', key: 'K-09', state: 'Proposed' }];
     answers[`${P}/coordination/integration-queue`] = [{ id: 'q1', status: 'Queued' }, { id: 'q2', status: 'Accepted' }];
     answers[`${P}/coordination/codebase-targets`] = [{ id: 'c1', state: 'Proposed' }, { id: 'c2', state: 'Accepted' }];
-    answers[`${P}/coordination/campaigns/k1/packages`] = [{ id: 'w1', status: 'Proposed', latestWorkthrough: { kind: 'Blocked' } }, { id: 'w2', status: 'Cancelled', latestWorkthrough: { kind: 'Blocked' } }];
+    answers[`${P}/coordination/campaigns/k1/packages`] = [{ id: 'w1', objective: 'Build the cart', status: 'Proposed', workItemIds: [], latestWorkthrough: { kind: 'Blocked', outcome: 'x', blockedReason: 'No access.', recordedAt: '2026-12-02T10:00:00Z' } }];
     answers[`${P}/impact-reports`] = [{ id: 'old', analyzedAt: '2026-12-01T10:00:00Z', findings: [] }, { id: 'new', analyzedAt: '2026-12-02T10:00:00Z', findings: [] }];
     answers[`${P}/impact-reports/new/rebase-decisions`] = [{ id: 'd1', workPackageId: 's1', kind: 'Block', reason: 'Wait.' }];
     answers[`${P}/coordination/plan-status`] = { currentPlanVersion: 2, currentBaselineId: 'b2', campaigns: [{ id: 'k0', baselineId: 'b1', status: 'Suspended', onCurrentPlan: false }, { id: 'kx', status: 'Suspended', onCurrentPlan: true }] };
-    answers[`${P}/coordination/campaigns/k0/packages`] = [{ id: 's1', status: 'Proposed' }, { id: 's2', status: 'Proposed' }];
-    show(<AwaitingReviewPanel />);
+    answers[`${P}/coordination/campaigns/k0/packages`] = [{ id: 's1', objective: 'Build the menu', status: 'Proposed', workItemIds: [] }, { id: 's2', objective: 'Build the shop', status: 'Proposed', workItemIds: [] }];
+    show(<WaitingProvider><WaitingList /></WaitingProvider>);
 
-    expect(await screen.findByText('1 piece of work stopped by the newest plan')).toBeTruthy();
-    expect(screen.getByText('1 piece of work an agent is stuck on')).toBeTruthy();
-    expect(screen.getByText('1 request to integrate work')).toBeTruthy();
-    expect(screen.getByText('1 repository added by agents')).toBeTruthy();
-    expect(screen.getByText('1 proposed knowledge item')).toBeTruthy();
+    // Nobody decided about one of the two stopped pieces yet. The request to integrate belongs to no work that is known.
+    const stopped = within(await screen.findByRole('listitem', { name: '1 piece of work the newest plan stopped' }));
+    expect([stopped.queryByText('Build the shop') !== null, stopped.queryByText('Build the menu')]).toEqual([true, null]);
+    const merging = within(screen.getByRole('listitem', { name: '2 pieces of work on their way to a merge' }));
+    expect(merging.getByText('Its agent is stuck: No access.')).toBeTruthy();
+    expect(merging.getAllByRole('button', { name: 'Accept…' })).toHaveLength(1);
+    expect(screen.getByText('1 repository an agent added')).toBeTruthy();
+    expect(within(screen.getByRole('listitem', { name: '1 design item to approve' })).getByRole('link', { name: /K-09/ })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Needs you (6)' })).toBeTruthy();
   });
 
   it('says who did what in words, and hides nothing it has no words for', async () => {
@@ -197,7 +202,10 @@ describe('the menu', () => {
     expect(screen.getByRole('button', { name: 'Close menu' })).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(open.getAttribute('aria-expanded')).toBe('false');
+    expect(within(screen.getByRole('navigation', { name: 'Primary' })).getAllByRole('link').map((link) => link.textContent)).toEqual(['Today', 'Design', 'Monitor', 'Govern', 'Setup']);
+    cleanup();
+    render(<MemoryRouter initialEntries={['/evidence']}><Shell /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'Evidence' }).getAttribute('aria-current')).toBe('page');
     expect(screen.queryByRole('link', { name: 'Agents' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Work' })).toBeTruthy();
   });
 });

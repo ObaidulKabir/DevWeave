@@ -1,4 +1,5 @@
 import type { HistoryEntry } from './types';
+import { forPeople } from './workStatus';
 
 /** What each recorded action is called. The rest of the sentence is what it was about. */
 const WORDS: Record<string, string> = {
@@ -77,7 +78,7 @@ export const historyWords = (entry: HistoryEntry): string => WORDS[entry.action]
 
 export function historyDetail(entry: HistoryEntry): string | null {
   if (!entry.detail) return null;
-  if (entry.action !== 'work.stopped.decided') return entry.detail;
+  if (entry.action !== 'work.stopped.decided') return forPeople(entry.detail);
   const [kind, ...why] = entry.detail.split(': ');
   return `${DECISIONS[kind] ?? kind}: ${why.join(': ')}`;
 }

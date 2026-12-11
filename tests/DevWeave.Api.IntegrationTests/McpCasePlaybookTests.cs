@@ -48,6 +48,8 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         Assert.Contains("C0 connect", instructions, StringComparison.Ordinal);
         Assert.Contains("C1 brainstorm", instructions, StringComparison.Ordinal);
         Assert.Contains("C2 specifications", instructions, StringComparison.Ordinal);
+        // An agent looks at what DevWeave already offers before it makes up topics of its own.
+        Assert.Contains(McpServer.CatalogFirst, instructions, StringComparison.Ordinal);
         Assert.Contains("C3 empty plan", instructions, StringComparison.Ordinal);
         Assert.Contains("C3 existing build", instructions, StringComparison.Ordinal);
         Assert.Contains("work.completion_estimate", instructions, StringComparison.Ordinal);
@@ -75,6 +77,12 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
             .ToDictionary(tool => tool.GetProperty("name").GetString()!, tool => tool.GetProperty("description").GetString()!);
         foreach (var name in new[] { "report_work_item", "report_workthrough" })
             Assert.Contains(McpServer.Reporting, tools[name], StringComparison.Ordinal);
+        // The tools an agent reaches for say the same: look in the built-in catalog, and extend it only when nothing fits.
+        var plannerTools = (await CallAsync(planner, url, 6, McpMethods.ListTools, new { })).GetProperty("result").GetProperty("tools").EnumerateArray()
+            .ToDictionary(tool => tool.GetProperty("name").GetString()!, tool => tool.GetProperty("description").GetString()!);
+        Assert.Contains("Prefer a profile of the built-in catalog", plannerTools["propose_spec_profile"], StringComparison.Ordinal);
+        Assert.Contains("Only when nothing in the built-in catalog fits", plannerTools["propose_spec_overlay"], StringComparison.Ordinal);
+        Assert.Contains("Look here before proposing anything", plannerTools["get_spec_catalog"], StringComparison.Ordinal);
 
         var executionTools = await ToolNamesAsync(executor, url, 2);
         Assert.Contains("request_assignment", executionTools);

@@ -498,7 +498,7 @@ planning clients should use the MCP tool or their own agent-capability endpoint.
 | `next_open_topics` | Topics still to decide, in dependency order | none |
 | `propose_spec_decision` | Propose one decision (validated before storage) | `topic`, `level`, `choice`, optional `params`, `rationale` |
 | `propose_spec_profile` | Propose a whole profile or a set of decisions for one approval | `level`, `profile` or `decisions` |
-| `propose_spec_overlay` | Propose catalog extensions (custom options, topics, profiles) | `overlay` |
+| `propose_spec_overlay` | Propose catalog extensions (custom options, topics, profiles, turning on a pack), only when nothing built in fits | `overlay` |
 | `get_spec_pack_upgrades` | See built-in pack upgrades and decisions they would affect | none |
 
 ### Coordination channels

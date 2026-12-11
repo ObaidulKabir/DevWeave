@@ -60,6 +60,15 @@ Extra surfaces: `GET .../spec/catalog`, `.../spec/topics`, `.../spec/topics/{top
 compatibility reasons), `.../spec/open-topics`, `POST .../spec/overlays`. MCP: `get_spec_catalog`,
 `list_spec_options`, `next_open_topics`, `propose_spec_overlay`.
 
+### How an agent uses the catalog
+
+The built-in catalog comes first. An agent reads `get_spec_catalog` and `next_open_topics`. When a profile of a pack fits,
+it proposes that profile as one bundle; otherwise it proposes one decision per open topic, only from `list_spec_options`,
+and takes the recommended option unless its rationale says why it does not fit. It extends the catalog with
+`propose_spec_overlay` only when no topic or option fits, and says which it looked at. Turning on an optional pack, such as
+`readiness` or `delivery`, is an extension too. A person decides about every proposal. The agent instructions and the three
+tools say the same words (`McpServer.CatalogFirst`).
+
 ## Profiles, bundles and package upgrades
 
 - A **profile** is a named set of decisions (for example `dotnet-postgres-react`). `POST .../spec/bundles`

@@ -267,6 +267,22 @@ export interface IntegrationQueueItem {
   createdAt: string;
   decidedAt?: string | null;
   changeSet?: ChangeSet | null;
+  /** What GitHub says about the pull request with this commit. Null when it told about none. */
+  onGitHub?: { number: number; url: string; state: 'Open' | 'Draft' | 'Merged' | 'Closed' | string; changedAt: string } | null;
+}
+
+/** An open pull request from the branch of a lease, and what DevWeave asks for before it is merged. */
+export interface MergeReadiness {
+  repository: string;
+  number: number;
+  url: string;
+  branch: string;
+  headSha: string;
+  workPackageId: string;
+  objective: string;
+  draft: boolean;
+  ready: boolean;
+  asks: { ask: 'OnPlan' | 'Reported' | 'Accepted' | 'KeepsToRules' | string; met: boolean; says: string }[];
 }
 
 /** An entry of the workspace's integration registry. Only workspace Owners and Admins can read it. */

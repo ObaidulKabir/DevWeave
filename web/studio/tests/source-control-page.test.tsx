@@ -3,7 +3,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/lib/api';
 import { gitHubCommit, gitHubRepository, groupPointers, nextStage, webAddress, withoutDoubles, workRows } from '../src/lib/sourceControl';
-import type { ChangeSet, CodebaseTarget, IntegrationQueueItem, PullRequest, SourceControlFinding, SourceControlRules, WorkItem, WorkPackageStatus } from '../src/lib/types';
+import type { ChangeSet, CodebaseTarget, IntegrationQueueItem, MergeReadiness, PullRequest, SourceControlFinding, SourceControlRules, WorkItem, WorkPackageStatus } from '../src/lib/types';
+import { tabOf, workFlow } from '../src/lib/workFlow';
 import { SourceControlPage } from '../src/pages/SourceControlPage';
 
 const apiFetch = vi.hoisted(() => vi.fn());
@@ -34,6 +35,10 @@ const rules = (over: Partial<SourceControlRules> = {}): SourceControlRules => ({
     { control: 'AgentPointers', name: 'Agents add repositories', says: 'An agent can add a repository.', mode: 'Off', modes: ['Off', 'Watch', 'Enforce'], needs: null },
     { control: 'MergeCheck', name: 'Merge only with DevWeave’s check', says: 'GitHub merges only then.', mode: 'Off', modes: ['Off'], needs: 'Needs the DevWeave GitHub App.' },
   ], ...over,
+});
+const merge = (workPackageId: string, asks: [string, boolean, string][], over: Partial<MergeReadiness> = {}): MergeReadiness => ({
+  repository: 'acme/shop', number: 7, url: 'https://github.com/acme/shop/pull/7', branch: 'devweave/x', headSha: NEW, workPackageId, objective: workPackageId, draft: false,
+  ready: asks.every(([, met]) => met), asks: asks.map(([ask, met, says]) => ({ ask, met, says })), ...over,
 });
 const workItem = (over: Partial<WorkItem> = {}) => ({ id: 'i1', key: 'W-1', title: 'Place an order', pullRequests: [], ...over }) as unknown as WorkItem;
 
@@ -83,7 +88,7 @@ describe('what the page works out by itself', () => {
   });
 
   it('knows which step usually comes next', () => {
-    expect(['Queued', 'Processing', 'Reviewed', 'Tested', 'Merged', 'Verified'].map(nextStage)).toEqual(['Reviewed', 'Reviewed', 'Tested', 'Merged', 'Verified', 'Accept']);
+    expect(['Queued', 'Processing', 'Reviewed', 'Tested', 'Merged', 'Verified'].map(nextStage)).toEqual(['Reviewed', 'Reviewed', 'Tested', 'Accept', 'Accept', 'Accept']);
   });
 });
 
@@ -94,6 +99,7 @@ describe('the Source control page', () => {
   function open(at = '/source-control') {
     return render(<MemoryRouter initialEntries={[at]}><SourceControlPage /></MemoryRouter>);
   }
+  const card = async (name: string) => (await screen.findAllByRole('listitem', { name }))[0]!;
   const section = async (name: string) => (await screen.findByRole('heading', { level: 2, name })).closest('section')!;
 
   /** Clicks a button as soon as it can be clicked. While something is being saved, none of them can. */
@@ -118,6 +124,7 @@ describe('the Source control page', () => {
       [`${PROJECT}/work-items`]: [],
       [`${PROJECT}/source-control/policy`]: rules(),
       [`${PROJECT}/source-control/findings`]: [],
+      [`${PROJECT}/source-control/merge-readiness`]: [],
     };
     apiFetch.mockImplementation((path: string, init?: RequestInit) => {
       if (init?.method === 'POST') return Promise.resolve({ id: 'done' });
@@ -125,37 +132,41 @@ describe('the Source control page', () => {
     });
   });
 
-  it('brings everything together in seven parts', async () => {
+  it('has three tabs, and shows the work first', async () => {
     open();
+    const work = within(await card('Build checkout'));
+    expect(work.getByText('An agent asks you to look at it and accept it.')).toBeTruthy();
+    expect(within(work.getByRole('list', { name: 'How far it is' })).getAllByRole('listitem').map((step) => step.textContent)).toEqual(['✓Pushed: done', 'Agent says it works: not yet', 'Accepted: not yet', 'Merged: not yet']);
+    expect(work.getAllByRole('link', { name: 'pull request #42' })[0]!.getAttribute('href')).toBe('https://github.com/acme/shop/pull/42');
+    expect(work.getByText('src/Cart.cs')).toBeTruthy();
+    const tabs = within(screen.getByRole('navigation', { name: 'Source control' })).getAllByRole('link');
+    expect(tabs.map((link) => [link.getAttribute('href'), link.getAttribute('aria-current')])).toEqual([['/source-control#work', 'page'], ['/source-control#repositories', null], ['/source-control#controls', null]]);
+    expect(tabs[0]!.textContent).toBe('Work1 waiting for a person');
+    expect(screen.queryByRole('heading', { name: 'Repositories' })).toBeNull();
+
+    fireEvent.click(tabs[1]!);
     const repositories = within(await section('Repositories'));
     expect(repositories.getByRole('link', { name: 'acme/shop' }).getAttribute('href')).toBe('https://github.com/acme/shop');
     expect(repositories.getByText('Primary')).toBeTruthy();
     expect(repositories.getByText(/used by 1 campaign$/)).toBeTruthy();
     expect(repositories.queryByRole('button', { name: 'Make primary' })).toBeNull();
-
     expect(await within(await section('GitHub')).findByText(/^It works\./)).toBeTruthy();
-    expect(within(await section('Pinned commits')).getByRole('link', { name: OLD.slice(0, 7) }).getAttribute('href')).toBe(`https://github.com/acme/shop/commit/${OLD}`);
-
-    const work = within(await section('Work in GitHub'));
-    expect(work.getByText('Build checkout')).toBeTruthy();
-    expect(work.getByRole('link', { name: 'pull request #42' }).getAttribute('href')).toBe('https://github.com/acme/shop/pull/42');
-    expect(work.getByText('src/Cart.cs')).toBeTruthy();
-
+    expect(within(await section('Where campaigns started')).getByRole('link', { name: OLD.slice(0, 7) }).getAttribute('href')).toBe(`https://github.com/acme/shop/commit/${OLD}`);
     // A reference is a link only when it is a web address, and one to a database is not about source control.
     const record = within(await section('On record elsewhere'));
     expect(record.getByText('acme/shop docs').closest('a')).toBeNull();
     expect(record.queryByText('orders-db')).toBeNull();
     expect(record.getByText('github, acme/shop')).toBeTruthy();
     expect(record.getByText(/so it is not shown/)).toBeTruthy();
+    expect(screen.queryByRole('listitem', { name: 'Build checkout' })).toBeNull();
 
-    const parts = within(screen.getByRole('navigation', { name: 'On this page' })).getAllByRole('link');
-    expect(parts.map((link) => link.getAttribute('href'))).toEqual(['repositories', 'pins', 'work', 'noticed', 'integration', 'controls', 'setup'].map((id) => `/source-control#${id}`));
-    parts.forEach((link) => expect(document.getElementById(link.getAttribute('href')!.split('#')[1])).toBeTruthy());
+    // Addresses from before lead to the tab that has that part now.
+    expect(['#integration', '#noticed', '#package-w1', '#item-i1', '#github', '#pins', '#setup', '#controls', '#gone', ''].map(tabOf)).toEqual(['work', 'work', 'work', 'work', 'repositories', 'repositories', 'repositories', 'controls', null, null]);
   });
 
   it('retires, restores, makes primary and adds a repository', async () => {
     answers[`${PROJECT}/coordination/codebase-targets?includeRetired=true`] = [pointer(), pointer({ id: 'c2', baseCommitSha: NEW, isPrimary: false }), pointer({ id: 'c3', state: 'Retired', isPrimary: false, retiredAt: '2026-12-08T10:00:00Z' })];
-    open();
+    open('/source-control#repositories');
     const repositories = within(await section('Repositories'));
     await press(() => repositories.getByRole('button', { name: 'Make primary' }));
     await waitFor(() => expect(posts()).toHaveLength(1));
@@ -180,11 +191,11 @@ describe('the Source control page', () => {
 
   it('shows what an agent added, and lets a person accept or decline it', async () => {
     answers[`${PROJECT}/coordination/codebase-targets?includeRetired=true`] = [pointer({ needsLook: true, addedByAgent: 'a1' }), pointer({ id: 'c2', baseCommitSha: NEW, isPrimary: false, state: 'Proposed', addedByAgent: 'a1' })];
-    open();
+    open('/source-control#repositories');
     const repositories = within(await section('Repositories'));
     const waiting = within(repositories.getByRole('list', { name: 'Waiting for you' }));
     expect(waiting.getByText(/No campaign can start from it until/)).toBeTruthy();
-    expect(within(screen.getByRole('navigation', { name: 'On this page' })).getByRole('link', { name: /^Repositories/ }).textContent).toContain('1 waiting for a person');
+    expect(within(screen.getByRole('navigation', { name: 'Source control' })).getByRole('link', { name: /^Repositories/ }).textContent).toContain('1 waiting for a person');
     await press(() => waiting.getByRole('button', { name: 'Accept' }));
     await waitFor(() => expect(posts()).toHaveLength(1));
     await press(() => repositories.getByRole('button', { name: 'Decline' }));
@@ -203,7 +214,7 @@ describe('the Source control page', () => {
       puts.push([path, JSON.parse(String(init.body))]);
       return puts.length === 1 ? Promise.reject(new ApiError(409, '', path, JSON.stringify({ error: 'Somebody else changed the rules in the meantime.' }))) : Promise.resolve(after);
     });
-    open();
+    open('/source-control#controls');
     const controls = within(await section('Agent controls'));
     const mode = await controls.findByLabelText('Agents add repositories') as HTMLSelectElement;
     expect(controls.queryByRole('button', { name: 'Save' })).toBeNull();
@@ -231,47 +242,53 @@ describe('the Source control page', () => {
     answers[`${PROJECT}/coordination/change-sets`] = [changeSet({ origin: 'Agent', onGitHub: 'NotSeen' }), changeSet({ id: 's2', origin: 'GitHub', commitSha: OLD, providerRef: 'github:branch/devweave/W-1-1f3a9c2e', pullRequestUrl: null })];
     answers[`${PROJECT}/source-control/policy`] = rules({ controls: [{ control: 'LeaseScope', name: 'Stay inside the scope of the lease', says: 'Watch notes it.', mode: 'Watch', modes: ['Off', 'Watch'], needs: null }] });
     open();
-    const noticed = within(await section('What DevWeave noticed'));
+    const work = within(await card('Build checkout'));
+    const noticed = within(work.getByRole('list', { name: 'What DevWeave noticed' }));
     expect(noticed.getByText('Breaks a rule')).toBeTruthy();
     expect(noticed.getByText(/outside the scope of the lease \(src\/Shop\)/)).toBeTruthy();
     expect(noticed.getByRole('link', { name: NEW.slice(0, 7) }).getAttribute('href')).toBe(finding.commitUrl);
-    expect(noticed.getByRole('link', { name: 'checkout' }).getAttribute('href')).toBe('/source-control#package-w1');
-    const work = within(await section('Work in GitHub'));
+    expect(work.getByText('Pushed').textContent).toBe('Pushed: needs a look');
     expect(work.getByText('Not seen on the lease’s branch')).toBeTruthy();
     expect(work.getByText('From GitHub')).toBeTruthy();
+    cleanup();
     // The webhook was set up when DevWeave still asked to leave pushes out.
+    open('/source-control#controls');
     expect(await within(await section('Agent controls')).findByText(/GitHub has not told about any push yet/)).toBeTruthy();
     cleanup();
 
     answers[`${PROJECT}/source-control/findings`] = [];
     answers[`${PROJECT}/source-control/policy`] = rules();
     open();
-    expect(await within(await section('What DevWeave noticed')).findByText(/No rule about pushes is on/)).toBeTruthy();
+    expect(await screen.findByText(/does not compare pushes with your rules yet/)).toBeTruthy();
     expect(screen.queryByText(/GitHub has not told about any push yet/)).toBeNull();
   });
 
-  it('records a step with a note, and asks before a decision that cannot be undone', async () => {
+  it('accepts or rejects with one button, and asks first', async () => {
     open();
-    const integration = within(await section('Integration'));
-    const record = () => integration.getByRole('button', { name: /^(Record|Accept…|Reject…)$/ }) as HTMLButtonElement;
-    expect((integration.getByLabelText('Next step') as HTMLSelectElement).value).toBe('Reviewed');
-    expect(record().disabled).toBe(true);
-    fireEvent.change(integration.getByLabelText('Note'), { target: { value: 'Read it.' } });
-    await press(record);
-    await waitFor(() => expect(posts()).toEqual([[`${PROJECT}/coordination/integration-queue/q1/stage`, { stage: 'Reviewed', note: 'Read it.' }]]));
+    const asked = () => within(screen.getByRole('region', { name: 'Asked to integrate' }));
+    await screen.findByRole('region', { name: 'Asked to integrate' });
+    expect(asked().getByText('An agent asks to integrate this')).toBeTruthy();
+    await press(() => asked().getByRole('button', { name: 'Accept…' }));
+    const sure = within(screen.getByRole('dialog', { name: 'Accept this integration?' }));
+    expect(posts()).toHaveLength(0);
+    fireEvent.click(sure.getByRole('button', { name: 'Cancel' }));
+    expect(posts()).toHaveLength(0);
+    await press(() => asked().getByRole('button', { name: 'Accept…' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(posts()).toEqual([[`${PROJECT}/coordination/integration-queue/q1/decide`, { expectedFence: 0 }]]));
 
-    fireEvent.change(integration.getByLabelText('Next step'), { target: { value: 'Accept' } });
-    await press(record);
-    const asked = within(screen.getByRole('dialog', { name: 'Accept this integration?' }));
-    expect(posts()).toHaveLength(1);
-    fireEvent.click(asked.getByRole('button', { name: 'Cancel' }));
-    expect(posts()).toHaveLength(1);
-
-    fireEvent.change(integration.getByLabelText('Next step'), { target: { value: 'Reject' } });
-    fireEvent.change(integration.getByLabelText('Why'), { target: { value: 'The total is wrong.' } });
-    await press(record);
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Reject this integration?' })).getByRole('button', { name: 'Reject' }));
+    await press(() => asked().getByRole('button', { name: 'Reject…' }));
+    const why = within(screen.getByRole('dialog', { name: 'Reject this integration?' }));
+    expect((why.getByRole('button', { name: 'Reject' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(why.getByLabelText('Why'), { target: { value: ' The total is wrong. ' } });
+    fireEvent.click(why.getByRole('button', { name: 'Reject' }));
     await waitFor(() => expect(posts()[1]).toEqual([`${PROJECT}/coordination/integration-queue/q1/reject`, { reason: 'The total is wrong.' }]));
+
+    // Steps before the decision can be written down, and need not be.
+    expect((asked().getByLabelText('Step') as HTMLSelectElement).value).toBe('Reviewed');
+    fireEvent.change(asked().getByLabelText('Note'), { target: { value: 'Read it.' } });
+    await press(() => asked().getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(posts()[2]).toEqual([`${PROJECT}/coordination/integration-queue/q1/stage`, { stage: 'Reviewed', note: 'Read it.' }]));
   });
 
   it('says why something was refused beside what was clicked, and keeps what was typed', async () => {
@@ -279,12 +296,13 @@ describe('the Source control page', () => {
     apiFetch.mockImplementation((path: string, init?: RequestInit) => (init?.method === 'POST' ? Promise.reject(path.endsWith('/retire') ? new ApiError(404, '', path) : new ApiError(400, '', path, JSON.stringify({ error: 'The content policy does not allow this note.' })))
       : usual(path, init)));
     open();
-    const integration = within(await section('Integration'));
+    const integration = within(await screen.findByRole('region', { name: 'Asked to integrate' }));
     fireEvent.change(integration.getByLabelText('Note'), { target: { value: 'Read it.' } });
     fireEvent.click(integration.getByRole('button', { name: 'Record' }));
     expect((await integration.findByRole('alert')).textContent).toBe('The content policy does not allow this note.');
     expect((integration.getByLabelText('Note') as HTMLInputElement).value).toBe('Read it.');
 
+    fireEvent.click(screen.getByRole('link', { name: 'Repositories' }));
     const repositories = within(await section('Repositories'));
     fireEvent.click(repositories.getByRole('button', { name: 'Retire' }));
     expect((await repositories.findByRole('alert')).textContent).toBe('This was not found, or you may not do this here.');
@@ -295,25 +313,63 @@ describe('the Source control page', () => {
     expect((await gitHub.findByRole('alert')).textContent).toBe('The content policy does not allow this note.');
   });
 
-  it('folds what is decided, and offers nothing to do with it', async () => {
-    const decided: IntegrationQueueItem = { id: 'q2', status: 'Rejected', outcome: 'Rejected: The total is wrong.', createdAt: '2026-12-09T11:00:00Z', decidedAt: '2026-12-09T12:00:00Z', changeSet: null };
-    answers[`${PROJECT}/coordination/integration-queue`] = [decided];
+  it('puts what waits for a person first, then what goes on, and folds what is merged', async () => {
+    const packages = ['ready', 'early', 'busy', 'done'].map((id) => workPackage({ id, key: id, objective: `Build ${id}` }));
+    const sets = packages.map((entry, index) => changeSet({ id: `s-${entry.id}`, workPackageId: entry.id, recordedAt: `2026-12-0${index + 1}T10:00:00Z`, changedPaths: [] }));
+    const asked = (id: string, status: string, state: string): IntegrationQueueItem => ({ id: `q-${id}`, status, createdAt: '2026-12-09T11:00:00Z', changeSet: sets.find((set) => set.workPackageId === id), onGitHub: { number: 7, url: 'https://github.com/acme/shop/pull/7', state, changedAt: '2026-12-09T12:00:00Z' } });
+    answers[`${PROJECT}/coordination/campaigns/k1/packages`] = packages;
+    answers[`${PROJECT}/coordination/change-sets`] = sets;
+    answers[`${PROJECT}/coordination/integration-queue`] = [asked('ready', 'Accepted', 'Open'), asked('early', 'Queued', 'Merged'), asked('done', 'Accepted', 'Merged')];
+    answers[`${PROJECT}/source-control/merge-readiness`] = [merge('ready', [['Accepted', true, 'Accepted.']]), merge('busy', [['Accepted', false, 'No person accepted it.'], ['OnPlan', true, 'On the plan.']])];
+    open('/source-control#package-done');
+    const names = async (group: string) => within(await screen.findByRole('list', { name: group })).getAllByRole('listitem').flatMap((item) => item.getAttribute('aria-label') ?? []);
+    expect(await names('Needs you')).toEqual(['Build early', 'Build ready']);
+    expect(await names('Under way')).toEqual(['Build busy']);
+    // A link to merged work opens the list it is in.
+    expect(screen.getByText('Merged (1)').closest('details')!.open).toBe(true);
+    expect(within(await card('Build ready')).getByText('Everything is there. Merge pull request #7 on GitHub.')).toBeTruthy();
+    expect(within(await card('Build early')).getByText('It was merged on GitHub before anybody accepted it here.')).toBeTruthy();
+    const busy = within(await card('Build busy'));
+    // What the steps show already is not said again.
+    expect(busy.getByText(/is not ready to merge yet/)).toBeTruthy();
+    expect([busy.queryByText('No person accepted it.'), busy.queryByText('On the plan.')]).toEqual([null, null]);
+    expect(within(await card('Build done')).getByText(/^Merged on GitHub, /)).toBeTruthy();
+  });
+
+  it('keeps apart what was pushed, reported, accepted and merged', () => {
+    const row = workRows([workPackage()], [changeSet()], [])[0]!;
+    const ask = (status: string, over = {}): IntegrationQueueItem => ({ id: status, status, createdAt: '2026-12-09T11:00:00Z', changeSet: changeSet(), ...over });
+    const steps = (flow: ReturnType<typeof workFlow>) => Object.values(flow.steps).join(' ') + ` | ${flow.group}`;
+    expect(steps(workFlow(row, [], [], []))).toBe('done open open open | going');
+    expect(steps(workFlow(row, [ask('Accepted')], [], []))).toBe('done open done open | going');
+    expect(steps(workFlow(row, [ask('Rejected')], [], []))).toBe('done open problem open | going');
+    // A newer commit has to be accepted again, also when an earlier one was.
+    expect(workFlow(row, [ask('Accepted')], [merge('w1', [['Accepted', false, 'An earlier commit.']])], []).steps.accepted).toBe('open');
+    expect(workFlow(row, [], [merge('w1', [['OnPlan', false, 'The work cannot go on.']])], []).says).toBe('The work cannot go on.');
+    expect(steps(workFlow({ ...row, report: { kind: 'Blocked', outcome: 'x', blockedReason: 'No access.' } as never }, [], [], []))).toBe('done problem open open | you');
+    expect(steps(workFlow({ ...row, pullRequests: [pull({ state: 'Merged' })] }, [], [], []))).toBe('done open open done | merged');
+    // It goes on after a merge: there is an open pull request again.
+    expect(workFlow({ ...row, pullRequests: [pull({ state: 'Merged' }), pull({ number: 8 })] }, [], [], []).group).toBe('going');
+    expect(workRows([workPackage({ id: 'quiet' })], [], [], new Set(['quiet'])).map((entry) => entry.id)).toEqual(['quiet']);
+  });
+
+  it('loses nothing that belongs to no work', async () => {
+    answers[`${PROJECT}/coordination/integration-queue`] = [{ id: 'q2', status: 'Rejected', outcome: 'Rejected: The total is wrong.', createdAt: '2026-12-09T11:00:00Z', decidedAt: '2026-12-09T12:00:00Z', changeSet: null }];
     open();
-    const integration = within(await section('Integration'));
-    expect(integration.getByText('Nothing is waiting for you.')).toBeTruthy();
-    expect(integration.getByText('1 decided')).toBeTruthy();
-    expect(integration.queryByLabelText('Next step')).toBeNull();
+    const rest = within(await section('Not part of any work above'));
+    expect(rest.getByText('Rejected: The total is wrong.')).toBeTruthy();
+    expect(rest.queryByRole('button', { name: 'Accept…' })).toBeNull();
+    expect(screen.getByText('Nothing is waiting for you.')).toBeTruthy();
   });
 
   it('tells a list that could not be read from an empty one', async () => {
     for (const path of ['codebase-targets?includeRetired=true', 'campaigns', 'change-sets', 'integration-queue']) delete answers[`${PROJECT}/coordination/${path}`];
     open();
-    await section('Repositories');
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not be read: the reported commits, the requests to integrate.');
+    fireEvent.click(screen.getByRole('link', { name: 'Repositories' }));
     expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
       'The repositories could not be read. Reload the page to try again.', 'The campaigns could not be read. Reload the page to try again.',
-      'The reported commits could not be read. Reload the page to try again.', 'The requests could not be read. Reload the page to try again.',
     ]);
-    expect(screen.queryByText(/No agent has asked/)).toBeNull();
   });
 
   it('leads a new project through the set up', async () => {
@@ -331,14 +387,15 @@ describe('the Source control page', () => {
     answers[`${PROJECT}/repositories`] = [{ id: 'g1', repository: 'acme/shop', path: '/x', connectedAt: '2026-12-07T10:00:00Z', lastHeardAt: '2026-12-10T10:00:00Z' }];
     workspace.current = { ...workspace.current, workItems: [workItem({ pullRequests: [pull()] })] };
     open();
-    const done = within(await section('Set up'));
-    await waitFor(() => expect(done.getAllByText(', done')).toHaveLength(4));
+    expect(await screen.findByRole('listitem', { name: 'Place an order' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Repositories' }));
+    expect(await screen.findByText('Set up is done.')).toBeTruthy();
   });
 
   it('shows a pull request with its failed tests, and by its number when DevWeave may not keep the title', async () => {
     workspace.current = { ...workspace.current, workItems: [workItem({ pullRequests: [pull({ tests: 'Failed', failed: [{ name: 'build', url: 'https://github.com/acme/shop/runs/1' }] })] })] };
     open();
-    const work = within(await section('Work in GitHub'));
+    const work = within(await card('Place an order'));
     expect(work.getByRole('link', { name: '#7' }).getAttribute('href')).toBe('https://github.com/acme/shop/pull/7');
     expect(work.getByRole('link', { name: 'build' }).getAttribute('href')).toBe('https://github.com/acme/shop/runs/1');
   });
@@ -348,7 +405,7 @@ describe('the Source control page', () => {
     Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this.id); };
     try {
       open('/source-control#integration');
-      await section('Integration');
+      await screen.findByRole('heading', { name: /^Needs you/ });
       await waitFor(() => expect(scrolled).toContain('integration'));
       cleanup();
 

@@ -68,10 +68,24 @@ public sealed record ChangeSetResponse(Guid Id, Guid WorkPackageId, string? Pack
 
 /// <summary>
 /// A change set somebody asked to integrate. Status is Queued, Processing, Reviewed, Tested, Merged, Verified, Accepted, Rejected
-/// or Failed. Outcome is the note of the last step.
+/// or Failed. Outcome is the note of the last step. OnGitHub is what GitHub says about the pull request with this commit, which is
+/// another fact than what people recorded. Null when GitHub told about none.
 /// </summary>
 public sealed record IntegrationQueueItemResponse(Guid Id, string Status, string? Outcome, DateTimeOffset CreatedAt, DateTimeOffset? DecidedAt,
-    ChangeSetResponse? ChangeSet);
+    ChangeSetResponse? ChangeSet, IntegrationOnGitHubResponse? OnGitHub = null);
+
+/// <summary>State is Open, Draft, Merged or Closed. ChangedAt is when the pull request last changed, by GitHub's clock.</summary>
+public sealed record IntegrationOnGitHubResponse(int Number, string Url, string State, DateTimeOffset ChangedAt);
+
+/// <summary>
+/// An open pull request from the branch of a lease, and what DevWeave asks for before it is merged. Ready means that everything is
+/// there. GitHub does not wait for it.
+/// </summary>
+public sealed record MergeReadinessResponse(string Repository, int Number, string Url, string Branch, string HeadSha, Guid WorkPackageId, string Objective,
+    bool Draft, bool Ready, IReadOnlyList<MergeAskResponse> Asks);
+
+/// <summary>Ask is OnPlan, Reported, Accepted or KeepsToRules. The last one is there only when a rule about pushes is on.</summary>
+public sealed record MergeAskResponse(string Ask, bool Met, string Says);
 
 /// <summary>
 /// An entry of the workspace's integration registry. CredentialReference is there only when DevWeave wrote it. Anything else in

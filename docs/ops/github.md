@@ -40,7 +40,7 @@ Either way GitHub gets 200, and DevWeave's answer says what did not pass and why
 
 ## Rules for agents
 
-Under **Source control > Agent controls** an Owner or Admin says how far each control goes: **Off**, **Watch** (DevWeave shows it and never blocks) or **Enforce**. Every project starts with everything off. A change needs a reason, makes a new version and is in the audit log; earlier versions stay readable. Agents read the rules with the tool `get_source_control_rules`.
+Under **Source control > Rules for agents** an Owner or Admin says how far each control goes: **Off**, **Watch** (DevWeave shows it and never blocks) or **Enforce**. Every project starts with everything off. A change needs a reason, makes a new version and is in the audit log; earlier versions stay readable. Agents read the rules with the tool `get_source_control_rules`.
 
 | Control | Today |
 | --- | --- |
@@ -53,9 +53,26 @@ Under **Source control > Agent controls** an Owner or Admin says how far each co
 
 The rules about pushes need **Pushes** ticked in the webhook. A webhook that was set up before 2026-12-11 does not have it: open it at GitHub and tick it. Studio says so when a rule is on and GitHub has not told about a push. While no rule about pushes is on, DevWeave keeps nothing of them, except when the last one came.
 
-What breaks a rule is listed on Source control under **What DevWeave noticed**, and agents read it in `findings` of `get_work_status`. Nothing is blocked. The API is `GET /tenants/{tenantId}/projects/{projectId}/source-control/findings`.
+What breaks a rule is shown with the work it is about, under **Source control > Work**, and agents read it in `findings` of `get_work_status`. Nothing is blocked. The API is `GET /tenants/{tenantId}/projects/{projectId}/source-control/findings`.
 
 The API of the rules is `GET` and `PUT /tenants/{tenantId}/projects/{projectId}/source-control/policy`.
+
+## Ready to merge?
+
+Under **Source control > Work**, DevWeave says for each open pull request from the branch of a lease whether everything it asks for is there:
+
+| Asked | There when |
+| --- | --- |
+| The plan | The work is part of the current plan and nothing stopped it |
+| The report | Its agent reported that it works |
+| A person | Somebody accepted the newest commit |
+| The rules | Nothing was noted about its pushes, when a rule about lease or scope is on. When DevWeave could not tell, this is not there either |
+
+A push that broke a rule counts until a person accepts a newer commit, because DevWeave does not see whether the push was put right. Pull requests from other branches are people's own and are not listed.
+
+GitHub does not wait for this answer. With the [GitHub App](github-app.md) of phase 3 the same answer becomes a check on the pull request. The API is `GET /tenants/{tenantId}/projects/{projectId}/source-control/merge-readiness`.
+
+So the order is: review and test it, accept it in DevWeave, merge it on GitHub. A connected repository tells DevWeave about the merge, and it is shown beside what people recorded, also when the two do not agree.
 
 ## How a pull request finds its work
 

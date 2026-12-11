@@ -21,6 +21,9 @@ public interface ISourceControlRepository
     /// <summary>The pull requests that name work, newest first.</summary>
     Task<IReadOnlyList<PullRequest>> ListWithWorkAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct = default);
 
+    /// <summary>All pull requests, also those that name no work, the one that changed last first.</summary>
+    Task<IReadOnlyList<PullRequest>> ListPullRequestsAsync(TenantId tenantId, ProjectId projectId, int limit, CancellationToken ct = default);
+
     Task<CommitCheck?> GetCheckAsync(RepositoryConnection connection, string sha, string suite, string name, CancellationToken ct = default);
     void Add(CommitCheck check);
     /// <summary>The tests of these commits, without those that did not have to run.</summary>

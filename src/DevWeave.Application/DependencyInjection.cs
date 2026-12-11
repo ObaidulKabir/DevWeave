@@ -72,6 +72,7 @@ public static class DependencyInjection
         services.AddScoped<SourceControl.SourceControlRules>();
         services.AddScoped<SourceControl.WatchPushes>();
         services.AddScoped<SourceControl.SourceControlReader>();
+        services.AddScoped<SourceControl.MergeReadiness>();
         services.AddScoped<DevWeave.Application.Assistant.AssistantService>();
         services.AddScoped<DevWeave.Application.Knowledge.KnowledgeNeighbourhood>();
         services.AddScoped<DevWeave.Application.Knowledge.KnowledgeQuestionService>();

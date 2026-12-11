@@ -118,6 +118,7 @@ Rule: no M/MVP row may be marked pass without a named test or approved waiver wi
 | EXP-004 | JSON-LD export deferred (FUT) | Product | 2027-06-01 |
 | TEN-007 live host | On 2026-11-26 `https://dev-weave.prospectbdsoftware.com` returned `pilotEnabled: true`, `oidcAuthority: null`, and HTTP 400 from `POST /auth/pilot/bootstrap`. The pilot route is still mapped. In-tree OIDC behavior stays. This waiver closes the MVP checklist item and is not a passed identity-provider smoke | Product | 2026-12-11 |
 | Source-control webhook secrets | Each GitHub webhook secret is stored AES-GCM-encrypted in Postgres (`repository_connections.ProtectedSecret`) with a key derived from `Auth:SigningKey`, instead of a vault credential reference. Its integration registry entry points at the connection (`repository-connection:{id}`), not at a vault. See `docs/ops/github.md` | Product | 2027-03-10 |
+| Private key of the DevWeave GitHub App | The key will be a file on the server that only the API can read, instead of a vault credential. The file is named in the server's settings, so it can move to a secret manager without a change in DevWeave. It is never in the repository, the database, a log or an answer of the API. Not in use yet: phase 3 of ADR-003 is being built. See `docs/ops/github-app.md` | Product | 2027-03-10 |
 
 ## Counts
 

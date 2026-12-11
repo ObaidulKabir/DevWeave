@@ -14,6 +14,7 @@ using DevWeave.Domain.Integrations;
 using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
 using DevWeave.Domain.Projects;
+using DevWeave.Domain.SourceControl;
 using DevWeave.Infrastructure.Persistence;
 using DevWeave.Mcp.Protocol;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -198,6 +199,134 @@ public sealed class SourceControlPageIntegrationTests : IClassFixture<IdentityTe
             Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"{seed.Coordination}/{list}")).StatusCode);
             Assert.Equal("[]", await stranger.GetStringAsync($"{elsewhere.Coordination}/{list}"));
         }
+    }
+
+    [Fact]
+    public async Task Rule08_A_pull_request_is_ready_only_when_everything_was_seen()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.ProjectOwner);
+        using var agent = Agent(seed);
+        var pointer = new CodebaseTargetId(await RegisterAsync(owner, seed, First));
+        var (package, campaign) = Package(seed, "checkout");
+        const string branch = "devweave/checkout-1f3a9c2e";
+        TaskLease Lease(WorkPackage work, string name)
+        {
+            var lease = TaskLease.Acquire(seed.Tenant.Id, seed.Project.Id, work.Id, RuntimeId.New(), "src/Shop", 1, TimeSpan.FromMinutes(30));
+            lease.WorksOn(name);
+            return lease;
+        }
+        var connection = RepositoryConnection.Connect(seed.Tenant.Id, seed.Project.Id, "Acme/Shop", "protected", seed.ProjectOwner.Id);
+        PullRequest Pull(int number, string name, string sha, PullRequestState state = PullRequestState.Open) =>
+            PullRequest.See(connection, new(number, "", name, sha, state, DateTimeOffset.UtcNow), []);
+        var pull = Pull(7, branch, First);
+        await InDatabaseAsync(async db => { db.AddRange(campaign, package, Lease(package, branch), connection, pull, Pull(8, "feature/my-own", First), Pull(9, branch, Second, PullRequestState.Merged)); await db.SaveChangesAsync(); });
+        async Task<MergeReadinessResponse> ReadAsync() => Assert.Single((await owner.GetFromJsonAsync<MergeReadinessResponse[]>($"{seed.Route}/source-control/merge-readiness", Json))!);
+        static string Missing(MergeReadinessResponse answer) => string.Join(",", answer.Asks.Where(ask => !ask.Met).Select(ask => ask.Ask));
+
+        // People's own pull requests and merged ones are left out. Nobody reported or accepted anything yet.
+        var first = await ReadAsync();
+        Assert.Equal((7, "Build checkout", "https://github.com/Acme/Shop/pull/7", false, "Reported,Accepted"), (first.Number, first.Objective, first.Url, first.Ready, Missing(first)));
+
+        async Task<IntegrationQueueItem> AcceptAsync(string sha)
+        {
+            var changeSet = ChangeSet.Record(seed.Tenant.Id, seed.Project.Id, package.Id, pointer, "github:pr/7", sha, []);
+            var item = IntegrationQueueItem.Enqueue(seed.Tenant.Id, seed.Project.Id, changeSet.Id, Guid.NewGuid().ToString());
+            item.Decide(true, "Accepted", 0);
+            await InDatabaseAsync(async db => { db.AddRange(changeSet, item); await db.SaveChangesAsync(); });
+            return item;
+        }
+        await AcceptAsync(Second);
+        await InDatabaseAsync(async db =>
+        {
+            db.Add(WorkPackageWorkthrough.Record(seed.Tenant.Id, seed.Project.Id, package.Id, seed.ProjectOwner.Id, WorkthroughKind.Succeeded, "Done", "It works"));
+            await db.SaveChangesAsync();
+        });
+        var earlier = await ReadAsync();
+        Assert.Equal("Accepted", Missing(earlier));
+        Assert.Contains("accepted an earlier commit", earlier.Asks.Single(ask => ask.Ask == "Accepted").Says);
+
+        // A rule about pushes counts once it is on. What was noted before a person accepted the newest commit was looked at.
+        SourceControlFinding Note(string sha, FindingOutcome outcome, int minutesAgo) => SourceControlFinding.Note(connection, AgentControl.LeaseScope, ControlMode.Watch, outcome,
+            branch, sha, package.Id, null, null, $"Noted about {sha[..1]}.", DateTimeOffset.UtcNow.AddMinutes(-minutesAgo));
+        await InDatabaseAsync(async db => { db.Add(Note(Second, FindingOutcome.Flagged, 10)); await db.SaveChangesAsync(); });
+        Assert.DoesNotContain(earlier.Asks, ask => ask.Ask == "KeepsToRules");
+        await InDatabaseAsync(async db =>
+        {
+            db.Add(SourceControlPolicy.Next(seed.Tenant.Id, seed.Project.Id, null, new Dictionary<AgentControl, ControlMode> { [AgentControl.LeaseScope] = ControlMode.Watch }, seed.ProjectOwner.Id, "Try it"));
+            await db.SaveChangesAsync();
+        });
+        Assert.Equal("Accepted,KeepsToRules", Missing(await ReadAsync()));
+        await AcceptAsync(First[..8]);
+        var ready = await ReadAsync();
+        Assert.Equal((true, false, 4), (ready.Ready, ready.Draft, ready.Asks.Count));
+
+        // DevWeave never says yes to what it cannot tell, and never to work that was stopped.
+        await InDatabaseAsync(async db => { db.Add(Note(First, FindingOutcome.Unknown, 5)); await db.SaveChangesAsync(); });
+        Assert.Equal("KeepsToRules", Missing(await ReadAsync()));
+        await InDatabaseAsync(async db =>
+        {
+            (await db.ExecutionCampaigns.SingleAsync(row => row.Id == campaign.Id)).Suspend();
+            await db.SaveChangesAsync();
+        });
+        Assert.Equal("OnPlan,KeepsToRules", Missing(await ReadAsync()));
+
+        var elsewhere = await SeedAsync();
+        using var stranger = Person(elsewhere, elsewhere.WorkspaceOwner);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"{seed.Route}/source-control/merge-readiness")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await agent.GetAsync($"{seed.Route}/source-control/merge-readiness")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Rule08_What_GitHub_says_about_a_merge_is_shown_beside_what_people_recorded()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.ProjectOwner);
+        var pointer = new CodebaseTargetId(await RegisterAsync(owner, seed, First));
+        var (package, campaign) = Package(seed, "checkout");
+        var connection = RepositoryConnection.Connect(seed.Tenant.Id, seed.Project.Id, "Acme/Shop", "protected", seed.ProjectOwner.Id);
+        var other = RepositoryConnection.Connect(seed.Tenant.Id, seed.Project.Id, "acme/admin", "protected", seed.ProjectOwner.Id);
+        var changeSet = ChangeSet.Record(seed.Tenant.Id, seed.Project.Id, package.Id, pointer, "github:pr/7", First[..7], []);
+        var unknown = ChangeSet.Record(seed.Tenant.Id, seed.Project.Id, package.Id, pointer, "github:pr/8", Second, []);
+        PullRequest Pull(RepositoryConnection of, int number, PullRequestState state, string sha = First) => PullRequest.See(of, new(number, "", $"b{number}", sha, state, DateTimeOffset.UtcNow), []);
+        await InDatabaseAsync(async db =>
+        {
+            db.AddRange(campaign, package, connection, other, changeSet, unknown, Pull(connection, 6, PullRequestState.Closed), Pull(connection, 7, PullRequestState.Merged), Pull(other, 1, PullRequestState.Merged, Second),
+                IntegrationQueueItem.Enqueue(seed.Tenant.Id, seed.Project.Id, changeSet.Id, Guid.NewGuid().ToString()), IntegrationQueueItem.Enqueue(seed.Tenant.Id, seed.Project.Id, unknown.Id, Guid.NewGuid().ToString()));
+            await db.SaveChangesAsync();
+        });
+
+        var items = (await owner.GetFromJsonAsync<IntegrationQueueItemResponse[]>($"{seed.Coordination}/integration-queue", Json))!;
+        var told = items.Single(item => item.ChangeSet!.Id == changeSet.Id.Value);
+        Assert.Equal(("Queued", "Merged", 7, "https://github.com/Acme/Shop/pull/7"), (told.Status, told.OnGitHub!.State, told.OnGitHub.Number, told.OnGitHub.Url));
+        // The same commit in another repository is another story.
+        Assert.Null(items.Single(item => item.ChangeSet!.Id == unknown.Id.Value).OnGitHub);
+    }
+
+    [Fact]
+    public async Task A_push_belongs_to_the_newest_lease_of_its_branch()
+    {
+        var seed = await SeedAsync();
+        TaskLease Lease(int minutesAgo)
+        {
+            var lease = TaskLease.Acquire(seed.Tenant.Id, seed.Project.Id, WorkPackageId.New(), RuntimeId.New(), "src", minutesAgo, TimeSpan.FromMinutes(30));
+            lease.WorksOn("devweave/W-1-1f3a9c2e");
+            return lease;
+        }
+        var (old, next) = (Lease(1), Lease(2));
+        old.Revoke();
+        await InDatabaseAsync(async db =>
+        {
+            // The older one is written last, so that the order of the table does not help.
+            db.Add(next);
+            await db.SaveChangesAsync();
+            db.Add(old);
+            db.Entry(old).Property(nameof(TaskLease.CreatedAt)).CurrentValue = DateTimeOffset.UtcNow.AddHours(-1);
+            await db.SaveChangesAsync();
+        });
+        using var scope = _server.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<ITenantContext>().TenantId = seed.Tenant.Id.Value;
+        Assert.Equal(next.Id, (await scope.ServiceProvider.GetRequiredService<ICoordinationRepository>().GetLeaseByBranchAsync(seed.Tenant.Id, seed.Project.Id, "devweave/W-1-1f3a9c2e"))!.Id);
     }
 
     [Fact]

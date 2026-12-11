@@ -36,6 +36,8 @@ export function SetupSection({ pointers, connections, workItems }: {
       text: 'A pull request shows up when its branch name contains the key of the work, for example feature/W-12-checkout. Agents are told so when they take work.',
     },
   ];
+  // Once everything is there it only takes room.
+  if (steps.every((step) => step.done)) return <p className="panel rounded-2xl px-5 py-4 text-sm"><span className="font-semibold text-emerald-800">Set up is done.</span> GitHub tells DevWeave about your pull requests.</p>;
   return (
     <Panel title="Set up" subtitle="What it takes to see GitHub’s side of the work here.">
       <ol className="divide-y divide-[var(--line)]">

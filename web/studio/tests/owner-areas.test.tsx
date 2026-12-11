@@ -177,6 +177,25 @@ describe('Today', () => {
     expect(apiFetch.mock.calls.some(([path]) => String(path).endsWith('/grants'))).toBe(false);
   });
 
+  it('lists the standards nobody decided yet, the costly ones first, and nothing when all are decided', async () => {
+    const topic = (id: string, title: string, dependedOnBy: number, suggested?: string) => ({ topic: { id, title, domain: 'data' }, default: suggested ?? null, dependedOnBy });
+    answers[`${P}/spec/open-topics`] = [topic('db.engine', 'Database engine', 3, 'postgresql'), topic('db.access', 'Data access', 1), topic('a', 'A', 0), topic('b', 'B', 0), topic('c', 'C', 0)];
+    const { unmount } = open();
+    const card = within(await screen.findByRole('region', { name: 'Standards still to decide (5)' }));
+    expect(card.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+      'Database enginedata3 other standards depend on it.The catalog recommends “postgresql”.',
+      'Data accessdataOne other standard depends on it.',
+      'Adata',
+      'Bdata',
+    ]);
+    expect(card.getByText('and 1 more')).toBeTruthy();
+    unmount();
+    answers[`${P}/spec/open-topics`] = [];
+    open();
+    await screen.findByRole('heading', { name: /Needs you/ });
+    expect(screen.queryByText(/Standards still to decide/)).toBeNull();
+  });
+
   it('does not say that nothing waits when it could not read everything', async () => {
     const answer = apiFetch.getMockImplementation()!;
     apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {

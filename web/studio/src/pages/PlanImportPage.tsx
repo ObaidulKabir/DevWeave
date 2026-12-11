@@ -478,7 +478,7 @@ export function PlanImportPage() {
                     ) : null}
                     <Link className="btn btn-ghost" to="/knowledge">View knowledge</Link>
                     {createdCounts.relations > 0 ? (
-                      <Link className="btn btn-ghost" to="/relations">View relations</Link>
+                      <Link className="btn btn-ghost" to="/knowledge#relations">View relations</Link>
                     ) : null}
                   </div>
                   {detail.resultMapping ? (

@@ -274,7 +274,7 @@ export function AwaitingReviewPanel() {
       count: proposedRelations,
       label: (n) => `${plural(n, 'relation', 'relations')} proposed by agents`,
       hint: 'A proposed relation is not part of the design until you accept it.',
-      to: '/relations',
+      to: '/knowledge#relations',
       action: 'Review relations',
     },
     {

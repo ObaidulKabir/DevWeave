@@ -19,7 +19,6 @@ import { PlanImportPage } from './pages/PlanImportPage';
 import { PlanOutlinePage } from './pages/PlanOutlinePage';
 import { PlanVersionsPage } from './pages/PlanVersionsPage';
 import { RegisterPage } from './pages/RegisterPage';
-import { RelationsPage } from './pages/RelationsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SourceControlPage } from './pages/SourceControlPage';
@@ -57,7 +56,7 @@ export default function App() {
               <Route path="documents" element={<DocumentsPage />} />
               <Route path="specifications" element={<SpecificationsPage />} />
               <Route path="catalog" element={<CatalogPage />} />
-              <Route path="relations" element={<RelationsPage />} />
+              <Route path="relations" element={<Navigate to="/knowledge#relations" replace />} />
               <Route path="work" element={<WorkPage />} />
               <Route path="activity" element={<ActivityPage />} />
               <Route path="evidence" element={<EvidencePage />} />

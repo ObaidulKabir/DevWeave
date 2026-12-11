@@ -238,7 +238,7 @@ const planningSteps = [
     question: 'How do those facts connect?',
     description: 'Trace directed, registered links between knowledge items to reveal dependencies and the impact of a change.',
     example: 'Example: K-04 supports K-03 (semantic); outline parent/child is separate.',
-    to: '/relations',
+    to: '/knowledge#relations',
     action: 'Explore relations',
   },
   {

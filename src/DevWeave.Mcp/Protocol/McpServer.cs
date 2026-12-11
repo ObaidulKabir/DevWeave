@@ -41,6 +41,14 @@ public sealed class McpServer
         "As soon as you are stuck, report Blocked with the one thing you need and from whom: people see it at once, and silence helps nobody. " +
         "Plain words for a person, no source and no secrets.";
 
+    /// <summary>How to use the specification catalog, in the same words wherever an agent reads about it.</summary>
+    public const string CatalogFirst =
+        "Use the built-in catalog first: read get_spec_catalog and next_open_topics. When a profile of a pack fits, " +
+        "propose_spec_profile with it instead of deciding topic by topic. Otherwise propose one decision per open topic, " +
+        "only from list_spec_options, and take the recommended option unless the rationale says why it does not fit. " +
+        "Extend the catalog with propose_spec_overlay only when no topic or option fits, and say which ones you looked at. " +
+        "Turning on a pack is an extension too. A person decides about each of them.";
+
     private readonly ICoordinationChannels _channels;
     private readonly IRuntimeRegistry _runtimeRegistry;
     private readonly ILeaseAuthority _leases;
@@ -259,7 +267,7 @@ public sealed class McpServer
             "Send expectedVersion from that list; a stale version is -32009. Then get_project_metrics: " +
             "work.completion_estimate is reported-complete items divided by all work items, and work.reported_completed_count is the count. " +
             "closedloop.evidence_backed_completion stays 0 until a human verifies. Reported completion is not acceptance. " +
-            "C2 specifications — propose_spec_* and wait until a human binds them; " +
+            "C2 specifications — propose_spec_* and wait until a human binds them. " + CatalogFirst + " " +
             "C4 later design — propose_plan_expansion, and propose_relations to connect or correct items that already exist; " +
             "C5 plan moved — a new plan version does not stop everything. If get_work_status says canProgress true, keep going on the same " +
             "package and lease; when planNote is set, check that what you build still fits. If it says canProgress false, read " +
@@ -712,7 +720,7 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("list_spec_topics", "List this project's specification topics (built-in packs plus approved custom ones) with legal choices and typed parameters",
             new { }, Array.Empty<string>()),
-        NamedTool("get_spec_catalog", "Read the effective specification catalog: packs, topics, profiles and any overlay problems. Honors ReadKnowledge grant",
+        NamedTool("get_spec_catalog", "Read the effective specification catalog: packs, topics, profiles and any overlay problems. Look here before proposing anything. Honors ReadKnowledge grant",
             new { }, Array.Empty<string>()),
         NamedTool("list_spec_options", "List ranked options for a topic, marking which are recommended and which are compatible with decisions that already bind. Choose from this list",
             new { topic = StringProp() }, new[] { "topic" }),
@@ -720,10 +728,10 @@ public sealed class McpServer
             new { }, Array.Empty<string>()),
         NamedTool("get_spec_pack_upgrades", "List available upgrades for built-in packs this project is held back on, with a diff and affected decisions",
             new { }, Array.Empty<string>()),
-        NamedTool("propose_spec_profile", "Propose a whole profile (or a custom list of decisions) as one bundle for a single human approval. Each decision is validated against its topic. Requires WriteKnowledge grant",
+        NamedTool("propose_spec_profile", "Propose a whole profile (or a custom list of decisions) as one bundle for a single human approval. Prefer a profile of the built-in catalog that fits. Each decision is validated against its topic. Requires WriteKnowledge grant",
             new { profile = StringProp(), level = StringProp(), decisions = new { type = "array", items = new { type = "object" } }, rationale = StringProp() },
             new[] { "level" }),
-        NamedTool("propose_spec_overlay", "Propose a catalog extension (custom topics, options, profiles, hidden or deprecated options). Needs human approval before it applies. Requires WriteKnowledge grant",
+        NamedTool("propose_spec_overlay", "Propose a catalog extension (custom topics, options, profiles, hidden or deprecated options, or turning on a pack). Only when nothing in the built-in catalog fits: say what you looked at. Needs human approval before it applies. Requires WriteKnowledge grant",
             new { overlay = new { type = "object" }, rationale = StringProp() }, new[] { "overlay" }),
         NamedTool("propose_spec_decision", "Propose a specification decision for a topic that has no binding decision. It is validated against the topic definition and needs human approval before it binds. Requires WriteKnowledge grant",
             new { topic = StringProp(), level = StringProp(), choice = StringProp(), @params = new { type = "object" }, rationale = StringProp() },

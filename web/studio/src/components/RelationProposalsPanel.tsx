@@ -1,3 +1,4 @@
+import { Deciders } from './Deciders';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
@@ -103,7 +104,7 @@ export function RelationProposalsPanel() {
       <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-700">Awaiting your decision</p>
       <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
         <h2 id="relation-proposals-title" className="font-display text-xl font-bold">Relations proposed by agents ({open.length})</h2>
-        {acceptable.length > 1 ? (
+        {acceptable.length > 1 && project?.mayManage !== false ? (
           <button type="button" className="btn btn-ghost text-xs" disabled={busy || accepting} onClick={acceptAll}>
             Accept all {acceptable.length}
           </button>
@@ -146,26 +147,28 @@ export function RelationProposalsPanel() {
                   placeholder="Why you accept or reject it"
                 />
               </label>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className="rounded-lg border border-teal-700 px-3 py-2 text-xs font-semibold text-teal-800 disabled:opacity-50"
-                  disabled={busy || accepting || stale}
-                  aria-label={`Accept: ${proposal.reads}`}
-                  onClick={() => decide(proposal, true)}
-                >
-                  Accept
-                </button>
-                <button
-                  type="button"
-                  className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold disabled:opacity-50"
-                  disabled={busy || accepting}
-                  aria-label={`Reject: ${proposal.reads}`}
-                  onClick={() => decide(proposal, false)}
-                >
-                  Reject
-                </button>
-              </div>
+              <Deciders>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="rounded-lg border border-teal-700 px-3 py-2 text-xs font-semibold text-teal-800 disabled:opacity-50"
+                    disabled={busy || accepting || stale}
+                    aria-label={`Accept: ${proposal.reads}`}
+                    onClick={() => decide(proposal, true)}
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold disabled:opacity-50"
+                    disabled={busy || accepting}
+                    aria-label={`Reject: ${proposal.reads}`}
+                    onClick={() => decide(proposal, false)}
+                  >
+                    Reject
+                  </button>
+                </div>
+              </Deciders>
             </li>
           );
         })}

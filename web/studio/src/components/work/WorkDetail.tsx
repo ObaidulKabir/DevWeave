@@ -1,3 +1,4 @@
+import { Deciders } from '../Deciders';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../../lib/api';
@@ -118,7 +119,9 @@ export function WorkDetail({
             {gitHub.tone === 'attention' ? <strong>{gitHub.explain}</strong> : gitHub.explain}
           </p>
         ) : null}
-        <NextStep item={item} status={status} act={act} finish={project?.soloApproval ? finish : null} />
+        <Deciders instead={null}>
+          <NextStep item={item} status={status} act={act} finish={project?.soloApproval ? finish : null} />
+        </Deciders>
         {status.needsSecondPerson ? (
           <p className="mt-2 text-sm">
             Do you work alone? An Owner can{' '}

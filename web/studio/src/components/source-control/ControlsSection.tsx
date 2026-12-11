@@ -24,7 +24,9 @@ export function ControlsSection({ base, connections, nameOf, onWatching }: {
   /** Says whether a rule about pushes is on. */
   onWatching: (watching: boolean) => void;
 }) {
-  const { live } = useWorkspace();
+  const { live: connected, project } = useWorkspace();
+  // Everybody may read the rules. Only an Owner or Admin changes them.
+  const live = connected && project?.mayManage !== false;
   const { act, busy, refused } = useActHere();
   const [rules, setRules] = useState<SourceControlRules | null | 'unread'>(null);
   const [chosen, setChosen] = useState<Record<string, string>>({});

@@ -46,11 +46,13 @@ export function GettingStarted() {
     };
   }, [live, tenantId, project?.id, knowledge.length, campaigns.length]);
 
-  if (!live) return null;
+  // The steps are an Owner's or Admin's. Nobody else can take them.
+  if (!live || project?.mayManage === false) return null;
 
   const hasApp = projects.length > 0;
   const planArrived = knowledge.length > 0 || pendingPlans > 0;
-  const planReviewed = knowledge.length > 0 && knowledge.every((item) => item.state !== 'Proposed');
+  // Only approved items can be locked, so a locked plan was reviewed. What agents propose later waits under "Awaiting your review".
+  const planReviewed = (lockedVersions ?? 0) > 0 || (knowledge.length > 0 && knowledge.every((item) => item.state !== 'Proposed'));
 
   const steps: Step[] = [
     {

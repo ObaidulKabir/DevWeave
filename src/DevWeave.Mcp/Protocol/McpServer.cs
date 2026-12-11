@@ -2,6 +2,7 @@ using System.Collections;
 using System.Text.Json;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
+using DevWeave.Application.Coordination;
 using DevWeave.Application.Knowledge;
 using DevWeave.Application.Lifecycle;
 using DevWeave.Application.Planning;
@@ -135,7 +136,10 @@ public sealed class McpServer
         try
         {
             if (request.Method is McpMethods.CallTool or McpMethods.SendMessage or McpMethods.ReplayMessages)
+            {
                 await RefuseIfKilledAsync(scope, runtimeId, ct);
+                await _runtimeRegistry.SeenAsync(scope, runtimeId, ct);
+            }
 
             object? result = request.Method switch
             {
@@ -168,11 +172,11 @@ public sealed class McpServer
     private async Task RefuseIfKilledAsync(AuthorizedScope scope, Guid runtimeId, CancellationToken ct)
     {
         if (runtimeId != Guid.Empty &&
-            await _coordination.IsTargetKilledAsync(scope.TenantId, KillSwitchTargetType.Runtime, runtimeId, ct))
+            await _coordination.IsTargetKilledAsync(scope.TenantId, scope.ProjectId, KillSwitchTargetType.Runtime, runtimeId, ct))
             throw new ConflictException("This runtime has been stopped by a kill switch.");
         if (await _coordination.IsTargetKilledAsync(
-                scope.TenantId, KillSwitchTargetType.AgentPrincipal, scope.ActorId.Value, ct))
-            throw new ConflictException("This agent has been stopped by a kill switch.");
+                scope.TenantId, scope.ProjectId, KillSwitchTargetType.AgentPrincipal, scope.ActorId.Value, ct))
+            throw new ConflictException(AgentStops.Stopped);
     }
 
     private static object HandleInitialize(JsonRpcRequest request)

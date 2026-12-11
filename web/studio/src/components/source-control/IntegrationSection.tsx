@@ -1,3 +1,4 @@
+import { Deciders } from '../Deciders';
 import { FormEvent, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiFetch } from '../../lib/api';
@@ -33,7 +34,9 @@ export function IntegrationSection({ queue, base, onChanged }: {
               {waiting.map((item) => (
                 <li key={item.id} className="px-5 py-4 text-sm" aria-label={nameOfItem(item)}>
                   <Summary item={item} />
-                  <Decide item={item} base={base} onChanged={onChanged} />
+                  <Deciders instead="An Owner or Admin records the next step.">
+                    <Decide item={item} base={base} onChanged={onChanged} />
+                  </Deciders>
                 </li>
               ))}
             </ul>

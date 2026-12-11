@@ -19,6 +19,7 @@ export function TenantAppsPage() {
     run,
     refreshProjects,
     refresh,
+    managesWorkspace,
   } = useWorkspace();
 
   const [form, setForm] = useState({ name: '', key: '', description: '' });
@@ -85,7 +86,8 @@ export function TenantAppsPage() {
 
       <GettingStarted />
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+      <div className={`grid gap-6 ${managesWorkspace === false ? '' : 'xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]'}`}>
+        {managesWorkspace === false ? null : (
         <div className="order-2 xl:order-1">
         <Panel title="New application" subtitle="Creates a project under your tenant.">
           <form className="space-y-3 px-5 py-4" onSubmit={onCreate}>
@@ -136,6 +138,7 @@ export function TenantAppsPage() {
           </form>
         </Panel>
         </div>
+        )}
 
         <div className="order-1 xl:order-2">
         <Panel

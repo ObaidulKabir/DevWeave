@@ -8,6 +8,8 @@ export interface Project {
   createdAt?: string;
   /** The person who checked a piece of work may approve it too. */
   soloApproval?: boolean;
+  /** Whether the reader is an Owner or Admin of it. Absent when the server did not say. */
+  mayManage?: boolean | null;
 }
 
 export interface KnowledgeItem {
@@ -508,6 +510,27 @@ export interface WhoAmI {
   principalType?: string;
 }
 
+/** One thing that happened in a project. `action` is the code it was recorded under; lib/history puts it in words. */
+export interface HistoryEntry {
+  id: string;
+  at: string;
+  actorId: string;
+  actor: string;
+  byAgent: boolean;
+  action: string;
+  subject?: string | null;
+  detail?: string | null;
+}
+
+/** An agent an Owner or Admin stopped in a project. */
+export interface AgentStop {
+  id: string;
+  agentId: string;
+  reason: string;
+  stoppedBy: string;
+  stoppedAt: string;
+}
+
 export interface CampaignCodebasePin {
   codebaseTargetId: string;
   provider: string;
@@ -557,6 +580,7 @@ export interface RebaseDecision {
   impactReportId: string;
   kind: string;
   reason: string;
+  authorizedAt?: string;
   continuationWorkPackageId?: string | null;
   requiresContextRefresh: boolean;
 }
@@ -616,6 +640,7 @@ export interface Runtime {
   runtimeClass: string;
   status: string;
   lastHeartbeatAt?: string | null;
+  createdAt?: string;
 }
 
 /** Active exclusive hold on a work-package path scope. */

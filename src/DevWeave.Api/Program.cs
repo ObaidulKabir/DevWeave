@@ -265,6 +265,7 @@ app.UseExceptionHandler();
 app.UseAuthentication();
 app.UseMiddleware<TenantContextMiddleware>();
 app.UseMiddleware<AgentKeyMiddleware>();
+app.UseMiddleware<AgentStopMiddleware>();
 app.UseMiddleware<TenantMembershipAuthorizationMiddleware>();
 app.UseAuthorization();
 

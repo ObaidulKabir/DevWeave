@@ -90,6 +90,9 @@ public sealed record LeaseView(Guid Id, Guid WorkPackageId, Guid RuntimeId, stri
 public sealed record ChangeSetDraft(Guid WorkPackageId, Guid CodebaseTargetId, string ProviderRef,
     string CommitSha, IReadOnlyList<string> ChangedPathMetadata);
 public sealed record WorkspaceDraft(Guid WorkPackageId, string BaseCommitSha);
+/// <summary>An agent that an Owner or Admin stopped in a project, and who may work again only when they say so.</summary>
+public sealed record AgentStopView(Guid Id, Guid AgentId, string Reason, Guid StoppedBy, DateTimeOffset StoppedAt);
+public sealed record AgentStopRequest(Guid AgentId, string Reason);
 public sealed record QueueDraft(Guid ChangeSetId, string IdempotencyKey);
 public sealed record ChannelDraft(string ChannelType, Guid? CampaignId, Guid? WorkPackageId);
 public sealed record CursorDraft(Guid ChannelId, long ProcessedThroughSequence);

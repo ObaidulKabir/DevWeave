@@ -113,7 +113,7 @@ describe('foundation surfaces', () => {
           { namespace: 'requirements.functional', version: '1.0' },
         ]);
       }
-      if (url.includes('plan-import') || url.includes('/revisions') || url.includes('/reviews')) {
+      if (url.includes('plan-import') || url.includes('/revisions') || url.includes('/reviews') || url.includes('/history')) {
         return Promise.resolve([]);
       }
       return Promise.resolve([
@@ -198,7 +198,7 @@ describe('foundation surfaces', () => {
 
   it('shows activity pins and recorded agent execution', async () => {
     renderPage(<ActivityPage />);
-    expect(screen.getByText(/pinned to exact revisions/i)).toBeTruthy();
+    expect(screen.getByText(/exact revisions it used and produced/i)).toBeTruthy();
     expect(screen.getByText(/Used 12345678/)).toBeTruthy();
     expect(screen.getByText(/Generated 87654321/)).toBeTruthy();
     expect(await screen.findByText(/cursor \/ grok/)).toBeTruthy();

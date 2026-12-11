@@ -160,6 +160,7 @@ public sealed class TenantMembershipAuthorizationMiddleware(RequestDelegate next
                path.EndsWith("/review", StringComparison.OrdinalIgnoreCase) ||
                path.EndsWith("/revoke", StringComparison.OrdinalIgnoreCase) ||
                path.Contains("/rebase-decisions", StringComparison.OrdinalIgnoreCase) ||
+               (HttpMethods.IsPost(method) && IsCoordinationDecision(path)) ||
                path.Contains("/semantic-conflicts", StringComparison.OrdinalIgnoreCase) ||
                path.EndsWith("/analyze", StringComparison.OrdinalIgnoreCase);
     }
@@ -247,6 +248,17 @@ public sealed class TenantMembershipAuthorizationMiddleware(RequestDelegate next
         return null;
     }
 
+    /// <summary>
+    /// Starting and stopping campaigns, stopping agents, and deciding integrations: rules 3 and 11 of
+    /// docs/control-plane-rules.md leave these to an Owner or Admin.
+    /// </summary>
+    private static bool IsCoordinationDecision(string path) =>
+        path.EndsWith("/coordination/campaigns", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith("/coordination/campaigns/suspend-drifted", StringComparison.OrdinalIgnoreCase) ||
+        (path.Contains("/coordination/campaigns/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/transition", StringComparison.OrdinalIgnoreCase)) ||
+        path.Contains("/coordination/integration-queue/", StringComparison.OrdinalIgnoreCase) ||
+        path.Contains("/coordination/stops", StringComparison.OrdinalIgnoreCase);
+
     private static bool RequiresTenantAdministrator(HttpContext context)
     {
         var path = context.Request.Path.Value ?? string.Empty;
@@ -254,8 +266,7 @@ public sealed class TenantMembershipAuthorizationMiddleware(RequestDelegate next
         var isTenantWideCollection =
             !Guid.TryParse(context.Request.RouteValues["projectId"]?.ToString(), out _) &&
             (HttpMethods.IsGet(method) &&
-             (path.EndsWith("/projects", StringComparison.OrdinalIgnoreCase) ||
-              path.EndsWith("/knowledge-items", StringComparison.OrdinalIgnoreCase) ||
+             (path.EndsWith("/knowledge-items", StringComparison.OrdinalIgnoreCase) ||
               (path.Contains("/principals/", StringComparison.OrdinalIgnoreCase) &&
                path.EndsWith("/activities", StringComparison.OrdinalIgnoreCase))));
         var isTenantMembershipRoute =

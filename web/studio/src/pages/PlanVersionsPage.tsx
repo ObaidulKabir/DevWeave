@@ -1,12 +1,14 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { Deciders } from '../components/Deciders';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
+import { StoppedWorkPanel } from '../components/StoppedWorkPanel';
 import { apiFetch } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import { campaignsStillOnOlderPlan } from '../lib/plan';
-import type { ImpactReport, PlanBaselineSummary, PlanLockPreview, PlanStatus, PlanStatusCampaign, RebaseDecision, WorkPackageStatus } from '../lib/types';
+import type { PlanBaselineSummary, PlanLockPreview, PlanStatus, PlanStatusCampaign, WorkPackageStatus } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 const DEFAULT_CRITERIA = 'PR green\nNo source in DevWeave';
@@ -62,8 +64,7 @@ function WorkPackagesPanel({ campaignId, base }: { campaignId: string; base: str
         <li key={pkg.id} className="px-4 py-3 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="min-w-0">
-              <span className="font-mono text-xs text-[var(--muted)]">{pkg.key}</span>{' '}
-              <span className="font-semibold">{pkg.objective}</span>
+              <span className="font-semibold" title={pkg.key}>{pkg.objective}</span>
             </p>
             <div className="flex shrink-0 items-center gap-2">
               {pkg.canProgress ? (
@@ -79,7 +80,7 @@ function WorkPackagesPanel({ campaignId, base }: { campaignId: string; base: str
           ) : null}
           {pkg.continuationWorkPackageId ? (
             <p className="mt-1.5 text-xs text-teal-900">
-              Continues as <span className="font-mono">{shortId(pkg.continuationWorkPackageId)}</span>. The revisions are the same. The agent takes a new lease there.
+              Continues on the current plan. What it builds is the same.
             </p>
           ) : null}
           {pkg.revisionDrift && pkg.revisionDrift.length > 0 ? (
@@ -320,28 +321,30 @@ export function PlanVersionsPage() {
                 </p>
               )}
 
-              <form onSubmit={onSubmitLock} className="space-y-3 border-t border-[var(--line)] pt-4">
-                <label className="block text-sm font-semibold" htmlFor="lock-goal">
-                  Goal for this version
-                  <input id="lock-goal" required className="field mt-1"
-                    value={effectiveGoal} onChange={(e) => { setGoalEdited(true); setGoal(e.target.value); }} />
-                  <span className="mt-1 block text-xs font-normal text-[var(--muted)]">Suggested from what changed. Change it only if you want different wording.</span>
-                </label>
-                <details className="rounded-lg border border-[var(--line)] px-3 py-2">
-                  <summary className="cursor-pointer text-sm font-semibold">
-                    Acceptance criteria
-                    <span className="ml-2 text-xs font-normal text-[var(--muted)]">the standard criteria apply; open to change them</span>
-                  </summary>
-                  <label className="mt-2 block text-sm font-semibold" htmlFor="lock-criteria">
-                    One per line
-                    <textarea id="lock-criteria" className="field mt-1 min-h-20 font-mono text-xs"
-                      value={criteria} onChange={(e) => setCriteria(e.target.value)} />
+              <Deciders instead="An Owner or Admin locks the next version.">
+                <form onSubmit={onSubmitLock} className="space-y-3 border-t border-[var(--line)] pt-4">
+                  <label className="block text-sm font-semibold" htmlFor="lock-goal">
+                    Goal for this version
+                    <input id="lock-goal" required className="field mt-1"
+                      value={effectiveGoal} onChange={(e) => { setGoalEdited(true); setGoal(e.target.value); }} />
+                    <span className="mt-1 block text-xs font-normal text-[var(--muted)]">Suggested from what changed. Change it only if you want different wording.</span>
                   </label>
-                </details>
-                <button className="btn btn-primary" disabled={!live || busy || !lockPreview.canLock}>
-                  Lock version {lockPreview.nextPlanVersion}
-                </button>
-              </form>
+                  <details className="rounded-lg border border-[var(--line)] px-3 py-2">
+                    <summary className="cursor-pointer text-sm font-semibold">
+                      Acceptance criteria
+                      <span className="ml-2 text-xs font-normal text-[var(--muted)]">the standard criteria apply; open to change them</span>
+                    </summary>
+                    <label className="mt-2 block text-sm font-semibold" htmlFor="lock-criteria">
+                      One per line
+                      <textarea id="lock-criteria" className="field mt-1 min-h-20 font-mono text-xs"
+                        value={criteria} onChange={(e) => setCriteria(e.target.value)} />
+                    </label>
+                  </details>
+                  <button className="btn btn-primary" disabled={!live || busy || !lockPreview.canLock}>
+                    Lock version {lockPreview.nextPlanVersion}
+                  </button>
+                </form>
+              </Deciders>
             </div>
           )}
         </Panel>
@@ -399,7 +402,7 @@ export function PlanVersionsPage() {
       </div>
 
       {live && tenantId && project ? (
-        <LockOutcome tenantId={tenantId} projectId={project.id} knowledge={knowledge} busy={busy} run={run} onDone={() => void Promise.all([load(), refresh()])} />
+        <StoppedWorkPanel tenantId={tenantId} projectId={project.id} knowledge={knowledge} onDone={() => void Promise.all([load(), refresh()])} />
       ) : null}
 
       <ConfirmDialog
@@ -416,140 +419,5 @@ export function PlanVersionsPage() {
         onConfirm={lockVersion}
       />
     </div>
-  );
-}
-
-const REBASE_ACTIONS: { kind: string; label: string; reason: string }[] = [
-  { kind: 'ContinueUnchanged', label: 'Continue unchanged', reason: 'The owner checked this package. Its revisions are still the ones it should implement.' },
-  { kind: 'ContinueAfterContextRefresh', label: 'Continue after context refresh', reason: 'Continue once a new context package is assembled for this work.' },
-  { kind: 'Replan', label: 'Replan', reason: 'This package needs a new plan before it runs.' },
-  { kind: 'Block', label: 'Keep stopped', reason: 'Keep this package stopped.' },
-  { kind: 'Cancel', label: 'Cancel', reason: 'Cancel this package.' },
-  { kind: 'Supersede', label: 'Supersede', reason: 'Replace this package with a successor on the current plan.' },
-];
-
-function LockOutcome({
-  tenantId,
-  projectId,
-  knowledge,
-  busy,
-  run,
-  onDone,
-}: {
-  tenantId: string;
-  projectId: string;
-  knowledge: { id: string; key: string }[];
-  busy: boolean;
-  run: <T>(action: () => Promise<T>) => Promise<T | undefined>;
-  onDone: () => void;
-}) {
-  const [report, setReport] = useState<ImpactReport | null>(null);
-  const [decisions, setDecisions] = useState<RebaseDecision[]>([]);
-  const [stopped, setStopped] = useState<WorkPackageStatus[]>([]);
-
-  const load = useCallback(async () => {
-    const base = `/tenants/${tenantId}/projects/${projectId}`;
-    try {
-      const reports = await apiFetch<ImpactReport[]>(`${base}/impact-reports`);
-      const newest = (Array.isArray(reports) ? reports : [])
-        .slice()
-        .sort((left, right) => right.analyzedAt.localeCompare(left.analyzedAt))[0] ?? null;
-      setReport(newest);
-      if (!newest) {
-        setDecisions([]);
-        setStopped([]);
-        return;
-      }
-      const [decisionList, status] = await Promise.all([
-        apiFetch<RebaseDecision[]>(`${base}/impact-reports/${newest.id}/rebase-decisions`),
-        apiFetch<PlanStatus>(`${base}/coordination/plan-status`),
-      ]);
-      setDecisions(Array.isArray(decisionList) ? decisionList : []);
-      const suspended = (status.campaigns ?? []).filter((campaign) => campaign.status === 'Suspended');
-      const packages = (await Promise.all(suspended.map((campaign) =>
-        apiFetch<WorkPackageStatus[]>(`${base}/coordination/campaigns/${campaign.id}/packages`).catch(() => [] as WorkPackageStatus[])))).flat();
-      const open = new Set(['Proposed', 'Available', 'Leased', 'Submitted']);
-      setStopped(packages.filter((pkg) => open.has(pkg.status)));
-    } catch {
-      setReport(null);
-      setDecisions([]);
-      setStopped([]);
-    }
-  }, [tenantId, projectId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const keyOf = useMemo(() => new Map(knowledge.map((item) => [item.id, item.key])), [knowledge]);
-  const continued = decisions.filter((decision) => decision.continuationWorkPackageId);
-
-  async function decide(workPackageId: string, kind: string, reason: string) {
-    if (!report) return;
-    const saved = await run(() => apiFetch(`/tenants/${tenantId}/projects/${projectId}/impact-reports/${report.id}/rebase-decisions`, {
-      method: 'POST',
-      body: JSON.stringify({ workPackageId, kind, reason }),
-    }));
-    if (saved !== undefined) {
-      await load();
-      onDone();
-    }
-  }
-
-  return (
-    <Panel title="What the last lock did to running work" subtitle="Continued work is already on the new plan. Stopped work waits for a decision here.">
-      {!report ? (
-        <EmptyState label="No impact report yet. A lock that changes knowledge writes one." />
-      ) : (
-        <div className="space-y-4 p-5">
-          {report.findings.length === 0 ? (
-            <p className="text-sm text-[var(--muted)]">The last report found nothing that needs a new decision.</p>
-          ) : (
-            <ul className="space-y-1 text-sm">
-              {report.findings.map((finding) => (
-                <li key={`${finding.position}-${finding.itemId}`}>
-                  <span className="font-mono text-xs">{keyOf.get(finding.itemId) ?? shortId(finding.itemId)}</span>
-                  {' · '}
-                  {finding.disposition}
-                  {finding.relationPath ? <span className="text-[var(--muted)]"> · {finding.relationPath}</span> : null}
-                </li>
-              ))}
-            </ul>
-          )}
-          {continued.length > 0 ? (
-            <p className="text-sm text-teal-900">
-              {continued.length} package{continued.length === 1 ? '' : 's'} continued onto the new plan. The agent takes a new lease on the continuation. The revisions are the same.
-            </p>
-          ) : null}
-          {stopped.length === 0 ? (
-            <p className="text-sm text-[var(--muted)]">No stopped package is waiting for a decision.</p>
-          ) : (
-            <ul className="space-y-3">
-              {stopped.map((pkg) => (
-                <li key={pkg.id} className="rounded-lg border border-[var(--line)] px-3 py-3">
-                  <p className="text-sm">
-                    <span className="font-mono text-xs text-[var(--muted)]">{pkg.key}</span> {pkg.objective}
-                  </p>
-                  {pkg.blockedReason ? <p className="mt-1 text-xs text-amber-900">{pkg.blockedReason}</p> : null}
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {REBASE_ACTIONS.map((action) => (
-                      <button
-                        key={action.kind}
-                        type="button"
-                        className="btn btn-ghost text-xs"
-                        disabled={busy}
-                        onClick={() => void decide(pkg.id, action.kind, action.reason)}
-                      >
-                        {action.label}
-                      </button>
-                    ))}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-    </Panel>
   );
 }

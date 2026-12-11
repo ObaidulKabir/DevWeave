@@ -14,17 +14,20 @@ public sealed class IssueAgentCredential
     private readonly IPrincipalRepository _principals;
     private readonly ISecretHasher _hasher;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IAuditRepository? _audit;
 
     public IssueAgentCredential(
         IAgentCredentialRepository credentials,
         IPrincipalRepository principals,
         ISecretHasher hasher,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IAuditRepository? audit = null)
     {
         _credentials = credentials;
         _principals = principals;
         _hasher = hasher;
         _unitOfWork = unitOfWork;
+        _audit = audit;
     }
 
     public async Task<AgentCredentialIssued> ExecuteAsync(
@@ -32,7 +35,8 @@ public sealed class IssueAgentCredential
         PrincipalId agentId,
         string label,
         DateTimeOffset? expiresAt,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        PrincipalId? issuedBy = null)
     {
         var agent = await _principals.GetByIdAsync(tenantId, agentId, ct)
             ?? throw new NotFoundException($"Principal '{agentId}' was not found within tenant '{tenantId}'.");
@@ -51,6 +55,7 @@ public sealed class IssueAgentCredential
         var credential = AgentCredential.Issue(tenantId, agentId, storedLabel, hash, expiresAt);
 
         await _credentials.AddAsync(credential, ct);
+        await AgentAccessAudit.KeyAsync(_audit, credential, issuedBy, "agent.key.issued", ct);
         await _unitOfWork.SaveChangesAsync(ct);
 
         return new AgentCredentialIssued(credential, plainText);

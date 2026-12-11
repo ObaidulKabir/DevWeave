@@ -186,6 +186,8 @@ public static class DependencyInjection
         var coordinationService = typeof(CoordinationService);
         services.AddScoped<ICoordinationChannels>(sp => sp.GetRequiredService<CoordinationService>());
         services.AddScoped<IRuntimeRegistry>(sp => sp.GetRequiredService<CoordinationService>());
+        services.AddScoped<AgentStops>();
+        services.AddScoped<ProjectHistory>();
         services.AddScoped<ICampaignCoordinator>(sp => sp.GetRequiredService<CoordinationService>());
         services.AddScoped<ILeaseAuthority>(sp => sp.GetRequiredService<CoordinationService>());
         services.AddScoped<IPlanBaselines>(sp => sp.GetRequiredService<CoordinationService>());

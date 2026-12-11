@@ -1,11 +1,14 @@
-import { FormEvent, ReactNode, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ContentView } from '../components/ContentView';
+import { Deciders } from '../components/Deciders';
 import { DesignChangeGate } from '../components/DesignChangeGate';
 import { ItemPicker, type PickerItem } from '../components/ItemPicker';
 import { KnowledgeKindMark } from '../components/KnowledgeKindMark';
 import { StateBadge } from '../components/StateBadge';
 import { apiFetch } from '../lib/api';
 import { useTemplates } from '../lib/catalogue';
+import type { KnowledgeRevision } from '../lib/types';
 import { useActiveSchemas } from '../lib/useActiveSchemas';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
@@ -20,7 +23,6 @@ export function PlanOutlinePage() {
   const [proposalTitle, setProposalTitle] = useState('');
   const [proposalType, setProposalType] = useState('');
   const [rationale, setRationale] = useState('');
-  const [acceptedItems, setAcceptedItems] = useState<Record<string, string>>({});
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
   const [moveItemId, setMoveItemId] = useState('');
@@ -71,7 +73,7 @@ export function PlanOutlinePage() {
   // The newest active version of each type, in name order: what a proposal's typeId can validly be.
   const typeChoices = [...new Set(schemas.map((schema) => schema.namespace))].sort((a, b) => a.localeCompare(b));
 
-  async function submit(event: FormEvent, path: string, body: object, success: string) {
+  async function submit(event: FormEvent | React.MouseEvent, path: string, body: object, success: string) {
     event.preventDefault();
     if (!live) return;
     const result = await run(() => apiFetch(`${base}${path}`, { method: 'POST', body: JSON.stringify(body) }));
@@ -79,6 +81,18 @@ export function PlanOutlinePage() {
       setMessage(success);
       await refresh();
     }
+  }
+
+  /** The item is approved first, because only an approved one can be in the plan. If adding it fails then, only that step is left. */
+  async function approveAndAdd(event: FormEvent | React.MouseEvent, proposalId: string, draftId: string, revisionId: string, note: string) {
+    event.preventDefault();
+    if (!live) return;
+    const added = await run(async () => {
+      await apiFetch(`/tenants/${tenantId}/knowledge/${draftId}/approve`, { method: 'POST', body: JSON.stringify({ revisionId, comment: note || null }) });
+      return apiFetch(`${base}/proposals/${proposalId}/decide`, { method: 'POST', body: JSON.stringify({ acceptedItemId: draftId, note: note || null }) });
+    });
+    if (added) setMessage('Approved, and part of the plan now. Agents build it once you lock the next version.');
+    await refresh();
   }
 
   return (
@@ -186,7 +200,7 @@ export function PlanOutlinePage() {
 
       <section className="panel rounded-2xl p-5">
         <h3 className="font-display text-lg font-bold">Expansion proposals</h3>
-        <p className="mt-1 text-xs text-[var(--muted)]">A proposed child does not become part of the governed outline automatically. Acceptance requires a matching Knowledge item with a human-reviewed revision.</p>
+        <p className="mt-1 text-xs text-[var(--muted)]">What agents want to add to the design. Read it and approve it here, and it is part of the plan.</p>
 <DesignChangeGate title="Propose a child yourself" summary="Agents propose expansions as they design. Open this only to propose one of your own.">
         <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={(event) => submit(event, '/proposals', {
           parentItemId: proposalParent, key: proposalKey, title: proposalTitle, typeId: proposalType, rationale,
@@ -212,8 +226,8 @@ export function PlanOutlinePage() {
           {outline.proposals.map((proposal) => {
             const matching = candidates.filter((item) => item.reviewState === 'Reviewed' && item.key === proposal.key &&
               item.title === proposal.title && item.typeId === proposal.typeId);
-            // With exactly one reviewed match there is nothing to choose, so it is selected for the reviewer.
-            const chosen = acceptedItems[proposal.id] ?? (matching.length === 1 ? matching[0].id : undefined);
+            // Keys are unique in a project, so there is at most one.
+            const chosen = matching[0]?.id;
             // One plain sentence for why a decision button is disabled, so a grey button is never a mystery.
             const generalBlock = !live
               ? 'Connect a live project to decide proposals.'
@@ -237,14 +251,15 @@ export function PlanOutlinePage() {
               if (!draft.currentRevisionId) return `${draft.key} has no revision to review yet.`;
               return (
                 <>
-                  The matching draft <strong>{draft.key}</strong> is {draft.reviewState === 'Reviewed' ? 'reviewed' : 'waiting for review'}.{' '}
-                  <Link className="font-semibold underline" to={`/knowledge?item=${draft.id}`}>Open it on the Knowledge page</Link>
-                  {draft.reviewState === 'Reviewed' ? '.' : ', then come back to accept.'}
+                  <strong>{draft.key}</strong> was sent back.{' '}
+                  <Link className="font-semibold underline" to={`/knowledge?item=${draft.id}`}>Open it on the Knowledge page</Link> to change it.
                 </>
               );
             };
-            const acceptBlock: ReactNode = generalBlock
-              ?? (matching.length === 0 ? draftReason() : !chosen ? 'Select the matching reviewed item to accept.' : null);
+            // Nobody approved the draft yet. Reading it here and approving it is the same decision as adding it to the plan.
+            const unread = draft && !chosen && draft.state === 'Proposed' && draft.currentRevisionId && draft.title === proposal.title &&
+              draft.typeId === proposal.typeId && !outline.nodes.some((node) => node.itemId === draft.id) ? draft : null;
+            const acceptBlock: ReactNode = generalBlock ?? (chosen || unread ? null : draftReason());
             const note = decisionNotes[proposal.id] ?? '';
             const blockId = `proposal-block-${proposal.id}`;
             return (
@@ -253,19 +268,25 @@ export function PlanOutlinePage() {
                 <p className="mt-1 text-xs text-[var(--muted)]">{proposal.rationale}</p>
                 {proposal.status === 'Proposed' ? (
                   <div className="mt-3 space-y-2">
-                    <div className="flex flex-wrap items-end gap-2">
-                      <label className="text-xs font-semibold">Matching reviewed item
-                        <select className="field mt-1 block" value={chosen ?? ''} onChange={(event) => setAcceptedItems({ ...acceptedItems, [proposal.id]: event.target.value })}>
-                          <option value="">Select for acceptance</option>
-                          {matching.map((item) => <option key={item.id} value={item.id}>{item.key}</option>)}
-                        </select>
+                    {unread ? <DraftContent tenantId={tenantId} itemId={unread.id} revisionId={unread.currentRevisionId!} /> : null}
+                    <Deciders>
+                      <div className="flex flex-wrap items-end gap-2">
+                        <button
+                          aria-describedby={acceptBlock ? blockId : undefined}
+                          className="btn btn-primary text-xs"
+                          disabled={acceptBlock !== null}
+                          onClick={(event) => (unread
+                            ? approveAndAdd(event, proposal.id, unread.id, unread.currentRevisionId!, note.trim())
+                            : submit(event, `/proposals/${proposal.id}/decide`, { acceptedItemId: chosen, note: note.trim() || null }, `${proposal.key} is part of the plan now.`))}
+                        >
+                          {unread ? 'Approve and add to the plan' : 'Add to the plan'}
+                        </button>
+                        <button aria-describedby={generalBlock ? blockId : undefined} className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold disabled:opacity-50" disabled={generalBlock !== null} onClick={(event) => submit(event, `/proposals/${proposal.id}/decide`, { acceptedItemId: null, note: note.trim() || null }, 'Proposal rejected.')}>Reject</button>
+                      </div>
+                      <label className="block text-xs font-semibold">Reason (optional, kept on the proposal)
+                        <input className="field mt-1 w-full" value={note} maxLength={2000} onChange={(event) => setDecisionNotes({ ...decisionNotes, [proposal.id]: event.target.value })} placeholder="Why you accept or reject it" />
                       </label>
-                      <button aria-describedby={acceptBlock ? blockId : undefined} className="rounded-lg border border-teal-700 px-3 py-2 text-xs font-semibold text-teal-800 disabled:opacity-50" disabled={acceptBlock !== null} onClick={(event) => submit(event, `/proposals/${proposal.id}/decide`, { acceptedItemId: chosen, note: note.trim() || null }, 'Proposal accepted.')}>Accept</button>
-                      <button aria-describedby={generalBlock ? blockId : undefined} className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold disabled:opacity-50" disabled={generalBlock !== null} onClick={(event) => submit(event, `/proposals/${proposal.id}/decide`, { acceptedItemId: null, note: note.trim() || null }, 'Proposal rejected.')}>Reject</button>
-                    </div>
-                    <label className="block text-xs font-semibold">Reason (optional, kept on the proposal)
-                      <input className="field mt-1 w-full" value={note} maxLength={2000} onChange={(event) => setDecisionNotes({ ...decisionNotes, [proposal.id]: event.target.value })} placeholder="Why you accept or reject it" />
-                    </label>
+                    </Deciders>
                     {acceptBlock ? (
                       <p id={blockId} className="text-xs text-amber-800">
                         {generalBlock ? 'Accept and Reject are unavailable: ' : 'Accept is unavailable: '}{acceptBlock}
@@ -286,6 +307,37 @@ export function PlanOutlinePage() {
           })}
         </ul>
       </section>
+    </div>
+  );
+}
+
+/** What the proposed item says, so that it can be decided on without leaving the page. */
+function DraftContent({ tenantId, itemId, revisionId }: { tenantId?: string; itemId: string; revisionId: string }) {
+  const [content, setContent] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setContent(null);
+    setFailed(false);
+    apiFetch<KnowledgeRevision[]>(`/tenants/${tenantId}/knowledge/${itemId}/revisions`)
+      .then((rows) => {
+        if (cancelled) return;
+        const revision = (Array.isArray(rows) ? rows : []).find((row) => row.id === revisionId);
+        if (revision) setContent(revision.content);
+        else setFailed(true);
+      })
+      .catch(() => !cancelled && setFailed(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId, itemId, revisionId]);
+
+  return (
+    <div className="rounded-lg border border-[var(--line)] bg-[var(--paper)] px-4 py-3">
+      {failed ? (
+        <p role="alert" className="text-xs text-rose-800">What it says could not be read. <Link className="font-semibold underline" to={`/knowledge?item=${itemId}`}>Open it on the Knowledge page</Link> before you decide.</p>
+      ) : content === null ? <p className="text-xs text-[var(--muted)]">Loading…</p> : <ContentView raw={content} />}
+      <Link className="mt-2 inline-block text-xs font-semibold text-[var(--signal)] hover:underline" to={`/knowledge?item=${itemId}`}>Open or change it on the Knowledge page</Link>
     </div>
   );
 }

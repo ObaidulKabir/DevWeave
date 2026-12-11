@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { AgentPushCallout } from '../components/AgentPushCallout';
 import { AwaitingReviewPanel } from '../components/AwaitingReviewPanel';
 import { GettingStarted } from '../components/GettingStarted';
+import { HistoryList } from '../components/HistoryList';
 import { EmptyState, Panel, Row } from '../components/Panel';
 import { PlanVersionStatusCard } from '../components/PlanVersionStatusCard';
 import { SpecStatusCard } from '../components/SpecStatusCard';
@@ -12,13 +13,12 @@ import { useTemplates } from '../lib/catalogue';
 import { knowledgeKind } from '../lib/knowledgeKind';
 import { channelMessageCount } from '../lib/coordination';
 import { groupPointers } from '../lib/sourceControl';
-import { formatWhen } from '../lib/format';
 import { humanizeMetric } from '../lib/metricLabels';
 import type { CodebaseTarget } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 export function OverviewPage() {
-  const { tenantId, project, metrics, knowledge, workItems, evidence, activities, campaigns, channels, live } =
+  const { tenantId, project, metrics, knowledge, workItems, evidence, campaigns, channels, live } =
     useWorkspace();
   const templates = useTemplates();
   const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
@@ -81,9 +81,9 @@ export function OverviewPage() {
 
   return (
     <div className="space-y-6">
-      <section className="panel rounded-2xl px-6 py-8">
+      <section className="panel rounded-2xl px-5 py-5 md:px-6 md:py-8">
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">UI-01 · Project overview</p>
-        <h2 className="font-display mt-2 max-w-3xl text-4xl font-bold tracking-tight text-[var(--ink)]">
+        <h2 className="font-display mt-2 max-w-3xl text-2xl font-bold md:text-4xl tracking-tight text-[var(--ink)]">
           Delivery control for plan, knowledge, evidence and agents.
         </h2>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
@@ -104,9 +104,13 @@ export function OverviewPage() {
         </div>
       </section>
 
-      <GettingStarted />
-
+      {/* Somebody who starts needs the steps. Once there is something to follow, what waits comes first. */}
+      {knowledge.length === 0 ? <GettingStarted /> : null}
       <AwaitingReviewPanel />
+      <Panel title="What happened lately" subtitle="Who did what, newest first." actions={<Link className="text-xs font-semibold text-[var(--signal)] hover:underline" to="/activity">See all →</Link>}>
+        <HistoryList limit={6} />
+      </Panel>
+      {knowledge.length === 0 ? null : <GettingStarted />}
 
       {/* Pending plan proposals are listed in the panel above; the callout now only explains channel messages. */}
       <AgentPushCallout pendingPlanImports={0} channelMessageCount={postedMessages} />
@@ -161,24 +165,7 @@ export function OverviewPage() {
         ))}
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-2">
-        <Panel title="Activity timeline" subtitle="Recent provenance across the project (AC-11).">
-          {activities.length === 0 ? (
-            <EmptyState label="No activities yet." />
-          ) : (
-            <div className="divide-y divide-[var(--line)]">
-              {activities.slice(0, 8).map((activity) => (
-                <Row
-                  key={activity.id}
-                  title={`${activity.type} · ${activity.status}`}
-                  subtitle={activity.purpose}
-                  meta={<span className="text-xs text-[var(--muted)]">{formatWhen(activity.startedAt)}</span>}
-                />
-              ))}
-            </div>
-          )}
-        </Panel>
-
+      <div className="grid gap-6">
         <Panel title="Knowledge snapshot" subtitle="Lifecycle and verification states stay independent (UI-03).">
           {knowledge.length === 0 ? (
             <EmptyState

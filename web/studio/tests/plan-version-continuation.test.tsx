@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetCatalogueCache } from '../src/lib/catalogue';
@@ -172,11 +172,22 @@ describe('plan version continuation', () => {
     expect(screen.getByText(/running work stays in place/)).toBeTruthy();
 
     screen.getByRole('button', { name: /Build version 1/ }).click();
-    expect(await screen.findByText(/Continues as/)).toBeTruthy();
+    expect(await screen.findByText(/Continues on the current plan/)).toBeTruthy();
     expect(screen.getByText(/Newer approved revision waiting for a lock: K-02/)).toBeTruthy();
-    expect(screen.getByText(/1 package continued onto the new plan/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Continue unchanged' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Keep stopped' })).toBeTruthy();
+    expect(screen.getByText(/1 piece of work goes on with the current plan/)).toBeTruthy();
+
+    // A decision needs a choice and the person's own reason, and says what it means before it is made.
+    const stopped = screen.getByRole('listitem', { name: 'Implement the idea' });
+    const save = () => within(stopped).getByRole('button', { name: /Save|Drop it/ }) as HTMLButtonElement;
+    expect(save().disabled).toBe(true);
+    fireEvent.change(within(stopped).getByLabelText('What happens to it'), { target: { value: 'Cancel' } });
+    expect(within(stopped).getByText(/closed for good/)).toBeTruthy();
+    fireEvent.change(within(stopped).getByLabelText('Why'), { target: { value: 'We sell no cakes by post.' } });
+    fireEvent.click(save());
+    expect(await screen.findByText(/Saved\. Drop it: Implement the idea/)).toBeTruthy();
+    const sent = apiFetch.mock.calls.find(([, init]) => init?.method === 'POST')!;
+    expect(sent[0]).toBe('/tenants/tenant-1/projects/project-1/impact-reports/report-1/rebase-decisions');
+    expect(JSON.parse(sent[1].body)).toEqual({ workPackageId: 'pkg-changed', kind: 'Cancel', reason: 'We sell no cakes by post.' });
 
     fireEvent.submit(screen.getByRole('button', { name: 'Lock version 2' }).closest('form')!);
     expect(screen.getByRole('dialog').textContent).toContain('Running work stays in place.');

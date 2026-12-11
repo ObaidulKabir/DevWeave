@@ -17,17 +17,20 @@ public sealed class GrantAgentCapability
     private readonly IPrincipalRepository _principals;
     private readonly IProjectRepository _projects;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IAuditRepository? _audit;
 
     public GrantAgentCapability(
         IAgentGrantRepository grants,
         IPrincipalRepository principals,
         IProjectRepository projects,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IAuditRepository? audit = null)
     {
         _grants = grants;
         _principals = principals;
         _projects = projects;
         _unitOfWork = unitOfWork;
+        _audit = audit;
     }
 
     public async Task<AgentGrant> ExecuteAsync(
@@ -37,7 +40,8 @@ public sealed class GrantAgentCapability
         AgentCapability capability,
         DateTimeOffset? expiresAt,
         Classification classificationCeiling = Classification.Internal,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        PrincipalId? proposedBy = null)
     {
         var agent = await _principals.GetByIdAsync(tenantId, agentId, ct)
             ?? throw new NotFoundException($"Principal '{agentId}' was not found within tenant '{tenantId}'.");
@@ -54,6 +58,7 @@ public sealed class GrantAgentCapability
         var grant = AgentGrant.Propose(tenantId, projectId, agentId, capability, expiresAt, classificationCeiling);
 
         await _grants.AddAsync(grant, ct);
+        await AgentAccessAudit.PermissionAsync(_audit, _principals, grant, proposedBy, "agent.permission.proposed", ct);
         await _unitOfWork.SaveChangesAsync(ct);
 
         return grant;

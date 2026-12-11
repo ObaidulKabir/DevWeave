@@ -1,6 +1,7 @@
 using DevWeave.Api.Security;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
+using DevWeave.Application.Coordination;
 using DevWeave.Application.Planning;
 using DevWeave.Application.SourceControl;
 using DevWeave.Contracts.Planned.V1;
@@ -69,6 +70,15 @@ public static class CoordinationEndpoints
         group.MapPost("/runtimes/{runtimeId:guid}/heartbeat", HeartbeatRuntimeAsync)
             .RequireAuthorization(ApiAuthorizationPolicies.Agent);
         group.MapPost("/runtimes/{runtimeId:guid}/revoke", RevokeRuntimeAsync);
+
+        // Stopping one agent at once, and letting it work again (rule 11 of docs/control-plane-rules.md). The membership middleware lets
+        // only an Owner or Admin change it.
+        group.MapGet("/stops", ListStopsAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
+        group.MapPost("/stops", StopAgentAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
+        group.MapPost("/stops/{stopId:guid}/lift", LetAgentWorkAgainAsync)
+            .RequireAuthorization(ApiAuthorizationPolicies.Human);
 
         group.MapPost("/packages", CreatePackageAsync);
         group.MapPost("/packages/{workPackageId:guid}/assignments", AssignPackageAsync)
@@ -442,6 +452,31 @@ public static class CoordinationEndpoints
         }));
     }
 
+    private static async Task<IResult> ListStopsAsync(Guid tenantId, Guid projectId, AgentStops stops, CancellationToken ct) =>
+        Results.Ok(await stops.ListAsync(new(tenantId), new(projectId), ct));
+
+    private static async Task<IResult> StopAgentAsync(
+        Guid tenantId, Guid projectId, [FromBody] AgentStopRequest request, AgentStops stops, HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            return Results.Ok(await stops.StopAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), new PrincipalId(request.AgentId), request.Reason, ct));
+        }
+        catch (NotFoundException) { return Results.NotFound(); }
+        catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    }
+
+    private static async Task<IResult> LetAgentWorkAgainAsync(
+        Guid tenantId, Guid projectId, Guid stopId, AgentStops stops, HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            await stops.LetWorkAgainAsync(new(tenantId), new(projectId), AuthenticatedPrincipal.GetId(http), stopId, ct);
+            return Results.NoContent();
+        }
+        catch (NotFoundException) { return Results.NotFound(); }
+    }
+
     private static async Task<IResult> TransitionCampaignAsync(
         Guid tenantId, Guid projectId, Guid campaignId, [FromBody] TransitionCommand command,
         ICampaignCoordinator coordinator, HttpContext http, CancellationToken ct)
@@ -452,6 +487,7 @@ public static class CoordinationEndpoints
                 Scope(tenantId, projectId, http, "Transition campaign"), campaignId, command, ct);
             return Results.Ok(decision);
         }
+        catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
         catch (NotFoundException) { return Results.NotFound(); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
     }

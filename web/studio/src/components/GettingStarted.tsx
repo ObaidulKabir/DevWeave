@@ -60,7 +60,7 @@ export function GettingStarted() {
       title: 'Create an application',
       detail: 'An application is the project your agents will plan and build.',
       done: hasApp,
-      to: '/apps',
+      to: '/apps#new-application',
       action: 'Create application',
     },
     {

@@ -14,7 +14,6 @@ import { KnowledgePage } from './pages/KnowledgePage';
 import { LandingPage } from './pages/LandingPage';
 import { LiveOperationsPage } from './pages/LiveOperationsPage';
 import { LoginPage } from './pages/LoginPage';
-import { OverviewPage } from './pages/OverviewPage';
 import { PlanMapPage } from './pages/PlanMapPage';
 import { PlanImportPage } from './pages/PlanImportPage';
 import { PlanOutlinePage } from './pages/PlanOutlinePage';
@@ -49,7 +48,7 @@ export default function App() {
               }
             >
               <Route path="apps" element={<TenantAppsPage />} />
-              <Route path="overview" element={<OverviewPage />} />
+              <Route path="overview" element={<Navigate to="/apps" replace />} />
               <Route path="plan-map" element={<PlanMapPage />} />
               <Route path="plan-outline" element={<PlanOutlinePage />} />
               <Route path="plan-import" element={<PlanImportPage />} />

@@ -174,4 +174,5 @@ If you would rewrite a decision after seeing the first result, do not lock that 
 | Giving every agent every grant | You cannot tell planners from builders | Planners get write access, builders get execute access |
 | Forgetting that campaigns and work items are different | Confusion about what the loop claims | The claim loop uses work items. Campaigns use work packages, leases and change sets |
 
-See also: [agent guide](agent-guide.md) for the MCP tools agents use at each step.
+See also: [the rules of the control plane](control-plane-rules.md), and the [agent guide](agent-guide.md) for the MCP
+tools agents use at each step.

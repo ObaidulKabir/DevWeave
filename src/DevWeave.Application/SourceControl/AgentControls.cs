@@ -31,7 +31,7 @@ public static class AgentControls
         new(AgentControl.ChangeSetsFromGitHub, "Take change sets from GitHub",
             "DevWeave records what is pushed to the branch of a lease itself, and says when a commit an agent reported never reached GitHub.", OffOrWatch, null),
         new(AgentControl.PinnedCommit, "Start from the pinned commit", "A branch contains the commit its campaign is pinned to.", OnlyOff,
-            "Needs the DevWeave GitHub App, which comes with phase 3: only GitHub can say whether a branch contains a commit."),
+            "DevWeave does not offer this: GitHub answers it only to an app that may read code, and DevWeave never reads code."),
         new(AgentControl.MergeCheck, "Merge only with DevWeave's check", "GitHub merges a pull request only when DevWeave's check passes.", OnlyOff, NeedsApp),
         new(AgentControl.HumanReview, "A person reviews before merge", "A pull request is merged only after a person, not an agent, approved it.", OnlyOff, NeedsApp),
         new(AgentControl.PushAccess, "Push access through DevWeave", "Agents get short-lived push access from DevWeave, only while they hold a lease.", OnlyOff, "Planned for release R2."),

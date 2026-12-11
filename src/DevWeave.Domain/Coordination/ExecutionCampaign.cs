@@ -72,6 +72,7 @@ public sealed class ExecutionCampaign
 
     public void Activate()
     {
+        EnsureNotFinished("start");
         Status = CampaignStatus.Active;
         UpdatedAt = DateTimeOffset.UtcNow;
         Version++;
@@ -79,9 +80,16 @@ public sealed class ExecutionCampaign
 
     public void Suspend()
     {
+        EnsureNotFinished("stop");
         Status = CampaignStatus.Suspended;
         UpdatedAt = DateTimeOffset.UtcNow;
         Version++;
+    }
+
+    private void EnsureNotFinished(string action)
+    {
+        if (Status is CampaignStatus.Completed or CampaignStatus.Failed)
+            throw new InvalidOperationException($"This campaign is {Status} and cannot {action}.");
     }
 
     /// <summary>

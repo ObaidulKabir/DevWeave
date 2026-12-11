@@ -58,6 +58,9 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         Assert.Contains("C4 later design", instructions, StringComparison.Ordinal);
         Assert.Contains("C5 plan moved", instructions, StringComparison.Ordinal);
         Assert.Contains("C6 code", instructions, StringComparison.Ordinal);
+        // Only the holder of the lease records commits, so the playbook has to say it before the lease is let go.
+        Assert.Contains("submit_change_set your commit while you still hold the lease", instructions, StringComparison.Ordinal);
+        Assert.Contains("C9 handoff — submit_change_set if there is a new commit, release_lease", instructions, StringComparison.Ordinal);
         Assert.Contains("C7 test", instructions, StringComparison.Ordinal);
         Assert.Contains("C8 quality", instructions, StringComparison.Ordinal);
         Assert.Contains("C9 handoff", instructions, StringComparison.Ordinal);

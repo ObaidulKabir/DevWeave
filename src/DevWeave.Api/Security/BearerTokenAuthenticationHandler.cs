@@ -39,12 +39,14 @@ public sealed class BearerTokenAuthenticationHandler : AuthenticationHandler<Aut
         if (subject is null)
             return Task.FromResult(AuthenticateResult.Fail("Invalid or expired access token."));
 
-        var claims = new[]
+        var claims = new List<Claim>
         {
             new Claim(AuthClaims.TenantId, subject.TenantId.Value.ToString()),
             new Claim(AuthClaims.PrincipalId, subject.PrincipalId.Value.ToString()),
             new Claim(AuthClaims.PrincipalType, subject.PrincipalType.ToString()),
         };
+        if (subject.CredentialId is { } credentialId)
+            claims.Add(new Claim(AuthClaims.CredentialId, credentialId.Value.ToString()));
 
         var identity = new ClaimsIdentity(claims, SchemeName, AuthClaims.PrincipalId, roleType: null);
         var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName);

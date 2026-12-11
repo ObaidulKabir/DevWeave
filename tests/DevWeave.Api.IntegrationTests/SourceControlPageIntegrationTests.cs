@@ -255,9 +255,13 @@ public sealed class SourceControlPageIntegrationTests : IClassFixture<IdentityTe
         var better = Report(package, Second);
         var unrelated = Report(other, Second);
         var elsewhere = IntegrationQueueItem.Enqueue(seed.Tenant.Id, seed.Project.Id, unrelated.Id, Guid.NewGuid().ToString());
+        // The agent did this work: it held the lease, and has let go of it.
+        var runtime = AgentRuntimeInstance.Register(seed.Tenant.Id, seed.Project.Id, seed.Agent.Id, Guid.NewGuid().ToString("N"), "laptop", "1.0");
+        var lease = TaskLease.Acquire(seed.Tenant.Id, seed.Project.Id, package.Id, runtime.Id, "src/shop", 1, TimeSpan.FromMinutes(5));
+        lease.Release(1);
         await InDatabaseAsync(async db =>
         {
-            db.AddRange(campaign, otherCampaign, package, other, changeSet, better, unrelated, elsewhere);
+            db.AddRange(campaign, otherCampaign, package, other, changeSet, better, unrelated, elsewhere, runtime, lease);
             await db.SaveChangesAsync();
         });
         async Task<JsonElement[]> ReadAsync() =>
@@ -478,7 +482,7 @@ public sealed class SourceControlPageIntegrationTests : IClassFixture<IdentityTe
     private HttpClient Agent(Seed seed, Principal? agent = null)
     {
         var client = _server.CreateClient();
-        var token = _server.Services.GetRequiredService<IAccessTokenService>().Issue(seed.Tenant.Id, (agent ?? seed.Agent).Id, PrincipalType.AiAgent, TimeSpan.FromHours(1));
+        var token = IdentityTestFactory.IssueAgentToken(_server.Services, seed.Tenant.Id.Value, (agent ?? seed.Agent).Id.Value);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client;
     }

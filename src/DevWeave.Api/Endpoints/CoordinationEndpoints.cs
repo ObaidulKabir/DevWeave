@@ -264,6 +264,7 @@ public static class CoordinationEndpoints
             var id = await registry.RecordChangeSetAsync(Scope(tenantId, projectId, http, "Record change set"), draft, ct);
             return Results.Created($"/tenants/{tenantId}/projects/{projectId}/coordination/change-sets/{id}", new { id });
         }
+        catch (ProhibitedContentException ex) { return Results.UnprocessableEntity(new { error = ex.Message, reasons = ex.Reasons }); }
         catch (NotFoundException) { return Results.NotFound(); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
         catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
@@ -796,6 +797,7 @@ public static class CoordinationEndpoints
                 draft.ChangeSetId, draft.IdempotencyKey, ct);
             return Results.Created($"/tenants/{tenantId}/projects/{projectId}/coordination/integration-queue/{id}", new { id });
         }
+        catch (UnauthorizedTenantException ex) { return AgentRuntimeOwnership.Forbidden(ex.Message); }
         catch (NotFoundException) { return Results.NotFound(); }
         catch (ConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
     }

@@ -25,7 +25,7 @@ Pick a case in section 4 before you call a tool.
 | --- | --- |
 | Endpoint | `POST /tenants/{tenantId}/projects/{projectId}/mcp/rpc` |
 | Protocol | JSON-RPC 2.0, MCP protocol version `2026-07-28` |
-| Authentication | `Authorization: Bearer <agent token>` (an AI-agent principal with an active credential) |
+| Authentication | `Authorization: Bearer <agent token>` (an AI-agent principal with an active credential). The token works only while the key it was made with does. HTTP 401 means the token ran out or the key was taken away: sign in again, and if that is refused too, stop and tell the Owner |
 | Runtime identity | `X-Runtime-Id: <runtime id>` on every call after `register_runtime` |
 | Methods | `initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list`, `prompts/get` |
 | Arguments | Always a JSON **object** (or omitted). Arrays and other shapes are refused with `-32602`. Check your client, for example PowerShell must send a hashtable, not `$args` |
@@ -293,7 +293,7 @@ The control plane suspends old campaigns first. Affected work stays stopped unti
 3. `get_work_status`. Continue only when `canProgress` is true. Then `get_implementation_bundle` for each work item in the package, and read its warnings before you write code.
 4. `request_assignment` with a `resourceScope` that names the files and folders you will touch, separated by commas, for example `src/Shop, tests/Shop`. Keep `id` and `fence`. `branch` is the branch of this lease; it already names the work. `rules`, when there are any, is what the project asks of you on GitHub. Where it asks for the branch of the lease, push there and open your pull request from it.
 5. Commit in git on that scope only. `heartbeat_lease` before `expiresAt`. If the renewal is refused, go to C5.
-6. `submit_change_set` with `codebaseTargetId`, `providerRef`, `commitSha`, and `changedPaths`.
+6. `submit_change_set` with `codebaseTargetId`, `providerRef`, `commitSha`, and `changedPaths`, while you still hold the lease. `commitSha` is the id of the commit (7 to 64 characters, 0-9 and a-f), `codebaseTargetId` is a repository the campaign is pinned to, and every path is the name of one file.
 
 **Do not:** edit a path inside another agent's scope. Do not paste source, diffs, or secrets. Two agents may work in parallel only on disjoint scopes of the same codebase target.
 
@@ -390,7 +390,7 @@ await worker.RunUntilIdleAsync(ct: stopToken);
 3. `get_work_status` later, and read `integrations`: the newest first, each with `status` and `outcome`. `outcome` is the note of the last step. `Accepted` means the work still fits the plan. It does not mean merged.
 4. If one is `Rejected`, `outcome` says why.
    - The plan moved or the context is stale (`canProgress` is false): go to C5. Do not force the git merge to "catch up".
-   - A person rejected it: put right what they wrote, `submit_change_set` with the new commit, and `request_integration` with a **new** `idempotencyKey`. The old key returns the item that was already decided.
+   - A person rejected it: put right what they wrote, `submit_change_set` with the new commit (take the lease again first if it has ended), and `request_integration` with a **new** `idempotencyKey`. The old key returns the item that was already decided.
 
 **Human gate:** merge on the git host. `request_integration` only queues a reference. It does not merge.
 Only a person records the Reviewed, Tested, Merged and Verified stages and decides the queued item. An agent
@@ -432,10 +432,10 @@ calling `POST .../coordination/integration-queue/{id}/decide` gets HTTP 403.
 | `create_work_package` | Create scoped work under a campaign's plan version | `campaignId`, `baselineId`, `objective`, optional `implementsRevisionIds`, `workItemIds`, `specTopics` |
 | `request_assignment` | Take an exclusive lease on part of a package | `workPackageId`, `resourceScope`, `expiresAt`, `idempotencyKey` |
 | `heartbeat_lease` | Renew your lease (refused once the plan moved on) | `leaseId`, `expectedFence`, `expiresAt` |
-| `release_lease` | Let go of a lease (always allowed) | `leaseId`, `expectedFence` |
-| `submit_change_set` | Record your change by reference | `workPackageId`, `codebaseTargetId`, `providerRef`, `commitSha`, `changedPaths` |
+| `release_lease` | Let go of a lease (always allowed). Record your commits first | `leaseId`, `expectedFence` |
+| `submit_change_set` | Record your change by reference, while you hold a lease on the package | `workPackageId`, `codebaseTargetId`, `providerRef`, `commitSha`, `changedPaths` |
 | `report_workthrough` | Write success or blockage for a package (agent claim, not acceptance) | `workPackageId`, `kind` (`Succeeded`\|`Blocked`), `outcome`; success needs `whatSucceeded`; blockage needs `blockedReason`; optional `steps`, `changeSetId` |
-| `request_integration` | Queue a change set; the decision re-checks the plan, and a person can reject it with a reason. Read the result in `get_work_status` | `changeSetId`, `idempotencyKey` |
+| `request_integration` | Queue a change set of a package you leased; the decision re-checks the plan, and a person can reject it with a reason. Read the result in `get_work_status` | `changeSetId`, `idempotencyKey` |
 | `get_plan_baseline` | Read the export manifest of a locked plan version | `baselineId` |
 | `list_ready_work` | Deprecated alias of `create_work_package` | |
 
@@ -507,7 +507,7 @@ Errors are JSON-RPC errors with a stable `code` and a `data.kind`. React to the 
 | --- | --- | --- | --- |
 | `-32009` | `conflict` | The request is not allowed in the current state, e.g. the plan moved on, a stale fence, a locked topic | Case C5, then C12. Do not retry the mutation |
 | `-32004` | `not-found` | The resource does not exist in this project, or you may not see it | Check ids and your project; do not guess |
-| `-32003` | `forbidden` | Missing grant or credential, or `report_workthrough` on a package you never held a lease on | Ask the Owner for the grant, or report only on your own work; do not retry |
+| `-32003` | `forbidden` | Missing grant or credential, or `report_workthrough` or `request_integration` on a package you never held a lease on | Ask the Owner for the grant, or report only on your own work; do not retry |
 | `-32602` | `invalid` | Bad arguments; `data.issues` lists exact problems for proposals | Fix the arguments using the issues |
 | `-32602` | `prohibited-content` | Content looked like source code or secrets | Send references only |
 | `-32601` | `unknown-tool` | Tool name is wrong | Re-read `tools/list` |

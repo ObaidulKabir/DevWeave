@@ -1,668 +1,289 @@
-/**
- * Live operations — who is doing what
- *
- * Layout zones:
- * 1. Status strip — plan version context, active runtime/lease counts, poll pulse
- * 2. Relationship diagram — Campaign → WorkPackages → Leases → Agents/Runtimes
- * 3. Live activity stream — channel messages + agent workthrough claims (not acceptance)
- *
- * Refresh: short-interval polling when Live API is up. Studio has no WebSocket/SSE today;
- * GET /leases and GET /channels are read-only Owner surfaces added for this view.
- */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { WhoDetail } from '../components/live/WhoDetail';
+import { WhoTimeline } from '../components/live/WhoTimeline';
 import { EmptyState, Panel } from '../components/Panel';
-import { StateBadge } from '../components/StateBadge';
 import { ApiError, apiFetch } from '../lib/api';
-import { formatWhen, shortId } from '../lib/format';
+import { asChannelList, asMessageList, messagePayloadText, summarizeCoordinationPayload } from '../lib/coordination';
+import { historyDetail, historyWords } from '../lib/history';
 import { versionName } from '../lib/plan';
-import type {
-  AgentStop,
-  Campaign,
-  CoordinationChannel,
-  CoordinationMessage,
-  Lease,
-  PlanStatus,
-  Runtime,
-  WorkPackageStatus,
-} from '../lib/types';
-import { messagePayloadText, summarizeCoordinationPayload } from '../lib/coordination';
-import { isOnline, presenceWords } from '../lib/presence';
+import type { AgentStop, Campaign, CoordinationMessage, HistoryEntry, Lease, PlanStatus, Runtime, WorkItem, WorkPackageStatus } from '../lib/types';
+import { usePrincipalLabels } from '../lib/usePrincipalLabels';
+import { LIVE_STATES, progressSteps, whoDoesWhat, type LiveState } from '../lib/whoDoesWhat';
+import { whenWords } from '../lib/workStatus';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
-const POLL_MS = 4000;
-const MESSAGE_TAIL = 24;
-const AUTH_HELP =
-  'Owner token was rejected (401/403). Sign out and sign in again from /login to mint a fresh pilot Owner token.';
+/**
+ * Who is doing what, as DevWeave was told: one row for each agent or person on a timeline, what needs somebody at the top, and the
+ * latest steps in plain sentences. Studio asks again every few seconds while the page is being looked at.
+ */
 
-type FeedKind = 'message' | 'workthrough' | 'lease' | 'runtime';
+const POLL_MS = 5000;
+/** The steps change less often than what is in hand, and are more to read. */
+const STEPS_EVERY = 3;
+const STEPS = 200;
+const FEED = 30;
+const SPANS = [{ hours: 3, name: '3 hours' }, { hours: 12, name: '12 hours' }, { hours: 48, name: '2 days' }];
 
-interface FeedItem {
-  id: string;
-  kind: FeedKind;
-  at: string;
-  title: string;
-  detail: string;
-  tone: 'neutral' | 'ok' | 'warn' | 'signal';
-  claim?: boolean;
-  /** Where the reader finds more about it. */
-  link?: { to: string; text: string };
-}
-
-interface LiveSnapshot {
-  planStatus: PlanStatus | null;
+interface Snapshot {
+  plan: PlanStatus | null;
   runtimes: Runtime[];
-  /** Agents an Owner or Admin stopped. */
   stopped: Set<string>;
   leases: Lease[];
   packages: WorkPackageStatus[];
-  channels: CoordinationChannel[];
+  workItems: WorkItem[];
+  history: HistoryEntry[];
   messages: CoordinationMessage[];
+  at: number;
 }
 
-const EMPTY: LiveSnapshot = {
-  planStatus: null,
-  runtimes: [],
-  stopped: new Set(),
-  leases: [],
-  packages: [],
-  channels: [],
-  messages: [],
-};
-
-function pageItems<T>(payload: unknown, preferredKey?: string): T[] {
-  if (Array.isArray(payload)) return payload as T[];
-  if (payload && typeof payload === 'object') {
-    const record = payload as Record<string, unknown>;
-    const keys = preferredKey
-      ? [preferredKey, 'items', 'Items']
-      : ['items', 'Items'];
-    for (const key of keys) {
-      const value = record[key];
-      if (Array.isArray(value)) return value as T[];
-    }
-  }
-  return [];
+interface FeedEntry {
+  id: string;
+  at: string;
+  who: string;
+  what: string;
+  subject: string | null;
+  detail: string | null;
+  link: { to: string; text: string } | null;
 }
+
+const asList = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 
 export function LiveOperationsPage() {
-  const { tenantId, project, live, campaigns, runtimes: contextRuntimes } = useWorkspace();
-  const base = tenantId && project ? `/tenants/${tenantId}/projects/${project.id}/coordination` : undefined;
-
-  const [snapshot, setSnapshot] = useState<LiveSnapshot>(EMPTY);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [lastRefreshAt, setLastRefreshAt] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  const seenIds = useRef(new Set<string>());
-  const [freshIds, setFreshIds] = useState<Set<string>>(new Set());
-
-  const load = useCallback(async () => {
-    if (!live || !base) {
-      setSnapshot(EMPTY);
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    try {
-      const activeCampaigns = campaigns.filter((c) => {
-        const s = c.status.toLowerCase();
-        return s === 'active' || s === 'proposed';
-      });
-
-      let authFailed = false;
-      const soft = async <T,>(path: string, fallback: T): Promise<T> => {
-        try {
-          return await apiFetch<T>(path);
-        } catch (err) {
-          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) authFailed = true;
-          return fallback;
-        }
-      };
-
-      const [planStatus, runtimes, stops, leases, channels, ...packageBatches] = await Promise.all([
-        soft<PlanStatus | null>(`${base}/plan-status`, null),
-        soft(`${base}/runtimes`, [] as Runtime[]),
-        soft(`${base}/stops`, [] as AgentStop[]),
-        soft(`${base}/leases`, [] as Lease[]),
-        soft(`${base}/channels`, [] as CoordinationChannel[]),
-        ...activeCampaigns.map((campaign) =>
-          soft(`${base}/campaigns/${campaign.id}/packages`, [] as WorkPackageStatus[]),
-        ),
-      ]);
-
-      const packages = packageBatches.flatMap((batch) => pageItems<WorkPackageStatus>(batch, 'workPackages'));
-      const channelList = pageItems<CoordinationChannel>(channels, 'channels');
-
-      const messagePages = await Promise.all(
-        channelList
-          .filter((ch) => (ch.sequenceHighWatermark ?? 0) > 0)
-          .slice(0, 12)
-          .map(async (ch) => {
-            const after = Math.max(0, (ch.sequenceHighWatermark ?? 0) - MESSAGE_TAIL);
-            const page = await soft<unknown>(
-              `${base}/channels/${ch.id}/messages?afterSequence=${after}&limit=${MESSAGE_TAIL}`,
-              null,
-            );
-            return pageItems<CoordinationMessage>(page, 'messages');
-          }),
-      );
-
-      const messages = messagePages
-        .flat()
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-        .slice(0, 40);
-
-      const next: LiveSnapshot = {
-        planStatus: planStatus && Array.isArray(planStatus.campaigns) ? planStatus : null,
-        runtimes: pageItems<Runtime>(runtimes),
-        stopped: new Set(pageItems<AgentStop>(stops).map((stop) => stop.agentId)),
-        leases: pageItems<Lease>(leases),
-        packages,
-        channels: channelList,
-        messages,
-      };
-
-      const incoming = new Set<string>();
-      for (const msg of next.messages) incoming.add(`msg:${msg.id}`);
-      for (const pkg of next.packages) {
-        if (pkg.latestWorkthrough) incoming.add(`wt:${pkg.latestWorkthrough.id}`);
-      }
-      for (const lease of next.leases) incoming.add(`lease:${lease.id}`);
-
-      const newly = new Set<string>();
-      if (seenIds.current.size > 0) {
-        for (const id of incoming) {
-          if (!seenIds.current.has(id)) newly.add(id);
-        }
-      }
-      seenIds.current = incoming;
-      setFreshIds(newly);
-      setSnapshot(next);
-      setLastRefreshAt(new Date().toISOString());
-      setTick((n) => n + 1);
-      if (authFailed) setError(AUTH_HELP);
-    } catch (err) {
-      setError(
-        err instanceof ApiError && (err.status === 401 || err.status === 403)
-          ? AUTH_HELP
-          : err instanceof Error
-            ? err.message
-            : 'Failed to refresh live operations.',
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [live, base, campaigns]);
+  const { tenantId, project, live } = useWorkspace();
+  const projectId = project?.id;
+  const nameOf = usePrincipalLabels();
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [hours, setHours] = useState(SPANS[0].hours);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  const slow = useRef<{ round: number; history: HistoryEntry[]; messages: CoordinationMessage[] }>({ round: 0, history: [], messages: [] });
+  const seen = useRef<Set<string> | null>(null);
 
   useEffect(() => {
-    void load();
-    if (!live || !base) return;
-    const id = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(id);
-  }, [load, live, base]);
+    setSnapshot(null);
+    setProblem(null);
+    setChosen(null);
+    slow.current = { round: 0, history: [], messages: [] };
+    seen.current = null;
+  }, [tenantId, projectId, live]);
+
+  const read = useCallback(async (): Promise<{ next: Snapshot; problem: string | null } | null> => {
+    if (!live || !tenantId || !projectId) return null;
+    const base = `/tenants/${tenantId}/projects/${projectId}`;
+    let failed: string | null = null;
+    const soft = async <T,>(path: string, fallback: T): Promise<T> => {
+      try {
+        return await apiFetch<T>(path);
+      } catch (error) {
+        failed = error instanceof ApiError && error.status === 401
+          ? 'You are signed out. Sign in again to see what is going on.'
+          : 'Some of this could not be read, so it may be incomplete. It is tried again by itself.';
+        return fallback;
+      }
+    };
+
+    const campaigns = asList<Campaign>(await soft(`${base}/coordination/campaigns`, []));
+    const [plan, runtimes, stops, leases, workItems, ...packages] = await Promise.all([
+      soft<PlanStatus | null>(`${base}/coordination/plan-status`, null),
+      soft<unknown>(`${base}/coordination/runtimes`, []),
+      soft<unknown>(`${base}/coordination/stops`, []),
+      soft<unknown>(`${base}/coordination/leases`, []),
+      soft<unknown>(`${base}/work-items`, []),
+      ...campaigns.filter((campaign) => ['Active', 'Proposed'].includes(campaign.status)).map((campaign) => soft<unknown>(`${base}/coordination/campaigns/${campaign.id}/packages`, [])),
+    ]);
+    if (slow.current.round % STEPS_EVERY === 0) {
+      const [history, channels] = await Promise.all([soft<unknown>(`${base}/history?limit=${STEPS}`, slow.current.history), soft<unknown>(`${base}/coordination/channels`, [])]);
+      const busy = asChannelList(channels).filter((channel) => channel.sequenceHighWatermark > 0).slice(0, 12);
+      const pages = await Promise.all(busy.map((channel) =>
+        soft<unknown>(`${base}/coordination/channels/${channel.id}/messages?afterSequence=${Math.max(0, channel.sequenceHighWatermark - 20)}&limit=20`, [])));
+      slow.current = { ...slow.current, history: asList(history), messages: pages.flatMap(asMessageList) };
+    }
+    slow.current.round += 1;
+
+    return {
+      problem: failed,
+      next: {
+        plan,
+        runtimes: asList(runtimes),
+        stopped: new Set(asList<AgentStop>(stops).map((stop) => stop.agentId)),
+        leases: asList(leases),
+        packages: packages.flatMap((batch) => asList<WorkPackageStatus>(batch)),
+        workItems: asList(workItems),
+        history: slow.current.history,
+        messages: slow.current.messages,
+        at: Date.now(),
+      },
+    };
+  }, [live, tenantId, projectId]);
 
   useEffect(() => {
-    if (freshIds.size === 0) return;
-    const id = window.setTimeout(() => setFreshIds(new Set()), 2200);
-    return () => window.clearTimeout(id);
-  }, [freshIds]);
+    let cancelled = false;
+    let timer: number | undefined;
+    const round = async () => {
+      // Nobody looks at a hidden page.
+      if (!document.hidden) {
+        const answer = await read();
+        if (cancelled) return;
+        if (answer) {
+          setSnapshot(answer.next);
+          setProblem(answer.problem);
+        }
+      }
+      timer = window.setTimeout(() => void round(), POLL_MS);
+    };
+    const back = () => {
+      if (document.hidden) return;
+      window.clearTimeout(timer);
+      void round();
+    };
+    void round();
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', back);
+    };
+  }, [read]);
 
-  const now = Date.now();
-  const runtimes = snapshot.runtimes.length ? snapshot.runtimes : contextRuntimes;
-  const activeRuntimes = runtimes.filter((r) => isOnline(r, now) && !snapshot.stopped.has(r.principalId));
-  const campaignById = useMemo(() => {
-    const map = new Map<string, Campaign>();
-    for (const c of campaigns) map.set(c.id, c);
-    return map;
-  }, [campaigns]);
+  const actors = useMemo(() => (snapshot ? whoDoesWhat({ ...snapshot, nameOf }, snapshot.at) : []), [snapshot, nameOf]);
+  const onlyProgress = useMemo(() => progressSteps(snapshot?.history ?? []), [snapshot?.history]);
+  const feed = useMemo(() => (snapshot ? latestSteps(snapshot, onlyProgress, nameOf) : []), [snapshot, onlyProgress, nameOf]);
 
-  const feed = useMemo(() => buildFeed(snapshot, campaignById), [snapshot, campaignById]);
+  useEffect(() => {
+    if (!snapshot) return;
+    const before = seen.current;
+    seen.current = new Set(feed.map((entry) => entry.id));
+    if (!before) return;
+    const added = feed.filter((entry) => !before.has(entry.id)).map((entry) => entry.id);
+    if (added.length > 0) setFresh(new Set(added));
+  }, [feed, snapshot]);
 
-  const planLabel = snapshot.planStatus?.currentPlanVersion
-    ? `v${versionName(snapshot.planStatus.currentVersion, snapshot.planStatus.currentPlanVersion)}`
-    : '—';
+  const now = snapshot?.at ?? Date.now();
+  const counts = (Object.keys(LIVE_STATES) as LiveState[]).map((state) => ({ state, count: actors.filter((actor) => actor.state === state).length })).filter((entry) => entry.count > 0);
+  const needs = actors.flatMap((actor) => actor.jobs.filter((job) => job.state === 'stuck').map((job) => ({ actor, job })));
+  const selected = actors.find((actor) => actor.id === chosen) ?? actors[0] ?? null;
+  const oldest = snapshot?.history.at(-1);
+  const cutOff = snapshot !== null && snapshot.history.length >= STEPS && oldest !== undefined && new Date(oldest.at).getTime() > now - hours * 3_600_000;
 
   return (
-    <div className="live-ops space-y-6">
-      <section className="live-ops-hero panel relative overflow-hidden rounded-2xl px-6 py-7">
-        <div className="live-ops-scan" aria-hidden="true" />
-        <div className="relative flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-2xl">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">
-              Live operations
-            </p>
-            <h2 className="font-display mt-2 text-3xl font-bold tracking-tight text-[var(--ink)] sm:text-4xl">
-              Who is doing what
-            </h2>
-            <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">
-              Active agents, the path scopes they lease, and recent coordination activity — polled every{' '}
-              {POLL_MS / 1000}s. Agent workthroughs are claims, not acceptance.
+    <div className="space-y-6">
+      <section className="panel rounded-2xl px-6 py-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">Live</p>
+            <h2 className="font-display mt-2 text-3xl font-bold tracking-tight">Who is doing what</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
+              What agents and people told DevWeave. An agent that says nothing is shown with its last step, not as busy.
             </p>
           </div>
-          <div className="flex flex-col items-end gap-2 text-right">
-            <span className={`live-ops-pulse ${live ? 'is-live' : ''}`}>
+          <div className="sm:text-right">
+            <span className={`live-ops-pulse ${live && !problem ? 'is-live' : ''}`}>
               <span className="live-ops-pulse-dot" aria-hidden="true" />
-              {live ? (loading ? 'Refreshing…' : 'Streaming via poll') : 'Preview mode'}
+              {!live ? 'Not connected' : snapshot ? `Updated ${new Date(snapshot.at).toLocaleTimeString()}` : 'Reading…'}
             </span>
-            <p className="font-mono text-[11px] text-[var(--muted)]">
-              Plan {planLabel}
-              {lastRefreshAt ? ` · ${formatWhen(lastRefreshAt)}` : ''}
-              {tick > 0 ? ` · #${tick}` : ''}
-            </p>
-            <button type="button" className="btn btn-ghost" disabled={!live || loading} onClick={() => void load()}>
-              Refresh now
-            </button>
+            {snapshot?.plan?.currentPlanVersion ? (
+              <p className="mt-2 text-xs text-[var(--muted)]">Plan v{versionName(snapshot.plan.currentVersion, snapshot.plan.currentPlanVersion)}</p>
+            ) : null}
           </div>
         </div>
-
-        <div className="relative mt-6 grid gap-3 sm:grid-cols-4">
-          <Stat label="Agents online" value={String(activeRuntimes.length)} hint={`${runtimes.length} connected before`} />
-          <Stat label="Open leases" value={String(snapshot.leases.length)} hint="Exclusive path scopes" />
-          <Stat
-            label="Work packages"
-            value={String(snapshot.packages.length)}
-            hint={`${campaigns.filter((c) => c.status.toLowerCase() === 'active').length} active campaigns`}
-          />
-          <Stat
-            label="Channels"
-            value={String(snapshot.channels.length)}
-            hint={`${snapshot.messages.length} recent messages`}
-          />
-        </div>
-
-        {!live ? (
-          <p className="relative mt-4 text-sm text-amber-900">
-            Sign in with a live Owner session to stream pilot coordination. Diagram and feed stay empty until then.
+        {counts.length > 0 ? (
+          <p className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-sm" aria-label="How many">
+            {counts.map(({ state, count }) => <span key={state}><strong>{count}</strong> {LIVE_STATES[state].word.toLowerCase()}</span>)}
           </p>
         ) : null}
-        {error ? (
-          <p role="alert" className="relative mt-4 text-sm text-[var(--danger)]">
-            {error}
-          </p>
-        ) : null}
+        {problem ? <p role="alert" className="mt-4 text-sm text-amber-900">{problem}</p> : null}
       </section>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <Panel
-          title="Relationship map"
-          subtitle="Campaign → work packages → leases → agents/runtimes"
-          actions={
-            <Link className="text-xs font-semibold text-[var(--signal)] hover:underline" to="/coordination">
-              Coordination →
-            </Link>
-          }
-        >
-          <OperationsDiagram
-            campaigns={campaigns}
-            packages={snapshot.packages}
-            leases={snapshot.leases}
-            runtimes={runtimes}
-            planStatus={snapshot.planStatus}
-          />
-        </Panel>
+      {needs.length > 0 ? (
+        <ul aria-label="Needs you" className="space-y-2">
+          {needs.map(({ actor, job }) => (
+            <li key={`${actor.id} ${job.id}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-xl bg-rose-50 px-5 py-3 text-sm text-rose-900">
+              <span className="min-w-0 break-words"><strong>{actor.name}</strong> is stuck on “{job.title}”{job.why ? `: ${job.why}` : '.'}</span>
+              <Link className="font-semibold underline" to={job.to}>Help it on</Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)]">
+        <div className="min-w-0">
         <Panel
-          title="Activity stream"
-          subtitle="Messages and agent workthrough claims · auto-refresh"
+          title="Agents and people"
+          subtitle="What they did, what they have in hand, and until when. Choose one to see more."
           actions={
-            <Link className="text-xs font-semibold text-[var(--signal)] hover:underline" to="/plan-versions">
-              Plan versions →
-            </Link>
+            <label className="hidden text-xs font-semibold text-[var(--muted)] md:block">
+              Look back{' '}
+              <select className="field ml-1 inline-block w-auto py-1 text-xs" value={hours} onChange={(event) => setHours(Number(event.target.value))}>
+                {SPANS.map((span) => <option key={span.hours} value={span.hours}>{span.name}</option>)}
+              </select>
+            </label>
           }
         >
-          {feed.length === 0 ? (
-            <EmptyState
-              label={
-                live
-                  ? 'No recent messages, leases, or workthroughs yet.'
-                  : 'Activity appears here when the live API is connected.'
-              }
-            />
-          ) : (
-            <ol className="live-ops-feed max-h-[34rem] divide-y divide-[var(--line)] overflow-y-auto">
-              {feed.map((item) => (
-                <li
-                  key={item.id}
-                  className={`live-ops-feed-item px-5 py-3.5 ${freshIds.has(item.id) ? 'is-fresh' : ''}`}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <FeedKindBadge kind={item.kind} />
-                    {item.claim ? (
-                      <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-900">
-                        Agent claim · not acceptance
-                      </span>
-                    ) : null}
-                    <span className="ml-auto font-mono text-[10px] text-[var(--muted)]">{formatWhen(item.at)}</span>
-                  </div>
-                  <p className="mt-1.5 text-sm font-semibold text-[var(--ink)]">{item.title}</p>
-                  <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">{item.detail}</p>
-                  {item.link ? <Link className="mt-1 inline-block text-xs font-semibold text-[var(--signal)] hover:underline" to={item.link.to}>{item.link.text}</Link> : null}
-                </li>
-              ))}
-            </ol>
-          )}
+          {!live ? <EmptyState label="Sign in to see who is working." />
+            : !snapshot ? <EmptyState label="Reading…" />
+            : actors.length === 0 ? <EmptyState label="Nobody has started anything yet. An agent shows up here as soon as it connects." />
+            : <WhoTimeline actors={actors} chosen={selected?.id ?? null} onChoose={setChosen} hours={hours} now={now} />}
+          {cutOff ? <p className="border-t border-[var(--line)] px-5 py-3 text-xs text-[var(--muted)]">A lot happened, so steps from before {whenWords(oldest.at, new Date(now))} are not shown. Activity has them.</p> : null}
         </Panel>
+        </div>
+
+        {/* Next to both on a wide screen. On a narrow one it comes right after the rows it belongs to. */}
+        <div className="min-w-0 xl:row-span-2">
+          {selected ? <div className="panel overflow-hidden rounded-2xl xl:sticky xl:top-6"><WhoDetail actor={selected} onlyProgress={onlyProgress} now={now} /></div> : null}
+        </div>
+
+        <div className="min-w-0">
+          <Panel title="What just happened" subtitle="Newest first. A report is what an agent says, not a check." actions={<Link className="text-xs font-semibold text-[var(--signal)] hover:underline" to="/activity">See all →</Link>}>
+            {feed.length === 0 ? <EmptyState label={live ? 'Nothing happened yet.' : 'Steps appear here once you are signed in.'} /> : (
+              <ol className="max-h-[34rem] divide-y divide-[var(--line)] overflow-y-auto">
+                {feed.map((entry) => (
+                  <li key={entry.id} className={`live-ops-feed-item px-5 py-3 text-sm ${fresh.has(entry.id) ? 'is-fresh' : ''}`}>
+                    <p className="break-words"><span className="font-semibold">{entry.who}</span> {entry.what}{entry.subject ? <span className="font-semibold"> {entry.subject}</span> : null}</p>
+                    {entry.detail ? <p className="mt-0.5 break-words text-[var(--muted)]">{entry.detail}</p> : null}
+                    <p className="mt-0.5 text-xs text-[var(--muted)]">
+                      {whenWords(entry.at, new Date(now))}
+                      {entry.link ? <> · <Link className="font-semibold text-[var(--signal)] hover:underline" to={entry.link.to}>{entry.link.text}</Link></> : null}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Panel>
+        </div>
       </div>
     </div>
   );
 }
 
-function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {
-  return (
-    <div className="rounded-xl border border-[var(--line)] bg-white/70 px-4 py-3">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">{label}</p>
-      <p className="font-display mt-1 text-2xl font-bold tabular-nums">{value}</p>
-      <p className="mt-0.5 text-[11px] text-[var(--muted)]">{hint}</p>
-    </div>
-  );
-}
-
-function FeedKindBadge({ kind }: { kind: FeedKind }) {
-  const label =
-    kind === 'message'
-      ? 'Message'
-      : kind === 'workthrough'
-        ? 'Workthrough'
-        : kind === 'lease'
-          ? 'Lease'
-          : 'Runtime';
-  return <StateBadge value={label} />;
-}
-
-function buildFeed(
-  snapshot: LiveSnapshot,
-  campaignById: Map<string, Campaign>,
-): FeedItem[] {
-  const items: FeedItem[] = [];
-
-  for (const msg of snapshot.messages) {
-    const channel = snapshot.channels.find((c) => c.id === msg.channelId);
-    const metaPreview = summarizeCoordinationPayload(messagePayloadText(msg));
-    items.push({
-      id: `msg:${msg.id}`,
-      kind: 'message',
-      at: msg.createdAt,
-      title: `${msg.messageType} · seq ${msg.sequence}`,
-      detail: [
-        channel ? `${channel.channelType} channel ${shortId(channel.id)}` : shortId(msg.channelId),
-        msg.runtimeId && msg.runtimeId !== '00000000-0000-0000-0000-000000000000'
-          ? `runtime ${shortId(msg.runtimeId)}`
-          : null,
-        metaPreview || null,
-      ]
-        .filter(Boolean)
-        .join(' · '),
-      tone: 'signal',
-    });
-  }
-
-  for (const pkg of snapshot.packages) {
-    const wt = pkg.latestWorkthrough;
-    if (!wt) continue;
-    const campaign = campaignById.get(pkg.campaignId);
-    items.push({
-      id: `wt:${wt.id}`,
-      kind: 'workthrough',
-      at: wt.recordedAt,
-      title: `${pkg.objective} · ${wt.kind === 'Blocked' ? 'stuck' : 'works'}`,
-      detail: [
-        campaign?.objective ?? shortId(pkg.campaignId),
-        wt.outcome,
-        wt.kind === 'Blocked' && wt.blockedReason ? `Blocked: ${wt.blockedReason}` : null,
-        wt.whatSucceeded ? `Succeeded: ${wt.whatSucceeded}` : null,
-      ]
-        .filter(Boolean)
-        .join(' · '),
-      tone: wt.kind === 'Blocked' ? 'warn' : 'ok',
-      claim: true,
-      link: wt.changeSetId ? { to: `/source-control#package-${pkg.id}`, text: 'See its commit' } : undefined,
-    });
-  }
-
-  for (const lease of snapshot.leases) {
-    const pkg = snapshot.packages.find((p) => p.id === lease.workPackageId);
-    items.push({
-      id: `lease:${lease.id}`,
-      kind: 'lease',
-      at: lease.createdAt ?? lease.expiresAt,
-      title: `Taken: ${pkg?.objective ?? 'work of another campaign'}`,
-      detail: `${lease.resourceScope}, by ${snapshot.runtimes.find((runtime) => runtime.id === lease.runtimeId)?.runtimeClass ?? 'an agent'}, until ${formatWhen(lease.expiresAt)}`,
-      tone: 'neutral',
-    });
-  }
-
-  for (const runtime of snapshot.runtimes) {
-    if (!runtime.lastHeartbeatAt) continue;
-    items.push({
-      id: `runtime:${runtime.id}:${runtime.lastHeartbeatAt}`,
-      kind: 'runtime',
-      at: runtime.lastHeartbeatAt,
-      title: `${runtime.runtimeClass} heartbeat`,
-      detail: `${runtime.status} · agent ${shortId(runtime.principalId)}`,
-      tone: isOnline(runtime, Date.now()) ? 'ok' : 'warn',
-    });
-  }
-
-  return items
-    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
-    .slice(0, 36);
-}
-
-type DiagramNode = {
-  id: string;
-  lane: 0 | 1 | 2 | 3;
-  label: string;
-  sub: string;
-  dim?: boolean;
-};
-
-function OperationsDiagram({
-  campaigns,
-  packages,
-  leases,
-  runtimes,
-  planStatus,
-}: {
-  campaigns: Campaign[];
-  packages: WorkPackageStatus[];
-  leases: Lease[];
-  runtimes: Runtime[];
-  planStatus: PlanStatus | null;
-}) {
-  const now = Date.now();
-  const activeCampaigns = campaigns
-    .filter((c) => {
-      const s = c.status.toLowerCase();
-      return s === 'active' || s === 'proposed' || s === 'suspended';
-    })
-    .slice(0, 6);
-
-  const packageById = new Map(packages.map((p) => [p.id, p]));
-  const campaignPlan = new Map(
-    (planStatus?.campaigns ?? []).map((c) => [c.id, c] as const),
-  );
-
-  const campaignNodes: DiagramNode[] = activeCampaigns.map((c) => {
-    const ps = campaignPlan.get(c.id);
-    const objective = (c.objective ?? '').trim();
+/** The steps of the history, with what agents wrote to each other. */
+function latestSteps(snapshot: Snapshot, onlyProgress: ReadonlySet<string>, nameOf: (id?: string | null) => string): FeedEntry[] {
+  // The same names as on the timeline. The history knows people by the name they have.
+  const agentName = (id: string) => {
+    const label = nameOf(id);
+    return label.endsWith(' (agent)') ? label.replace(/ \(agent\)$/, '') : null;
+  };
+  const steps = snapshot.history.map((entry): FeedEntry => {
+    const work = entry.action === 'change_set.recorded' ? snapshot.packages.find((candidate) => candidate.objective === entry.subject) : undefined;
     return {
-      id: `c:${c.id}`,
-      lane: 0,
-      label: objective ? objective.slice(0, 42) : shortId(c.id),
-      sub: ps
-        ? `${c.status} · plan v${versionName(ps.version, ps.planVersion)}${ps.onCurrentPlan ? '' : ' · behind'}`
-        : c.status,
-      dim: ps ? !ps.onCurrentPlan : false,
+      id: entry.id,
+      at: entry.at,
+      who: agentName(entry.actorId) ?? entry.actor,
+      what: onlyProgress.has(entry.id) ? 'still works on' : historyWords(entry),
+      subject: entry.subject ?? null,
+      detail: historyDetail(entry),
+      link: entry.action !== 'change_set.recorded' ? null : { to: work ? `/source-control#package-${work.id}` : '/source-control#work', text: 'See its commit' },
     };
   });
-
-  const shownPackages = packages.slice(0, 10);
-  const packageNodes: DiagramNode[] = shownPackages.map((p) => ({
-    id: `p:${p.id}`,
-    lane: 1,
-    label: p.objective || p.key,
-    sub: `${leases.some((lease) => lease.workPackageId === p.id) ? 'Taken' : p.status}${p.canProgress ? '' : ' · blocked'}`,
-    dim: !p.onCurrentPlan || !p.canProgress,
+  const messages = snapshot.messages.map((message): FeedEntry => ({
+    id: message.id,
+    at: message.createdAt,
+    who: nameOf(message.senderId).replace(/ \(agent\)$/, ''),
+    what: 'wrote to the others:',
+    subject: null,
+    detail: summarizeCoordinationPayload(messagePayloadText(message)) || null,
+    link: { to: '/coordination', text: 'Open the conversation' },
   }));
-
-  const leaseNodes: DiagramNode[] = leases.slice(0, 10).map((l) => ({
-    id: `l:${l.id}`,
-    lane: 2,
-    label: (l.resourceScope ?? shortId(l.id)).slice(0, 36),
-    sub: `until ${formatWhen(l.expiresAt)}`,
-  }));
-
-  const runtimeNodes: DiagramNode[] = runtimes.slice(0, 10).map((r) => ({
-    id: `r:${r.id}`,
-    lane: 3,
-    label: r.runtimeClass,
-    sub: presenceWords(r, now),
-    dim: !isOnline(r, now),
-  }));
-
-  const nodes = [...campaignNodes, ...packageNodes, ...leaseNodes, ...runtimeNodes];
-  const laneCounts = [0, 0, 0, 0];
-  const positions = new Map<string, { x: number; y: number }>();
-  const laneX = [36, 250, 464, 678];
-  const rowH = 58;
-  const cardW = 186;
-  const cardH = 46;
-
-  for (const node of nodes) {
-    const row = laneCounts[node.lane]++;
-    positions.set(node.id, { x: laneX[node.lane], y: 48 + row * rowH });
-  }
-
-  const height = Math.max(220, 56 + Math.max(...laneCounts, 1) * rowH);
-
-  type Edge = { from: string; to: string; kind: 'plan' | 'lease' | 'hold' };
-  const edges: Edge[] = [];
-
-  for (const pkg of shownPackages) {
-    if (positions.has(`c:${pkg.campaignId}`) && positions.has(`p:${pkg.id}`)) {
-      edges.push({ from: `c:${pkg.campaignId}`, to: `p:${pkg.id}`, kind: 'plan' });
-    }
-  }
-  for (const lease of leases) {
-    if (positions.has(`p:${lease.workPackageId}`) && positions.has(`l:${lease.id}`)) {
-      edges.push({ from: `p:${lease.workPackageId}`, to: `l:${lease.id}`, kind: 'lease' });
-    }
-    if (positions.has(`l:${lease.id}`) && positions.has(`r:${lease.runtimeId}`)) {
-      edges.push({ from: `l:${lease.id}`, to: `r:${lease.runtimeId}`, kind: 'hold' });
-    } else if (packageById.has(lease.workPackageId) && positions.has(`r:${lease.runtimeId}`)) {
-      // package may be truncated from diagram; still try lease→runtime
-      if (positions.has(`l:${lease.id}`)) {
-        edges.push({ from: `l:${lease.id}`, to: `r:${lease.runtimeId}`, kind: 'hold' });
-      }
-    }
-  }
-
-  if (nodes.length === 0) {
-    return (
-      <div className="px-5 py-12 text-center text-sm text-[var(--muted)]">
-        No campaigns, packages, leases, or runtimes to diagram yet.
-      </div>
-    );
-  }
-
-  const laneLabels = ['Campaign', 'Work package', 'Lease / scope', 'Runtime'];
-
-  return (
-    <div className="live-ops-diagram overflow-x-auto px-3 py-4">
-      <svg
-        viewBox={`0 0 900 ${height}`}
-        className="min-w-[720px] w-full"
-        role="img"
-        aria-label="Campaign to work package to lease to runtime diagram"
-      >
-        {laneLabels.map((label, i) => (
-          <text
-            key={label}
-            x={laneX[i] + cardW / 2}
-            y={22}
-            textAnchor="middle"
-            className="fill-[var(--muted)]"
-            style={{ fontSize: 11, fontFamily: 'IBM Plex Mono, monospace', fontWeight: 600 }}
-          >
-            {label}
-          </text>
-        ))}
-
-        {edges.map((edge) => {
-          const a = positions.get(edge.from);
-          const b = positions.get(edge.to);
-          if (!a || !b) return null;
-          const x1 = a.x + cardW;
-          const y1 = a.y + cardH / 2;
-          const x2 = b.x;
-          const y2 = b.y + cardH / 2;
-          const mx = (x1 + x2) / 2;
-          const stroke =
-            edge.kind === 'hold' ? 'var(--signal)' : edge.kind === 'lease' ? '#0ea5a0' : '#8aa0b5';
-          return (
-            <path
-              key={`${edge.from}-${edge.to}`}
-              d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`}
-              fill="none"
-              stroke={stroke}
-              strokeWidth={edge.kind === 'hold' ? 2 : 1.4}
-              strokeOpacity={0.75}
-              className={edge.kind === 'hold' ? 'live-ops-edge-hold' : undefined}
-            />
-          );
-        })}
-
-        {nodes.map((node) => {
-          const pos = positions.get(node.id)!;
-          const fill =
-            node.lane === 0
-              ? '#f0f7f6'
-              : node.lane === 1
-                ? '#ffffff'
-                : node.lane === 2
-                  ? '#e8f6f4'
-                  : '#f7fafc';
-          const stroke =
-            node.lane === 2 ? 'var(--signal)' : node.dim ? 'var(--line)' : '#b7c5d6';
-          return (
-            <g key={node.id} opacity={node.dim ? 0.55 : 1} className="live-ops-node">
-              <rect
-                x={pos.x}
-                y={pos.y}
-                width={cardW}
-                height={cardH}
-                rx={10}
-                fill={fill}
-                stroke={stroke}
-                strokeWidth={1.5}
-              />
-              <text
-                x={pos.x + 12}
-                y={pos.y + 18}
-                style={{ fontSize: 12, fontFamily: 'Syne, Sora, sans-serif', fontWeight: 700 }}
-                className="fill-[var(--ink)]"
-              >
-                {truncate(node.label, 22)}
-              </text>
-              <text
-                x={pos.x + 12}
-                y={pos.y + 34}
-                style={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' }}
-                className="fill-[var(--muted)]"
-              >
-                {truncate(node.sub, 28)}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-    </div>
-  );
-}
-
-function truncate(value: string, max: number): string {
-  if (value.length <= max) return value;
-  return `${value.slice(0, max - 1)}…`;
+  return [...steps, ...messages].sort((left, right) => new Date(right.at).getTime() - new Date(left.at).getTime()).slice(0, FEED);
 }

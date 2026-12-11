@@ -115,13 +115,10 @@ describe('Plan review', () => {
 });
 
 describe('Live', () => {
-  it('leads from a report to its commit', async () => {
-    workspace.current = { ...workspace.current, campaigns: [{ id: 'k1', objective: 'Open the shop', status: 'Active', executionMode: 'Mediated', baselineId: 'b', createdAt: '2026-12-02T10:00:00Z' }] };
-    answers[`${PROJECT}/coordination/campaigns`] = workspace.current.campaigns;
-    answers[`${PROJECT}/coordination/campaigns/k1/packages`] = [{
-      id: 'w1', campaignId: 'k1', key: 'checkout', objective: 'Build checkout', status: 'Available', workItemIds: [],
-      latestWorkthrough: { id: 'r1', workPackageId: 'w1', recordedBy: 'bot', kind: 'Succeeded', outcome: 'Done', whatSucceeded: '', blockedReason: null, steps: [], changeSetId: 's1', recordedAt: '2026-12-09T10:00:00Z' },
-    }];
+  it('leads from a commit to the work it belongs to', async () => {
+    answers[`${PROJECT}/coordination/campaigns`] = [{ id: 'k1', objective: 'Open the shop', status: 'Active' }];
+    answers[`${PROJECT}/coordination/campaigns/k1/packages`] = [{ id: 'w1', campaignId: 'k1', key: 'checkout', objective: 'Build checkout', status: 'Available', workItemIds: [] }];
+    answers[`${PROJECT}/history?limit=200`] = [{ id: 'h1', at: '2026-12-09T10:00:00Z', actorId: 'bot', actor: 'Builder', byAgent: true, action: 'change_set.recorded', subject: 'Build checkout', detail: 'Commit 4f1c2d3' }];
     open(<LiveOperationsPage />);
     expect((await screen.findByRole('link', { name: 'See its commit' })).getAttribute('href')).toBe('/source-control#package-w1');
   });

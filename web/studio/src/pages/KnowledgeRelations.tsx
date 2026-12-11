@@ -1,7 +1,5 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AgentPushCallout } from '../components/AgentPushCallout';
-import { KnowledgeRelationBoard } from '../components/KnowledgeRelationBoard';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { MetaLine } from '../components/MetaLine';
@@ -13,7 +11,8 @@ import { shortId } from '../lib/format';
 import { describeDetails } from '../lib/relations';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
-export function RelationsPage() {
+/** The relation list that used to be its own page, shown with the knowledge it connects. */
+export function KnowledgeRelations() {
   const { relationships, knowledge, channels } = useWorkspace();
   const postedMessages = useMemo(() => channelMessageCount(channels), [channels]);
   const phrases = useRelationPhrases();
@@ -28,27 +27,12 @@ export function RelationsPage() {
   const shown = showRemoved ? relationships : relationships.filter((rel) => rel.status === 'Active');
 
   return (
-    <div className="space-y-6">
-      <KnowledgeRelationBoard />
+    <div id="relations" className="scroll-mt-6 space-y-6">
       <RelationProposalsPanel />
-      <section className="panel rounded-2xl p-5" aria-labelledby="relations-explainer-title">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--signal)]">02 / Connect the plan</p>
-        <h2 id="relations-explainer-title" className="font-display mt-2 text-xl font-bold">Relations explain how knowledge fits together</h2>
-        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
-          Each arrow connects a source knowledge item to a target knowledge item in this project. The label tells you
-          what the connection means. A relation type must be registered and active, with permitted source and target
-          types. Work-item dependencies are separate from these knowledge relations.
-        </p>
-        <p className="mt-3 text-xs leading-relaxed text-[var(--muted)]">
-          For example, a component satisfies a requirement, a test case verifies it, and a screen serves a persona.
-          The board on this page is where you connect two knowledge items: click one, then the other, then the sentence that is true.
-          Fullscreen gives that board the whole window. Agents add relations with the first plan, and after that propose them here for you to accept.
-        </p>
-        <Link to="/knowledge" className="mt-4 inline-flex text-sm font-semibold text-[var(--signal)] hover:underline">
-          Open the knowledge items →
-        </Link>
-      </section>
-      <AgentPushCallout pendingPlanImports={0} channelMessageCount={postedMessages} />
+      <p className="text-sm leading-relaxed text-[var(--muted)]">
+        Click one knowledge item on the board, then the other, then the sentence that is true. A component satisfies a
+        requirement, a test case verifies it, and a screen serves a persona. Work-item dependencies stay separate.
+      </p>
       <Panel title="Which relation to use" subtitle="What each one means and what it may connect. Anything else is refused.">
         <RelationGuide />
       </Panel>

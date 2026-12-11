@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ProgressCard } from '../components/areas/ProgressCard';
 import { WaitingList } from '../components/areas/WaitingList';
 import { WorkingCard } from '../components/areas/WorkingCard';
+import { OpenStandardsCard } from '../components/areas/OpenStandardsCard';
 import { PlanPictures } from '../components/areas/PlanPictures';
 import { PlanVersionStatusCard } from '../components/PlanVersionStatusCard';
 import { SpecStatusCard } from '../components/SpecStatusCard';
@@ -28,7 +29,7 @@ export function AreaPage({ area: id }: { area: Exclude<AreaId, 'today'> }) {
       </header>
       {id === 'monitor' && live && project ? <HowItGoes /> : <WaitingList area={id} />}
       {live && project ? (
-        id === 'design' ? <><PlanPictures pages={pages} /><div className="grid items-start gap-6 lg:grid-cols-2"><PlanVersionStatusCard /><SpecStatusCard /></div></>
+        id === 'design' ? <><PlanPictures pages={pages} /><OpenStandardsCard /><div className="grid items-start gap-6 lg:grid-cols-2"><PlanVersionStatusCard /><SpecStatusCard /></div></>
           : id === 'setup' ? <Connections />
           : null
       ) : null}

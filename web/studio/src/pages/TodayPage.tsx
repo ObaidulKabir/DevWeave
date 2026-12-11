@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ProgressCard } from '../components/areas/ProgressCard';
+import { OpenStandardsCard } from '../components/areas/OpenStandardsCard';
 import { SinceCard } from '../components/areas/SinceCard';
 import { WaitingList } from '../components/areas/WaitingList';
 import { WorkingCard } from '../components/areas/WorkingCard';
@@ -49,6 +50,7 @@ export function TodayPage() {
             <div className="space-y-6">
               <ProgressCard workItems={snapshot?.workItems ?? null} milestones={milestones} coverage={coverage?.find((row) => row.projectId === projectId) ?? null} now={new Date(snapshot?.at ?? Date.now())} />
               <WorkingCard snapshot={snapshot} />
+              <OpenStandardsCard />
             </div>
           </div>
           <SinceCard snapshot={snapshot} since={since} />

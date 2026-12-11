@@ -46,14 +46,14 @@ export function StoppedWorkPanel({ tenantId, projectId, knowledge, onDone }: {
   const keyOf = new Map(knowledge.map((item) => [item.id, item.key]));
   // The report also names the work itself. That is listed below by its name, so only items of the design are named here.
   const changed = [...new Set((report?.findings ?? []).flatMap((finding) => keyOf.get(finding.itemId) ?? []))];
-  const continued = (stopped?.decisions ?? []).filter((decision) => decision.continuationWorkPackageId).length;
+  const continued = (stopped?.decisions ?? []).filter((decision) => decision.kind.startsWith('Continue')).length;
   return (
     <Panel title="What the last lock did to running work" subtitle="Work that still fits goes on by itself. The rest waits here until you say what happens to it.">
       {!report ? (
         <EmptyState label="Nothing was stopped. A lock that changes the design can stop work." />
       ) : (
         <div className="space-y-4 p-5">
-          {changed.length > 0 ? <p className="text-sm">Changed, or reached by the change: {changed.join(', ')}.</p> : null}
+          {changed.length > 0 ? <p className="text-sm">Connected to what changed: {changed.join(', ')}.</p> : null}
           {continued > 0 ? (
             <p className="text-sm text-teal-900">
               {continued} {continued === 1 ? 'piece of work goes' : 'pieces of work go'} on with the current plan.

@@ -178,6 +178,19 @@ public sealed class PlanRebaseDecision
     public string Reason { get; }
     public WorkPackageId? ContinuationWorkPackageId { get; private set; }
 
+    /// <summary>The plan version under which the work goes on as it is, without a new package. Null for every other decision.</summary>
+    public Guid? GoesOnUnder { get; private set; }
+
+    /// <summary>Something the work depends on changed, so its agent should check that it still fits.</summary>
+    public bool AsksToCheck { get; private set; }
+
+    /// <summary>When an agent confirmed that it read the changed design, for a decision that asks for that.</summary>
+    public DateTimeOffset? ReadAgainAt { get; private set; }
+    public PrincipalId? ReadAgainBy { get; private set; }
+
+    /// <summary>What the change means for the work, in the words of the agent that read it.</summary>
+    public string? ReadAgainNote { get; private set; }
+
     private PlanRebaseDecision(
         PlanRebaseDecisionId id,
         TenantId tenantId,
@@ -226,6 +239,40 @@ public sealed class PlanRebaseDecision
             authorizedBy,
             DateTimeOffset.UtcNow,
             reason.Trim());
+    }
+
+    /// <summary>A lock that lets work go on as it is: same package, same campaign, same leases.</summary>
+    public static PlanRebaseDecision LetGoOn(
+        TenantId tenantId,
+        ProjectId projectId,
+        WorkPackageId workPackageId,
+        ImpactAnalysisReportId impactReportId,
+        PlanBaseline version,
+        PrincipalId authorizedBy,
+        string reason,
+        bool asksToCheck)
+    {
+        var decision = Authorize(tenantId, projectId, workPackageId, impactReportId, PlanRebaseDecisionKind.ContinueUnchanged, authorizedBy, reason);
+        decision.GoesOnUnder = version.Id.Value;
+        decision.AsksToCheck = asksToCheck;
+        return decision;
+    }
+
+    public void ConfirmReadAgain(PrincipalId reader, string note)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        if (!RequiresContextRefresh)
+            throw new InvalidOperationException("This work does not wait for its design to be read again.");
+        if (string.IsNullOrWhiteSpace(note))
+            throw new ArgumentException("Say what the change means for this work.", nameof(note));
+        if (note.Trim().Length > 2000)
+            throw new ArgumentException("Say what the change means in at most 2000 characters.", nameof(note));
+        if (ReadAgainAt is not null)
+            return;
+
+        ReadAgainAt = DateTimeOffset.UtcNow;
+        ReadAgainBy = reader;
+        ReadAgainNote = note.Trim();
     }
 
     public void AttachContinuation(WorkPackageId continuationWorkPackageId)

@@ -15,6 +15,7 @@ import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { ApiError, apiFetch } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
+import { versionName } from '../lib/plan';
 import type {
   AgentStop,
   Campaign,
@@ -220,7 +221,7 @@ export function LiveOperationsPage() {
   const feed = useMemo(() => buildFeed(snapshot, campaignById), [snapshot, campaignById]);
 
   const planLabel = snapshot.planStatus?.currentPlanVersion
-    ? `v${snapshot.planStatus.currentPlanVersion}`
+    ? `v${versionName(snapshot.planStatus.currentVersion, snapshot.planStatus.currentPlanVersion)}`
     : '—';
 
   return (
@@ -491,7 +492,7 @@ function OperationsDiagram({
       lane: 0,
       label: objective ? objective.slice(0, 42) : shortId(c.id),
       sub: ps
-        ? `${c.status} · plan v${ps.planVersion}${ps.onCurrentPlan ? '' : ' · behind'}`
+        ? `${c.status} · plan v${versionName(ps.version, ps.planVersion)}${ps.onCurrentPlan ? '' : ' · behind'}`
         : c.status,
       dim: ps ? !ps.onCurrentPlan : false,
     };

@@ -6,6 +6,7 @@ using DevWeave.Application.Lifecycle;
 using DevWeave.Domain.Audit;
 using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
+using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
 
@@ -26,6 +27,7 @@ public sealed class AuthorizePlanRebaseDecision
     private readonly IUnitOfWork _unitOfWork;
     private readonly IContentInspector? _inspector;
     private readonly IAuditRepository? _audit;
+    private readonly IKnowledgeRevisionRepository? _revisions;
 
     public AuthorizePlanRebaseDecision(
         IImpactAnalysisReportRepository reports,
@@ -35,7 +37,8 @@ public sealed class AuthorizePlanRebaseDecision
         IProjectMembershipRepository memberships,
         IUnitOfWork unitOfWork,
         IContentInspector? inspector = null,
-        IAuditRepository? audit = null)
+        IAuditRepository? audit = null,
+        IKnowledgeRevisionRepository? revisions = null)
     {
         _reports = reports;
         _decisions = decisions;
@@ -45,6 +48,31 @@ public sealed class AuthorizePlanRebaseDecision
         _unitOfWork = unitOfWork;
         _inspector = inspector;
         _audit = audit;
+        _revisions = revisions;
+    }
+
+    /// <summary>What replaced the revisions the work was made for, so that it goes on with the text of the current plan.</summary>
+    private async Task<Dictionary<Guid, Guid>> NewestRevisionsAsync(WorkPackage package, PlanBaseline current, CancellationToken ct)
+    {
+        var newest = new Dictionary<Guid, Guid>();
+        var outdated = package.ScopeRevisionIds.Except(current.ApprovedRevisionIds).ToArray();
+        if (_revisions is null || outdated.Length == 0)
+            return newest;
+
+        var byItem = new Dictionary<KnowledgeItemId, Guid>();
+        foreach (var id in current.ApprovedRevisionIds)
+        {
+            if (await _revisions.GetByIdAsync(package.TenantId, new KnowledgeRevisionId(id), ct) is { } revision)
+                byItem[revision.KnowledgeItemId] = id;
+        }
+
+        foreach (var id in outdated)
+        {
+            if (await _revisions.GetByIdAsync(package.TenantId, new KnowledgeRevisionId(id), ct) is { } revision && byItem.TryGetValue(revision.KnowledgeItemId, out var next))
+                newest[id] = next;
+        }
+
+        return newest;
     }
 
     public async Task<PlanRebaseDecision> ExecuteAsync(
@@ -93,14 +121,14 @@ public sealed class AuthorizePlanRebaseDecision
         if (decision.CreatesContinuation)
         {
             var baselines = await _coordination.ListBaselinesByProjectAsync(tenantId, projectId, ct);
-            var latestBaseline = baselines.OrderByDescending(baseline => baseline.CreatedAt).FirstOrDefault()
+            var latestBaseline = baselines.OrderByDescending(baseline => baseline.ExpectedPlanVersion).FirstOrDefault()
                 ?? throw new ConflictException("A continuation package requires a locked plan baseline.");
 
             var campaign = ExecutionCampaign.Create(
                 tenantId,
                 projectId,
                 latestBaseline.Id.Value,
-                $"Continue {package.Key} on plan version {latestBaseline.ExpectedPlanVersion}",
+                $"Continue {package.Key} on plan version {latestBaseline.Label}",
                 "Mediated");
             campaign.Activate();
             await _coordination.AddCampaignAsync(campaign, ct);
@@ -117,7 +145,7 @@ public sealed class AuthorizePlanRebaseDecision
                 100,
                 $"{package.Key}.cont.{decision.Id.Value:N}".Length)];
             var continuation = WorkPackage.CreateContinuation(
-                package, latestBaseline.Id.Value, continuationKey, campaign.Id);
+                package, latestBaseline.Id.Value, continuationKey, campaign.Id, await NewestRevisionsAsync(package, latestBaseline, ct));
             await _coordination.AddWorkPackageAsync(continuation, ct);
             decision.AttachContinuation(continuation.Id);
 

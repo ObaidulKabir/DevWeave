@@ -28,7 +28,7 @@ Rule of thumb: **an agent proposes, a person decides, nothing becomes binding un
 | **Plan proposal (import)** | An agent's bundle of items, outline, relations and work, sent for approval. | The usual way a first plan arrives. You approve all of it or only selected items. |
 | **Expansion proposal** | An agent's suggestion for a child item under an approved parent. It arrives with a draft item. | Grows the design one step at a time: review the draft, then accept it into the outline. |
 | **Relation proposal** | An agent's suggestion that two existing items are related, or that a recorded relation should say something else. | Keeps the design connected as it grows. Accept or reject each one on the Relations page. |
-| **Baseline / lock / plan version** | A frozen snapshot of the approved revision of every outline item, numbered v1, v2, and so on. | Lock when the plan is ready to build from. A new lock suspends campaigns on the old version. |
+| **Baseline / lock / plan version** | A frozen snapshot of the approved revision of every outline item, numbered 1.0, 1.1, 2.0. A **minor** version adds or changes details. A **major** one is a new direction. | Lock when the plan is ready to build from. DevWeave suggests which kind fits and shows what happens to running work before you lock. |
 
 ### Work: what gets built
 
@@ -47,7 +47,7 @@ Rule of thumb: **an agent proposes, a person decides, nothing becomes binding un
 
 | Term | Meaning | How to use it in design |
 | --- | --- | --- |
-| **Campaign** | The coordinated build of one locked plan version. | Start it after the lock. It stops when a newer version locks. |
+| **Campaign** | The coordinated build of one locked plan version. | Start it after the lock. When a newer version locks, its work that the change does not reach goes on. New work starts in a campaign on the new version. |
 | **Work package** | A scoped unit of campaign work that names the requirements it implements. | Keeps code changes traceable to approved requirements. This is a separate record from a work item. |
 | **Runtime, lease** | A connected agent process, and its short exclusive right to an area of the code. | Stops two agents editing the same area. |
 | **Change set** | A reference to a git commit: SHA and paths, never source code. | How agents report code without sending it to DevWeave. |
@@ -98,10 +98,10 @@ flowchart TD
 | 4 | Grow the design | Planning agent, then Owner | Plan outline | `propose_plan_expansion`, review the draft item, accept. `propose_relations` connects it, decided under Relations | The parent must be approved, and the proposer cannot accept its own proposal |
 | 5 | Define the work | Planning agent, then Owner | Work | `propose_work_item`, then Create work item | Not claimable until a person creates it. It is pinned to the approved revision |
 | 6 | Decide to lock | Owner | Plan versions | Read the lock preview | The lock is refused while any outline item is unapproved |
-| 7 | Lock a slice | Owner | Plan versions | Lock baseline | Owner or Admin only. Suspends campaigns on the old version |
+| 7 | Lock a slice | Owner | Plan versions | Lock baseline | Owner or Admin only. Minor or major; the preview says what happens to running work |
 | 8 | Build | Execution agents | Work, Coordination | `claim_next_ready_work_item` (comes with its bundle), `heartbeat_work_item`, `report_work_item`; campaign leases and change sets | A claim is exclusive. Overruns escalate to take-over or to a person |
 | 9 | Verify | Owner, then a second reviewer | Work, Evidence | Under "Needs a person": check finished work or send it back, then someone else approves it | An agent's Completed is only a claim, and whoever built or checked the work cannot approve it. An Owner can let one person check and approve in a project's settings |
-| 10 | Change | Owner and agents | Knowledge, Plan versions | New revision, approve, impact analysis, new lock, rebase decisions | Work on the old version stays stopped until the Owner decides |
+| 10 | Change | Owner and agents | Knowledge, Plan versions | New revision, approve, impact analysis, new lock, rebase decisions | Only work the change reaches waits, see section 3 |
 
 ### A claim, in detail
 
@@ -138,11 +138,22 @@ There is no way to lock one branch of the outline.
 
 - **You can keep designing after a lock.** New items, revisions and proposals do not change the locked version. They
   become part of the plan only at the next lock.
-- **A new lock suspends every campaign on the old version**, including work your addition does not touch. You then
-  record a rebase decision for each affected work package. Impact analysis shows what is affected, and unaffected work
-  can continue unchanged once you record that decision.
-- **Lock in slices.** Settle the first slice well, lock it, build it, then lock a larger version. Fewer campaigns in
-  flight means fewer rebase decisions.
+- **Work a new version does not reach goes on as it is**, in the same campaign and with the same leases. The preview says
+  what happens to each piece of running work:
+
+  | Running work | Minor (1.0 to 1.1) | Major (1.1 to 2.0) |
+  | --- | --- | --- |
+  | Builds a requirement that changed | Pauses until its agent has read the new text | Stops until you decide |
+  | Builds something that is no longer in the plan | Stops until you decide | Stops until you decide |
+  | Depends on something that changed | Goes on, and its agent is asked to check | Stops until you decide |
+  | Does not say what it builds | Goes on, and its agent is asked to check | Stops until you decide |
+  | Waits for work that stops | Goes on | Stops until you decide |
+  | Anything else | Goes on | Goes on |
+
+  A change reaches what depends on it, never what it depends on itself. In a minor version, something new reaches no running
+  work. Finished work whose requirement changed has to be checked again, in both.
+- **Lock in slices.** Settle the first slice well, lock it, build it, then lock a larger version. A slice that
+  only adds is a minor version, and stops nothing.
 
 ### Going modular
 

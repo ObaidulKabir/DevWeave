@@ -57,7 +57,7 @@ public sealed class CoordinationService :
     private readonly ISemanticConflictRepository _semanticConflicts;
     private readonly IEntitlementEvaluator? _entitlements;
     private readonly IMembershipRepository? _tenantMemberships;
-    private readonly ContinueUnaffectedWork _continueUnaffected;
+    private readonly PlanVersionChange _versionChange;
     private readonly SourceControlRules _rules;
     private readonly ISourceControlRepository _sourceControl;
     private readonly IPrincipalRepository _principals;
@@ -84,7 +84,7 @@ public sealed class CoordinationService :
         IPlanRebaseDecisionRepository rebaseDecisions,
         IContextPackageRepository contexts,
         ISemanticConflictRepository semanticConflicts,
-        ContinueUnaffectedWork continueUnaffected,
+        PlanVersionChange versionChange,
         SourceControlRules rules,
         ISourceControlRepository sourceControl,
         IPrincipalRepository principals,
@@ -112,7 +112,7 @@ public sealed class CoordinationService :
         _rebaseDecisions = rebaseDecisions;
         _contexts = contexts;
         _semanticConflicts = semanticConflicts;
-        _continueUnaffected = continueUnaffected;
+        _versionChange = versionChange;
         _rules = rules;
         _sourceControl = sourceControl;
         _principals = principals;
@@ -408,7 +408,7 @@ public sealed class CoordinationService :
         if (campaign is null || campaign.ProjectId != scope.ProjectId)
             throw new NotFoundException("Campaign not found.");
         if (command.TargetState == "Active")
-            await RequireCurrentPlanAsync(scope, campaign.BaselineId, ct);
+            await RequireCurrentPlanAsync(scope, campaign.BaselineId, ct, campaign);
         await RequireAllowedTextAsync(command.Reason ?? string.Empty, ct);
 
         try
@@ -508,8 +508,9 @@ public sealed class CoordinationService :
         if (overlapping.Count == 0)
             return;
 
+        var plan = await _versionChange.ReadPlanAsync(scope.TenantId, scope.ProjectId!, ct);
         var held = (await _repository.ListWorkPackagesByIdsAsync(scope.TenantId, scope.ProjectId!, overlapping.Select(lease => lease.WorkPackageId).ToHashSet(), ct))
-            .Where(work => work.IsOpen)
+            .Where(work => work.IsOpen && plan.Holds(work))
             .ToDictionary(work => work.Id);
         var building = (await _repository.ListCampaignsByProjectAsync(scope.TenantId, scope.ProjectId!, ct))
             .Where(campaign => campaign.Status is CampaignStatus.Active or CampaignStatus.Proposed)
@@ -617,7 +618,11 @@ public sealed class CoordinationService :
         var preview = await _planLock.PreviewAsync(scope.TenantId, scope.ProjectId!, ct);
         var (current, next) = await GetPlanVersionsAsync(scope.TenantId, scope.ProjectId!, ct);
         var drift = await BuildDriftAsync(scope.TenantId, scope.ProjectId!, preview, ct);
-        return new BaselineLockPreview(preview.CanLock, preview.Items, preview.Blockers, current, next, drift);
+        var plan = await _versionChange.ReadPlanAsync(scope.TenantId, scope.ProjectId!, ct);
+        var advice = preview.CanLock
+            ? await _versionChange.PreviewAsync(scope.TenantId, scope.ProjectId!, plan.Current, preview.Items.Select(item => item.RevisionId.Value).ToList(), ct)
+            : null;
+        return new BaselineLockPreview(preview.CanLock, preview.Items, preview.Blockers, current, next, drift, plan.Current?.Label, advice);
     }
 
     public async Task<Guid> LockAsync(AuthorizedScope scope, BaselineDraft draft, CancellationToken ct = default)
@@ -625,6 +630,10 @@ public sealed class CoordinationService :
         // Locking freezes what every agent builds against, so only a project Owner or Admin may do it.
         await Lifecycle.ProjectWorkAuthorization.EnsureMemberAsync(
             _memberships, scope.TenantId, scope.ProjectId!, scope.ActorId, reviewerOnly: true, ct);
+
+        // Whoever does not say which kind it is gets the careful one.
+        if (!Enum.TryParse<PlanVersionKind>(draft.Kind ?? nameof(PlanVersionKind.Major), ignoreCase: true, out var kind) || !Enum.IsDefined(kind))
+            throw new ArgumentException("kind must be Minor or Major.", nameof(draft));
 
         // The server decides what the approved plan is: the current revision of every outline item,
         // each reviewed by a human. Nothing unapproved, stale or from another project can be locked
@@ -653,15 +662,6 @@ public sealed class CoordinationService :
                     "The supplied revisions are not exactly the current approved plan. The plan may have changed since it was reviewed; review it again before locking.");
         }
 
-        var baseline = PlanBaseline.Lock(
-            scope.TenantId,
-            scope.ProjectId!,
-            draft.Goal,
-            approved,
-            draft.Dependencies,
-            draft.AcceptanceCriteria,
-            nextVersion);
-
         var priorBaselines = await _repository.ListBaselinesByProjectAsync(
             scope.TenantId,
             scope.ProjectId!,
@@ -669,6 +669,17 @@ public sealed class CoordinationService :
         var predecessor = priorBaselines
             .OrderByDescending(candidate => candidate.ExpectedPlanVersion)
             .FirstOrDefault();
+        var (major, minor) = predecessor?.Next(kind) ?? (1, 0);
+        var baseline = PlanBaseline.Lock(
+            scope.TenantId,
+            scope.ProjectId!,
+            draft.Goal,
+            approved,
+            draft.Dependencies,
+            draft.AcceptanceCriteria,
+            nextVersion,
+            major,
+            minor);
         var manifest = await BuildBaselineManifestAsync(
             baseline,
             preview,
@@ -712,19 +723,16 @@ public sealed class CoordinationService :
         await _baselineManifests.AddAsync(manifest, ct);
         await _projectEvents.AddAsync(baselineEvent, ct);
 
-        // Stop every older campaign first, unless this lock freezes the same revisions. A new
-        // version number with the same knowledge leaves running work in place. When the revisions
-        // differ, packages outside the impact continue on a new campaign and the rest stay stopped.
+        // A version with the same knowledge leaves running work in place. When the revisions differ, the work the change does not
+        // reach goes on where it is, and a campaign stops once none of its work goes on.
         var sameKnowledge = predecessor is not null
             && PlanRevisionSets.Equal(predecessor.ApprovedRevisionIds, approved);
+        var outcome = predecessor is null || sameKnowledge
+            ? new PlanVersionOutcome(new HashSet<CampaignId>(), 0, 0, 0)
+            : await _versionChange.ApplyAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, baseline, predecessor, kind, ct);
         var suspended = sameKnowledge
             ? 0
-            : await SuspendCampaignsNotOnBaselineAsync(
-                scope.TenantId, scope.ProjectId!, new HashSet<Guid> { baseline.Id.Value }, ct);
-        var continued = predecessor is null || sameKnowledge
-            ? 0
-            : await _continueUnaffected.ApplyAsync(
-                scope.TenantId, scope.ProjectId!, scope.ActorId, baseline, predecessor, ct);
+            : await SuspendCampaignsAsync(scope.TenantId, scope.ProjectId!, campaign => outcome.Campaigns.Contains(campaign.Id), ct);
 
         await _audit.AddAsync(
             AuditRecord.Record(
@@ -738,9 +746,13 @@ public sealed class CoordinationService :
                     projectId = scope.ProjectId!.Value,
                     goal = draft.Goal,
                     planVersion = nextVersion,
+                    version = baseline.Label,
+                    kind = kind.ToString(),
                     revisionCount = approved.Count,
                     revisionIds = approved,
-                    continuedUnchanged = continued,
+                    goesOn = outcome.GoesOn,
+                    readsAgain = outcome.ReadsAgain,
+                    stops = outcome.Stops,
                     knowledgeUnchanged = sameKnowledge,
                 }),
                 scope.CorrelationId),
@@ -799,7 +811,7 @@ public sealed class CoordinationService :
     {
         var baselines = await _repository.ListBaselinesByProjectAsync(scope.TenantId, scope.ProjectId!, ct);
         return baselines
-            .Select(b => new BaselineSummary(b.Id.Value, b.Goal, b.ExpectedPlanVersion, b.ApprovedRevisionIds.Count, b.CreatedAt))
+            .Select(b => new BaselineSummary(b.Id.Value, b.Goal, b.ExpectedPlanVersion, b.ApprovedRevisionIds.Count, b.CreatedAt, b.Label))
             .ToList();
     }
 
@@ -808,16 +820,12 @@ public sealed class CoordinationService :
         await Lifecycle.ProjectWorkAuthorization.EnsureMemberAsync(
             _memberships, scope.TenantId, scope.ProjectId!, scope.ActorId, reviewerOnly: true, ct);
 
-        var baselines = await _repository.ListBaselinesByProjectAsync(scope.TenantId, scope.ProjectId!, ct);
-        var latest = baselines.FirstOrDefault();
-        if (latest is null)
+        var plan = await _versionChange.ReadPlanAsync(scope.TenantId, scope.ProjectId!, ct);
+        if (plan.Current is null)
             return 0;
 
-        var keep = baselines
-            .Where(baseline => PlanRevisionSets.Equal(baseline.ApprovedRevisionIds, latest.ApprovedRevisionIds))
-            .Select(baseline => baseline.Id.Value)
-            .ToHashSet();
-        var suspended = await SuspendCampaignsNotOnBaselineAsync(scope.TenantId, scope.ProjectId!, keep, ct);
+        var work = await _repository.ListWorkPackagesByProjectAsync(scope.TenantId, scope.ProjectId!, ct);
+        var suspended = await SuspendCampaignsAsync(scope.TenantId, scope.ProjectId!, campaign => plan.Holds(campaign, work), ct);
         if (suspended > 0)
             await _uow.SaveChangesAsync(ct);
         return suspended;
@@ -834,18 +842,21 @@ public sealed class CoordinationService :
 
     /// <summary>
     /// Rule 4 of docs/control-plane-rules.md: nothing starts, or starts again, on a plan version that a newer one replaced.
-    /// An older version that froze the same revisions says the same, so work on it may go on.
+    /// An older version that froze the same revisions says the same, so work on it may go on. A campaign that still has work a lock
+    /// let go on may start again, for that work.
     /// </summary>
-    private async Task RequireCurrentPlanAsync(AuthorizedScope scope, Guid baselineId, CancellationToken ct)
+    private async Task RequireCurrentPlanAsync(AuthorizedScope scope, Guid baselineId, CancellationToken ct, ExecutionCampaign? campaign = null)
     {
-        var baselines = await _repository.ListBaselinesByProjectAsync(scope.TenantId, scope.ProjectId!, ct);
-        if (baselines.MaxBy(baseline => baseline.ExpectedPlanVersion) is not { } current || ServesCurrentKnowledge(current, baselineId, baselines))
+        var plan = await _versionChange.ReadPlanAsync(scope.TenantId, scope.ProjectId!, ct);
+        if (plan.Current is not { } current || plan.Serves(baselineId))
+            return;
+        if (campaign is not null && plan.Holds(campaign, await _repository.ListWorkPackagesByProjectAsync(scope.TenantId, scope.ProjectId!, ct)))
             return;
 
-        var old = baselines.FirstOrDefault(baseline => baseline.Id.Value == baselineId);
+        var old = await _repository.GetBaselineByIdAsync(scope.TenantId, new BaselineId(baselineId), ct);
         throw new ConflictException(
-            $"Plan version {old?.ExpectedPlanVersion.ToString() ?? "?"} was replaced by version {current.ExpectedPlanVersion}, so no work can start on it. " +
-            $"Start a campaign on version {current.ExpectedPlanVersion}, or decide on Plan versions what happens to the work that was stopped.");
+            $"Plan version {old?.Label ?? "?"} was replaced by version {current.Label}, so no work can start on it. " +
+            $"Start a campaign on version {current.Label}, or decide on Plan versions what happens to the work that was stopped.");
     }
 
     private async Task<(int Current, int Next)> GetPlanVersionsAsync(TenantId tenantId, ProjectId projectId, CancellationToken ct)
@@ -1010,14 +1021,12 @@ public sealed class CoordinationService :
         var baselines = await _repository.ListBaselinesByProjectAsync(tenantId, projectId, ct);
         var last = baselines.FirstOrDefault();
         var campaigns = await _repository.ListCampaignsByProjectAsync(tenantId, projectId, ct);
-        var activeOnPrior = last is null
-            ? Array.Empty<Guid>()
-            : campaigns
-                .Where(c => c.Status is CampaignStatus.Active or CampaignStatus.Proposed
-                    && c.BaselineId != last.Id.Value
-                    && !ServesCurrentKnowledge(last, c.BaselineId, baselines))
-                .Select(c => c.Id.Value)
-                .ToArray();
+        var plan = await _versionChange.ReadPlanAsync(tenantId, projectId, ct);
+        var work = await _repository.ListWorkPackagesByProjectAsync(tenantId, projectId, ct);
+        var activeOnPrior = campaigns
+            .Where(c => c.Status is CampaignStatus.Active or CampaignStatus.Proposed && !plan.Holds(c, work))
+            .Select(c => c.Id.Value)
+            .ToArray();
 
         // A work item counts as stale only if its newest pin for an item is behind that item's current revision.
         var staleLinks = new List<string>();
@@ -1102,10 +1111,10 @@ public sealed class CoordinationService :
             activeOnPrior);
     }
 
-    private async Task<int> SuspendCampaignsNotOnBaselineAsync(
+    private async Task<int> SuspendCampaignsAsync(
         TenantId tenantId,
         ProjectId projectId,
-        IReadOnlySet<Guid> keepBaselineIds,
+        Func<ExecutionCampaign, bool> goesOn,
         CancellationToken ct)
     {
         var campaigns = await _repository.ListCampaignsByProjectAsync(tenantId, projectId, ct);
@@ -1113,25 +1122,13 @@ public sealed class CoordinationService :
         foreach (var campaign in campaigns)
         {
             // Campaigns not yet started are frozen too; otherwise work could still begin on an old plan version.
-            if (campaign.Status is not (CampaignStatus.Active or CampaignStatus.Proposed) || keepBaselineIds.Contains(campaign.BaselineId))
+            if (campaign.Status is not (CampaignStatus.Active or CampaignStatus.Proposed) || goesOn(campaign))
                 continue;
             campaign.Suspend();
             count++;
         }
 
         return count;
-    }
-
-    private static bool ServesCurrentKnowledge(
-        PlanBaseline current,
-        Guid baselineId,
-        IEnumerable<PlanBaseline> baselines)
-    {
-        if (baselineId == current.Id.Value)
-            return true;
-
-        var baseline = baselines.FirstOrDefault(candidate => candidate.Id.Value == baselineId);
-        return baseline is not null && PlanRevisionSets.Equal(baseline.ApprovedRevisionIds, current.ApprovedRevisionIds);
     }
 
     private async Task<IReadOnlyList<ApprovedRevisionDrift>> ApprovedDriftAsync(
@@ -1458,6 +1455,8 @@ public sealed class CoordinationService :
         if (campaign.BaselineId != baseline.Id.Value)
             throw new ConflictException(
                 "Work package baseline must match the campaign baseline. Create the package under the campaign's locked plan version.");
+        // Older work may be let go on. New work starts on the current version.
+        await RequireCurrentPlanAsync(scope, baseline.Id.Value, ct);
 
         var revisions = draft.ImplementsRevisionIds ?? Array.Empty<Guid>();
         var workItems = draft.WorkItemIds ?? Array.Empty<Guid>();
@@ -1747,7 +1746,9 @@ public sealed class CoordinationService :
     {
         var baselines = await _repository.ListBaselinesByProjectAsync(scope.TenantId, scope.ProjectId!, ct);
         var current = baselines.FirstOrDefault();
-        var versions = baselines.ToDictionary(b => b.Id.Value, b => b.ExpectedPlanVersion);
+        var versions = baselines.ToDictionary(b => b.Id.Value);
+        var plan = await _versionChange.ReadPlanAsync(scope.TenantId, scope.ProjectId!, ct);
+        var work = await _repository.ListWorkPackagesByProjectAsync(scope.TenantId, scope.ProjectId!, ct);
         var campaigns = await _repository.ListCampaignsByProjectAsync(scope.TenantId, scope.ProjectId!, ct);
         var drift = current is null
             ? Array.Empty<ApprovedRevisionDrift>()
@@ -1759,11 +1760,13 @@ public sealed class CoordinationService :
             campaigns.Select(c => new CampaignStatusView(
                 c.Id.Value,
                 c.BaselineId,
-                versions.GetValueOrDefault(c.BaselineId),
-                current is not null && ServesCurrentKnowledge(current, c.BaselineId, baselines),
+                versions.GetValueOrDefault(c.BaselineId)?.ExpectedPlanVersion ?? 0,
+                current is not null && plan.Holds(c, work),
                 c.Status.ToString(),
-                c.Objective)).ToArray(),
-            drift);
+                c.Objective,
+                versions.GetValueOrDefault(c.BaselineId)?.Label)).ToArray(),
+            drift,
+            current?.Label);
     }
 
     public async Task<IReadOnlyList<WorkPackageStatusView>> ListWorkPackagesAsync(AuthorizedScope scope, Guid campaignId,
@@ -1877,9 +1880,8 @@ public sealed class CoordinationService :
 
     private async Task<WorkPackageStatusView> DescribeWorkAsync(AuthorizedScope scope, WorkPackage package, CancellationToken ct)
     {
-        var baselines = await _repository.ListBaselinesByProjectAsync(scope.TenantId, scope.ProjectId!, ct);
-        var current = baselines.FirstOrDefault();
-        var version = baselines.FirstOrDefault(b => b.Id.Value == package.BaselineId)?.ExpectedPlanVersion ?? 0;
+        var plan = await _versionChange.ReadPlanAsync(scope.TenantId, scope.ProjectId!, ct);
+        var version = await _repository.GetBaselineByIdAsync(scope.TenantId, new BaselineId(package.BaselineId), ct);
         var blocked = await DescribeBlockedPackageAsync(scope, package, ct);
         var latest = await _repository.GetLatestWorkthroughAsync(scope.TenantId, package.Id, ct);
         var dependencies = await _repository.ListDependenciesByPackageAsync(scope.TenantId, package.Id, ct);
@@ -1890,8 +1892,8 @@ public sealed class CoordinationService :
             package.Id.Value,
             package.CampaignId.Value,
             package.BaselineId,
-            version,
-            current is not null && ServesCurrentKnowledge(current, package.BaselineId, baselines),
+            version?.ExpectedPlanVersion ?? 0,
+            plan.Current is not null && plan.Holds(package),
             package.Key,
             package.Objective,
             package.Status.ToString(),
@@ -1913,7 +1915,9 @@ public sealed class CoordinationService :
             await DescribeIntegrationsAsync(scope, package.Id, ct),
             (await _sourceControl.ListFindingsAsync(scope.TenantId, scope.ProjectId!, package.Id, NewestFindings, ct))
                 .Select(finding => new WorkFindingView(finding.Control.ToString(), finding.Outcome.ToString(), finding.Says, finding.Branch, finding.CommitSha, finding.SeenAt))
-                .ToArray());
+                .ToArray(),
+            version?.Label,
+            plan.NoteFor(package));
     }
 
     private const int NewestFindings = 10;
@@ -1983,6 +1987,8 @@ public sealed class CoordinationService :
         if (!package.IsOpen)
         {
             var continued = await _rebaseDecisions.GetLatestForWorkPackageAsync(scope.TenantId, package.Id, ct);
+            if (continued is { RequiresContextRefresh: true, ContinuationWorkPackageId: { } changed })
+                return $"it goes on as work package {changed.Value:D}. {continued.Reason} " + ReadItAgain;
             if (continued?.ContinuationWorkPackageId is { } next)
             {
                 return "the work package is " + package.Status +
@@ -2002,6 +2008,9 @@ public sealed class CoordinationService :
             return $"its campaign is {campaign.Status}.";
         if (await _repository.IsTargetKilledAsync(scope.TenantId, campaign.ProjectId, KillSwitchTargetType.Campaign, campaign.Id.Value, ct))
             return "its campaign has been stopped by a kill switch.";
+        var plan = await _versionChange.ReadPlanAsync(scope.TenantId, package.ProjectId, ct);
+        if (!plan.Holds(package))
+            return $"plan version {plan.Current!.Label} stopped it. An Owner or Admin decides on Plan versions what happens to it.";
 
         var unresolved = await _semanticConflicts.ListUnresolvedByProjectAsync(
             scope.TenantId, package.ProjectId, ct);
@@ -2013,32 +2022,50 @@ public sealed class CoordinationService :
             return "an unresolved semantic conflict blocks dependent execution.";
         }
 
-        var latestDecision = await _rebaseDecisions.GetLatestForWorkPackageAsync(
-            scope.TenantId, package.Id, ct);
-        if (latestDecision is null && package.PredecessorWorkPackageId is { } predecessorId)
-        {
-            latestDecision = await _rebaseDecisions.GetLatestForWorkPackageAsync(
-                scope.TenantId, predecessorId, ct);
-            if (latestDecision?.ContinuationWorkPackageId != package.Id)
-                latestDecision = null;
-        }
-
         var latestContext = await _contexts.GetLatestForTaskAsync(
             scope.TenantId, package.ProjectId, package.Key, ct);
         if (latestContext is { IsStale: true })
             return "its context package is stale. Assemble a new context after an approved rebase/replan.";
 
-        if (latestDecision?.RequiresContextRefresh == true)
+        if (await WaitsForReadingAsync(scope, package, ct) is { ReadAgainAt: null } waits)
         {
             var context = await _contexts.GetLatestCurrentForTaskAsync(
                 scope.TenantId, package.ProjectId, package.Key, ct);
-            if (context is null || context.CreatedAt < latestDecision.AuthorizedAt)
-            {
-                return "its rebase decision requires a refreshed context package before work can continue.";
-            }
+            if (context is null || context.CreatedAt < waits.AuthorizedAt)
+                return $"its design was not read again since the plan changed. {waits.Reason} " + ReadItAgain;
         }
 
         return null;
+    }
+
+    private const string ReadItAgain = "Read the design with get_implementation_bundle, then say with confirm_design_read on that work package what the change means for it.";
+
+    /// <summary>The newest decision that lets this work go on only after its design was read again. Null when there is none.</summary>
+    private async Task<PlanRebaseDecision?> WaitsForReadingAsync(AuthorizedScope scope, WorkPackage package, CancellationToken ct)
+    {
+        var decisions = (await _rebaseDecisions.ListForWorkPackageAsync(scope.TenantId, package.Id, ct)).ToList();
+        if (package.PredecessorWorkPackageId is { } predecessor)
+            decisions.AddRange((await _rebaseDecisions.ListForWorkPackageAsync(scope.TenantId, predecessor, ct)).Where(decision => decision.ContinuationWorkPackageId == package.Id));
+        return decisions.Where(decision => decision.RequiresContextRefresh).MaxBy(decision => decision.AuthorizedAt);
+    }
+
+    public async Task<WorkPackageStatusView> ConfirmDesignReadAsync(AuthorizedScope scope, Guid workPackageId, string note, CancellationToken ct = default)
+    {
+        var package = await _repository.GetWorkPackageByIdAsync(scope.TenantId, new WorkPackageId(workPackageId), ct);
+        if (package is null || package.ProjectId != scope.ProjectId)
+            throw new NotFoundException("Work package was not found within this project.");
+        if (!package.IsOpen || await WaitsForReadingAsync(scope, package, ct) is not { } waits)
+            throw new ConflictException("This work does not wait for its design to be read again. get_work_status says what it waits for.");
+        await RequireAllowedTextAsync(note, ct);
+
+        if (waits.ReadAgainAt is null)
+        {
+            waits.ConfirmReadAgain(scope.ActorId, note);
+            await RecordStepAsync(scope, "work.design.read_again", "WorkPackage", package.Id.Value, package.Objective, waits.ReadAgainNote, ct);
+            await _uow.SaveChangesAsync(ct);
+        }
+
+        return await DescribeWorkAsync(scope, package, ct);
     }
 
     private async Task<string?> DescribeIntegrationRefusalAsync(AuthorizedScope scope, IntegrationQueueItem item, CancellationToken ct)

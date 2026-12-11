@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
 import { formatWhen } from '../lib/format';
-import { campaignsStillOnOlderPlan } from '../lib/plan';
+import { campaignsStillOnOlderPlan, versionName } from '../lib/plan';
 import type { PlanStatus } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
@@ -48,12 +48,12 @@ export function PlanVersionStatusCard() {
       ) : (
         <>
           <p className="mt-3 text-sm">
-            <span className="font-display text-2xl font-bold">v{status.currentPlanVersion}</span>
+            <span className="font-display text-2xl font-bold">v{versionName(status.currentVersion, status.currentPlanVersion)}</span>
             {status.lockedAt ? <span className="text-[var(--muted)]"> · locked {formatWhen(status.lockedAt)}</span> : null}
           </p>
           <p className={`mt-3 text-sm ${offCurrentPlan.length ? 'text-amber-900' : 'text-emerald-800'}`}>
             {offCurrentPlan.length === 0
-              ? `Every campaign is building against the current version.`
+              ? `Everything that is going on fits the current version.`
               : `${offCurrentPlan.length} campaign${offCurrentPlan.length === 1 ? ' is' : 's are'} still on an older version.`}
           </p>
         </>

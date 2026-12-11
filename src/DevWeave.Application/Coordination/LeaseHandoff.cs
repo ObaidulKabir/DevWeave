@@ -29,6 +29,9 @@ internal static class LeaseHandoff
                 lease.ResourceScope,
                 now.Ticks,
                 lease.ExpiresAt - now);
+            // The agent goes on with what it already pushed.
+            if (lease.Branch is { } branch)
+                moved.WorksOn(branch);
             lease.Revoke();
             await coordination.AddLeaseAsync(moved, ct);
         }

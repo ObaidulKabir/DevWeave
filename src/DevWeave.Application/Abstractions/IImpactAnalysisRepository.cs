@@ -44,6 +44,17 @@ public interface IPlanRebaseDecisionRepository
         WorkPackageId workPackageId,
         CancellationToken ct = default);
 
+    Task<IReadOnlyList<PlanRebaseDecision>> ListForWorkPackageAsync(
+        TenantId tenantId,
+        WorkPackageId workPackageId,
+        CancellationToken ct = default);
+
+    /// <summary>The decisions of locks that let work go on as it is.</summary>
+    Task<IReadOnlyList<PlanRebaseDecision>> ListGoingOnAsync(
+        TenantId tenantId,
+        ProjectId projectId,
+        CancellationToken ct = default);
+
     Task<IReadOnlyList<PlanRebaseDecision>> ListByImpactReportAsync(
         TenantId tenantId,
         ImpactAnalysisReportId impactReportId,

@@ -149,7 +149,9 @@ public static class CoordinationEndpoints
                 preview.Drift.RemovedKeys,
                 preview.Drift.ChangedKeys,
                 preview.Drift.StaleWorkLinkKeys,
-                preview.Drift.ActiveCampaignIdsOnPriorBaselines)));
+                preview.Drift.ActiveCampaignIdsOnPriorBaselines),
+            preview.CurrentVersion,
+            preview.Advice));
     }
 
     private static async Task<IResult> ListBaselinesAsync(
@@ -161,6 +163,7 @@ public static class CoordinationEndpoints
             id = b.Id,
             goal = b.Goal,
             planVersion = b.PlanVersion,
+            version = b.Version,
             revisionCount = b.RevisionCount,
             createdAt = b.CreatedAt,
         }));
@@ -345,6 +348,7 @@ public static class CoordinationEndpoints
         return Results.Ok(new
         {
             currentPlanVersion = plan.CurrentPlanVersion,
+            currentVersion = plan.CurrentVersion,
             currentBaselineId = plan.CurrentBaselineId,
             lockedAt = plan.LockedAt,
             campaigns = plan.Campaigns.Select(c => new
@@ -352,6 +356,7 @@ public static class CoordinationEndpoints
                 id = c.Id,
                 baselineId = c.BaselineId,
                 planVersion = c.PlanVersion,
+                version = c.Version,
                 onCurrentPlan = c.OnCurrentPlan,
                 status = c.Status,
                 objective = c.Objective,
@@ -388,6 +393,8 @@ public static class CoordinationEndpoints
         campaignId = p.CampaignId,
         baselineId = p.BaselineId,
         planVersion = p.PlanVersion,
+        version = p.Version,
+        planNote = p.PlanNote,
         onCurrentPlan = p.OnCurrentPlan,
         key = p.Key,
         objective = p.Objective,
@@ -939,4 +946,6 @@ public sealed record PlanLockPreviewResponse(
     IReadOnlyList<PlanLockBlockerResponse> Blockers,
     int CurrentPlanVersion,
     int NextPlanVersion,
-    PlanDriftResponse Drift);
+    PlanDriftResponse Drift,
+    string? CurrentVersion,
+    PlanVersionAdvice? Advice);

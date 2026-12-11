@@ -25,7 +25,7 @@ public enum OutsidePlanReason
 public sealed record WorkOutsidePlan(Guid Id, string Key, string Title, string Reason);
 
 /// <summary>How the work of a project that has not started fits its locked plan. Version 0 means that none is locked.</summary>
-public sealed record ProjectPlanCoverage(Guid ProjectId, int PlanVersion, int Waiting, IReadOnlyList<WorkOutsidePlan> Outside);
+public sealed record ProjectPlanCoverage(Guid ProjectId, int PlanVersion, int Waiting, IReadOnlyList<WorkOutsidePlan> Outside, string? Version = null);
 
 /// <summary>
 /// Compares work with the plan version that is locked now (rule 5 of docs/control-plane-rules.md): each piece of work names
@@ -62,7 +62,7 @@ public sealed class PlanCoverage(
             .OrderBy(entry => entry.item.Key, StringComparer.Ordinal)
             .Select(entry => new WorkOutsidePlan(entry.item.Id.Value, entry.item.Key, entry.item.Title, entry.reason.ToString()!))
             .ToList();
-        return new ProjectPlanCoverage(projectId.Value, current?.ExpectedPlanVersion ?? 0, waiting.Count, outside);
+        return new ProjectPlanCoverage(projectId.Value, current?.ExpectedPlanVersion ?? 0, waiting.Count, outside, current?.Label);
     }
 
     /// <summary>Null when the plan that is locked now holds everything the work builds.</summary>

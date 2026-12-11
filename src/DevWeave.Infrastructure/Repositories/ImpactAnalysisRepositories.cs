@@ -73,6 +73,23 @@ internal sealed class PlanRebaseDecisionRepository(DevWeaveDbContext db) : IPlan
             .OrderByDescending(decision => decision.AuthorizedAt)
             .FirstOrDefaultAsync(ct);
 
+    public async Task<IReadOnlyList<PlanRebaseDecision>> ListForWorkPackageAsync(
+        TenantId tenantId,
+        WorkPackageId workPackageId,
+        CancellationToken ct = default) =>
+        await db.PlanRebaseDecisions
+            .Where(decision => decision.TenantId == tenantId && decision.WorkPackageId == workPackageId)
+            .OrderByDescending(decision => decision.AuthorizedAt)
+            .ToListAsync(ct);
+
+    public async Task<IReadOnlyList<PlanRebaseDecision>> ListGoingOnAsync(
+        TenantId tenantId,
+        ProjectId projectId,
+        CancellationToken ct = default) =>
+        await db.PlanRebaseDecisions
+            .Where(decision => decision.TenantId == tenantId && decision.ProjectId == projectId && decision.GoesOnUnder != null)
+            .ToListAsync(ct);
+
     public async Task<IReadOnlyList<PlanRebaseDecision>> ListByImpactReportAsync(
         TenantId tenantId,
         ImpactAnalysisReportId impactReportId,

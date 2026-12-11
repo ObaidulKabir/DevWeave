@@ -156,13 +156,15 @@ public sealed class WorkPackage
 
     /// <summary>
     /// Creates a replacement package on a new baseline, linked to <paramref name="predecessor"/>. The
-    /// predecessor's historical baseline identity is left untouched.
+    /// predecessor's historical baseline identity is left untouched. <paramref name="newRevisions"/> says which revision replaced
+    /// one it built.
     /// </summary>
     public static WorkPackage CreateContinuation(
         WorkPackage predecessor,
         Guid newBaselineId,
         string continuationKey,
-        CampaignId? campaignId = null)
+        CampaignId? campaignId = null,
+        IReadOnlyDictionary<Guid, Guid>? newRevisions = null)
     {
         ArgumentNullException.ThrowIfNull(predecessor);
         if (newBaselineId == Guid.Empty)
@@ -188,7 +190,7 @@ public sealed class WorkPackage
             predecessor.Id,
             predecessor.ExecutionLocation,
             predecessor.Provider);
-        package.ScopeRevisionIds = predecessor.ScopeRevisionIds.ToArray();
+        package.ScopeRevisionIds = predecessor.ScopeRevisionIds.Select(id => newRevisions?.GetValueOrDefault(id, id) ?? id).Distinct().ToArray();
         package.ScopeWorkItemIds = predecessor.ScopeWorkItemIds.ToArray();
         package.ScopeSpecTopics = predecessor.ScopeSpecTopics.ToArray();
         return package;

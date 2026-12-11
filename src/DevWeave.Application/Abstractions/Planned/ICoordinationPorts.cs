@@ -24,7 +24,17 @@ public sealed record BaselineLockPreview(
     IReadOnlyList<PlanLockBlocker> Blockers,
     int CurrentPlanVersion,
     int NextPlanVersion,
-    PlanDriftReport Drift);
+    PlanDriftReport Drift,
+    string? CurrentVersion = null,
+    PlanVersionAdvice? Advice = null);
+
+/// <summary>Which kind of version fits the change and why, with what each kind would do. Null while the plan cannot be locked.</summary>
+public sealed record PlanVersionAdvice(string Suggested, string Why, IReadOnlyList<PlanVersionChoice> Choices);
+
+public sealed record PlanVersionChoice(string Kind, string Version, IReadOnlyList<WorkEffectView> Effects);
+
+/// <summary>What a new version does to one piece of work: GoesOn, GoesOnAndChecks, ReadsAgain or Stops.</summary>
+public sealed record WorkEffectView(Guid WorkPackageId, string Objective, string Effect, string Why);
 
 public sealed record PlanDriftReport(
     bool HasDrift,
@@ -41,7 +51,8 @@ public sealed record BaselineSummary(
     string Goal,
     int PlanVersion,
     int RevisionCount,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string Version);
 
 public interface ICodebaseRegistry
 {
@@ -176,6 +187,9 @@ public interface IWorkStatusReader
         CancellationToken ct = default);
     Task<WorkPackageStatusView> GetWorkStatusAsync(AuthorizedScope scope, Guid workPackageId,
         CancellationToken ct = default);
+    /// <summary>The agent read the changed design and says what it means for the work. The work can then go on.</summary>
+    Task<WorkPackageStatusView> ConfirmDesignReadAsync(AuthorizedScope scope, Guid workPackageId, string note,
+        CancellationToken ct = default);
     /// <summary>
     /// Agent writes a workthrough: success (outcome + whatSucceeded) or blockage (outcome + blockedReason).
     /// Append-only claim; never verification or approval. Allowed even when canProgress is false.
@@ -203,7 +217,8 @@ public sealed record PlanStatusView(
     Guid? CurrentBaselineId,
     DateTimeOffset? LockedAt,
     IReadOnlyList<CampaignStatusView> Campaigns,
-    IReadOnlyList<ApprovedRevisionDrift>? ApprovedRevisionDrift = null);
+    IReadOnlyList<ApprovedRevisionDrift>? ApprovedRevisionDrift = null,
+    string? CurrentVersion = null);
 
 public sealed record CampaignStatusView(
     Guid Id,
@@ -211,7 +226,8 @@ public sealed record CampaignStatusView(
     int PlanVersion,
     bool OnCurrentPlan,
     string Status,
-    string Objective);
+    string Objective,
+    string? Version = null);
 
 public sealed record WorkPackageAssignmentView(
     Guid WorkPackageId,
@@ -246,7 +262,9 @@ public sealed record WorkPackageStatusView(
     Guid? ContinuationWorkPackageId = null,
     IReadOnlyList<ApprovedRevisionDrift>? RevisionDrift = null,
     IReadOnlyList<WorkIntegrationView>? Integrations = null,
-    IReadOnlyList<WorkFindingView>? Findings = null);
+    IReadOnlyList<WorkFindingView>? Findings = null,
+    string? Version = null,
+    string? PlanNote = null);
 
 /// <summary>What DevWeave noticed about a push for the package while one of the project's rules was on. Advice, not a refusal.</summary>
 public sealed record WorkFindingView(

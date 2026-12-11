@@ -77,7 +77,27 @@ export interface PlanLockPreview {
   blockers: { key: string; reason: string }[];
   currentPlanVersion: number;
   nextPlanVersion: number;
+  /** The version as people read it, for example 1.2. Null before the first lock. */
+  currentVersion?: string | null;
+  /** Which kind of version fits the change, and what each kind does to running work. Null while the plan cannot be locked. */
+  advice?: PlanVersionAdvice | null;
   drift: PlanDrift;
+}
+
+export type PlanVersionKind = 'Minor' | 'Major';
+
+/** What a new plan version does to one piece of work that is going on. */
+export interface WorkEffect {
+  workPackageId: string;
+  objective: string;
+  effect: 'GoesOn' | 'GoesOnAndChecks' | 'ReadsAgain' | 'Stops' | string;
+  why: string;
+}
+
+export interface PlanVersionAdvice {
+  suggested: PlanVersionKind;
+  why: string;
+  choices: { kind: PlanVersionKind; version: string; effects: WorkEffect[] }[];
 }
 
 /** Work that has not started and is not part of the locked plan. */
@@ -92,6 +112,7 @@ export interface WorkOutsidePlan {
 export interface PlanCoverage {
   projectId: string;
   planVersion: number;
+  version?: string | null;
   waiting: number;
   outside: WorkOutsidePlan[];
 }
@@ -100,6 +121,7 @@ export interface PlanBaselineSummary {
   id: string;
   goal: string;
   planVersion: number;
+  version?: string;
   revisionCount: number;
   createdAt: string;
 }
@@ -569,6 +591,7 @@ export interface PlanStatusCampaign {
   id: string;
   baselineId: string;
   planVersion: number;
+  version?: string | null;
   onCurrentPlan: boolean;
   status: string;
   objective: string;
@@ -576,6 +599,7 @@ export interface PlanStatusCampaign {
 
 export interface PlanStatus {
   currentPlanVersion: number;
+  currentVersion?: string | null;
   currentBaselineId: string | null;
   lockedAt: string | null;
   campaigns: PlanStatusCampaign[];
@@ -635,6 +659,9 @@ export interface WorkPackageStatus {
   campaignId: string;
   baselineId: string;
   planVersion: number;
+  version?: string | null;
+  /** Something the work depends on changed, so its agent was asked to check. */
+  planNote?: string | null;
   onCurrentPlan: boolean;
   key: string;
   objective: string;

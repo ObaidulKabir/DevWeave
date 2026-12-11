@@ -5,6 +5,7 @@ import { AwaitingReviewPanel } from '../components/AwaitingReviewPanel';
 import { GettingStarted } from '../components/GettingStarted';
 import { HistoryList } from '../components/HistoryList';
 import { EmptyState, Panel, Row } from '../components/Panel';
+import { PlanCoverageLine } from '../components/PlanCoverageLine';
 import { PlanVersionStatusCard } from '../components/PlanVersionStatusCard';
 import { SpecStatusCard } from '../components/SpecStatusCard';
 import { StateBadge } from '../components/StateBadge';
@@ -17,6 +18,7 @@ import { knowledgeKind } from '../lib/knowledgeKind';
 import { humanizeMetric } from '../lib/metricLabels';
 import { groupPointers } from '../lib/sourceControl';
 import type { CodebaseTarget } from '../lib/types';
+import { usePlanCoverage } from '../lib/usePlanCoverage';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 /** Tenant home: working applications, with a clear path to manage Agents per app. */
@@ -35,6 +37,7 @@ export function TenantAppsPage() {
     knowledge,
   } = useWorkspace();
 
+  const coverage = usePlanCoverage(projects);
   const [form, setForm] = useState({ name: '', key: '', description: '' });
   const [note, setNote] = useState<string | null>(null);
   // Set right after creating an application, to show the obvious next step.
@@ -168,6 +171,7 @@ export function TenantAppsPage() {
             <ul className="divide-y divide-[var(--line)]">
               {projects.map((item) => {
                 const active = item.id === project?.id;
+                const plan = coverage?.find((row) => row.projectId === item.id);
                 return (
                   <li key={item.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
                     <div className="min-w-0">
@@ -185,6 +189,7 @@ export function TenantAppsPage() {
                       {item.description ? (
                         <p className="mt-2 max-w-xl text-sm text-[var(--muted)]">{item.description}</p>
                       ) : null}
+                      {plan ? <PlanCoverageLine coverage={plan} onOpen={() => setProjectId(item.id)} /> : null}
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <button

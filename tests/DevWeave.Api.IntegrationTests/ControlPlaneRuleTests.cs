@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using DevWeave.Api.Security;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
+using DevWeave.Application.Planning;
 using DevWeave.Application.Projects;
 using DevWeave.Contracts.Agents.V1;
 using DevWeave.Contracts.Planned.V1;
@@ -15,6 +16,7 @@ using DevWeave.Domain.Coordination;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Knowledge;
 using DevWeave.Domain.Lifecycle;
+using DevWeave.Domain.Planning;
 using DevWeave.Domain.Projects;
 using DevWeave.Infrastructure.Persistence;
 using DevWeave.Mcp.Protocol;
@@ -89,6 +91,53 @@ public sealed class ControlPlaneRuleTests : IClassFixture<IdentityTestFactory>, 
 
         Assert.Equal(HttpStatusCode.OK, (await MoveAsync(owner, seed, running, "Suspended")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await MoveAsync(owner, seed, running, "Active")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Rule05_People_see_which_waiting_work_the_locked_plan_does_not_hold()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        using var member = Person(seed, seed.Member);
+        using var agent = Agent(seed, seed.Agent);
+        var requirement = KnowledgeItemId.New();
+        var (locked, newer) = (KnowledgeRevisionId.New(), KnowledgeRevisionId.New());
+        WorkItem Item(string key) => WorkItem.Create(seed.Tenant.Id, seed.Project.Id, key, $"Build {key}", "Done when it works.", null, null, null, WorkPriority.Normal, seed.Owner.Id);
+        var (inPlan, unnamed, ahead, half, cancelled) = (Item("W-1"), Item("W-2"), Item("W-3"), Item("W-4"), Item("W-5"));
+        cancelled.ChangePlannedState(PlannedWorkState.Cancelled, seed.Owner.Id, "Not needed.", cancelled.Version);
+        PlanWorkLink Builds(WorkItem item, KnowledgeItemId what, KnowledgeRevisionId revision) => PlanWorkLink.Create(seed.Tenant.Id, seed.Project.Id, item.Id, what, revision, seed.Owner.Id);
+        await InDatabaseAsync(async db =>
+        {
+            // Only the comparison is tested here, so the requirements themselves are left out.
+            await db.Database.OpenConnectionAsync();
+            await db.Database.ExecuteSqlRawAsync("SET session_replication_role = replica");
+            db.AddRange(inPlan, unnamed, ahead, half, cancelled,
+                Builds(inPlan, requirement, locked), Builds(ahead, requirement, newer),
+                Builds(half, requirement, locked), Builds(half, KnowledgeItemId.New(), newer));
+            await db.SaveChangesAsync();
+            await db.Database.ExecuteSqlRawAsync("SET session_replication_role = origin");
+        });
+        async Task<ProjectPlanCoverage[]> ReadAsync(HttpClient reader) =>
+            (await reader.GetFromJsonAsync<ProjectPlanCoverage[]>($"/tenants/{seed.Tenant.Id.Value}/plan-coverage", Json))!;
+
+        var before = (await ReadAsync(owner)).Single(row => row.ProjectId == seed.Project.Id.Value);
+        Assert.Equal((0, 4), (before.PlanVersion, before.Waiting));
+        Assert.All(before.Outside, work => Assert.Equal("NoLockedPlan", work.Reason));
+        Assert.Equal(4, before.Outside.Count);
+
+        await LockAsync(seed, 1, locked.Value);
+        var after = (await ReadAsync(owner)).Single(row => row.ProjectId == seed.Project.Id.Value);
+        Assert.Equal((1, 4), (after.PlanVersion, after.Waiting));
+        Assert.Equal([("W-2", "NamesNoRequirement"), ("W-3", "NotInLockedPlan"), ("W-4", "NotInLockedPlan")], after.Outside.Select(work => (work.Key, work.Reason)));
+
+        // The plan that counts is the newest one.
+        await LockAsync(seed, 2, newer.Value);
+        Assert.Equal(["W-1", "W-2", "W-4"], (await ReadAsync(owner)).Single(row => row.ProjectId == seed.Project.Id.Value).Outside.Select(work => work.Key));
+
+        // Everybody reads about the projects they have access to, and an agent does not read it at all.
+        Assert.Equal(2, (await ReadAsync(owner)).Length);
+        Assert.Equal(seed.Project.Id.Value, Assert.Single(await ReadAsync(member)).ProjectId);
+        Assert.Equal(HttpStatusCode.Forbidden, (await agent.GetAsync($"/tenants/{seed.Tenant.Id.Value}/plan-coverage")).StatusCode);
     }
 
     [Theory]

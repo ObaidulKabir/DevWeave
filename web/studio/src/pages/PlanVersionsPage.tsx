@@ -5,10 +5,12 @@ import { Deciders } from '../components/Deciders';
 import { EmptyState, Panel } from '../components/Panel';
 import { StateBadge } from '../components/StateBadge';
 import { StoppedWorkPanel } from '../components/StoppedWorkPanel';
+import { WorkOutsidePlanPanel } from '../components/WorkOutsidePlanPanel';
 import { apiFetch } from '../lib/api';
 import { formatWhen, shortId } from '../lib/format';
 import { campaignsStillOnOlderPlan } from '../lib/plan';
 import type { PlanBaselineSummary, PlanLockPreview, PlanStatus, PlanStatusCampaign, WorkPackageStatus } from '../lib/types';
+import { usePlanCoverage } from '../lib/usePlanCoverage';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 const DEFAULT_CRITERIA = 'PR green\nNo source in DevWeave';
@@ -139,6 +141,7 @@ export function PlanVersionsPage() {
   const [confirmLock, setConfirmLock] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  const coverage = usePlanCoverage(planStatus);
 
   const base = tenantId && project ? `/tenants/${tenantId}/projects/${project.id}/coordination` : undefined;
 
@@ -400,6 +403,10 @@ export function PlanVersionsPage() {
           )}
         </Panel>
       </div>
+
+      {live && tenantId && project ? (
+        <WorkOutsidePlanPanel coverage={coverage?.find((row) => row.projectId === project.id) ?? null} />
+      ) : null}
 
       {live && tenantId && project ? (
         <StoppedWorkPanel tenantId={tenantId} projectId={project.id} knowledge={knowledge} onDone={() => void Promise.all([load(), refresh()])} />

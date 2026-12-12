@@ -28,6 +28,8 @@ public sealed class Evidence
     public EvidenceReviewState ReviewState { get; private set; }
     public PrincipalId? ReviewedBy { get; private set; }
     public DateTimeOffset? ReviewedAt { get; private set; }
+    /// <summary>The test result, when the evidence is one (ADR-005). Older records have none.</summary>
+    public TestResult? TestResult { get; }
 
     private Evidence(
         EvidenceId id,
@@ -43,8 +45,10 @@ public sealed class Evidence
         string relatedCriterion,
         EvidenceReviewState reviewState,
         PrincipalId? reviewedBy,
-        DateTimeOffset? reviewedAt)
+        DateTimeOffset? reviewedAt,
+        TestResult? testResult)
     {
+        TestResult = testResult;
         Id = id;
         TenantId = tenantId;
         ProjectId = projectId;
@@ -70,7 +74,8 @@ public sealed class Evidence
         ArtifactId? relatedArtifactId,
         KnowledgeItemId criterionItemId,
         KnowledgeRevisionId criterionRevisionId,
-        string relatedCriterion)
+        string relatedCriterion,
+        TestResult? testResult = null)
     {
         if (string.IsNullOrWhiteSpace(type))
             throw new ArgumentException("Evidence type is required.", nameof(type));
@@ -93,7 +98,8 @@ public sealed class Evidence
             relatedCriterion.Trim(),
             EvidenceReviewState.Unreviewed,
             reviewedBy: null,
-            reviewedAt: null);
+            reviewedAt: null,
+            testResult);
     }
 
     /// <summary>

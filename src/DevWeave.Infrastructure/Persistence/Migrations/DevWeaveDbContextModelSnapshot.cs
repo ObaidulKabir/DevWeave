@@ -1844,6 +1844,9 @@ namespace DevWeave.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("TestResult")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("Type")
                         .IsRequired()
                         .HasMaxLength(100)

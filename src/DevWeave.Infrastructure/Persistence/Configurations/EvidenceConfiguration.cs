@@ -1,5 +1,6 @@
 using DevWeave.Domain.Activities;
 using DevWeave.Domain.Artifacts;
+using System.Text.Json;
 using DevWeave.Domain.Evidence;
 using DevWeave.Domain.Identity;
 using DevWeave.Domain.Knowledge;
@@ -85,6 +86,13 @@ internal sealed class EvidenceConfiguration : IEntityTypeConfiguration<Evidence>
                 value => value == null ? null : new PrincipalId(value.Value));
 
         builder.Property(e => e.ReviewedAt);
+
+        // The test result of an agent, kept whole (ADR-005). Older records have none.
+        builder.Property(e => e.TestResult)
+            .HasColumnType("jsonb")
+            .HasConversion(
+                result => result == null ? null : JsonSerializer.Serialize(result, (JsonSerializerOptions?)null),
+                json => json == null ? null : JsonSerializer.Deserialize<TestResult>(json, (JsonSerializerOptions?)null));
 
         // Query-shaped indexes backing the repository's tenant-scoped reads.
         builder.HasIndex(e => new { e.TenantId, e.ProjectId });

@@ -1,3 +1,4 @@
+import type { TestResult } from '../lib/types';
 import { useState } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState, Panel } from '../components/Panel';
@@ -39,10 +40,11 @@ export function EvidencePage() {
               <div key={item.id} className="flex flex-wrap items-start justify-between gap-4 px-5 py-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-semibold">{item.type}</p>
+                    <p className="text-sm font-semibold">{item.testResult ? (item.testResult.succeeded ? 'Tests passed' : 'Tests failed') : item.type}</p>
                     <StateBadge value={item.reviewState} />
                   </div>
                   <p className="mt-2 text-xs text-[var(--muted)]">{item.relatedCriterion}</p>
+                  {item.testResult ? <Said result={item.testResult} /> : null}
                   {item.criterionRevisionId ? (
                     <p className="mt-1 text-[11px] text-[var(--muted)]">
                       pinned revision {item.criterionRevisionId.slice(0, 8)}
@@ -73,5 +75,22 @@ export function EvidencePage() {
         onConfirm={acceptEvidence}
       />
     </>
+  );
+}
+
+/** What the agent says it did, in its own words first and the numbers after. */
+function Said({ result }: { result: TestResult }) {
+  const counts = [`${result.passed} passed`, `${result.failed} failed`, result.skipped > 0 ? `${result.skipped} skipped` : ''].filter(Boolean).join(', ');
+  return (
+    <div className="mt-2 max-w-2xl space-y-1 text-sm">
+      <p><span className="font-semibold">Checked:</span> {result.checked}</p>
+      <p><span className="font-semibold">Happened:</span> {result.happened}</p>
+      <p><span className="font-semibold">Not checked:</span> {result.notChecked}</p>
+      <p className="text-xs text-[var(--muted)]">
+        {counts}
+        {result.commitSha ? ` · commit ${result.commitSha.slice(0, 7)}` : ''}
+        {result.runUrl ? <> · <a className="font-semibold text-[var(--signal)] hover:underline" href={result.runUrl} target="_blank" rel="noreferrer">See the run ↗</a></> : null}
+      </p>
+    </div>
   );
 }

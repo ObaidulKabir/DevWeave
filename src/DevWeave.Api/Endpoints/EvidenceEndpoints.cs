@@ -161,5 +161,9 @@ public static class EvidenceEndpoints
             evidence.RelatedCriterion,
             evidence.ReviewState,
             evidence.ReviewedBy?.Value,
-            evidence.ReviewedAt);
+            evidence.ReviewedAt,
+            evidence.TestResult is { } result
+                ? new TestResultResponse(result.WorkItemId, result.CriterionKey, result.Succeeded, result.Checked, result.Happened,
+                    result.NotChecked, result.Passed, result.Failed, result.Skipped, result.CommitSha, result.RunUrl)
+                : null);
 }

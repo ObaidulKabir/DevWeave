@@ -36,6 +36,8 @@ public static class McpToolAuthorization
         ["claim_next_ready_work_item"] = [AgentCapability.ExecuteWorkflow, AgentCapability.WriteKnowledge],
         ["heartbeat_work_item"] = [AgentCapability.ExecuteWorkflow, AgentCapability.WriteKnowledge],
         ["release_work_item"] = [AgentCapability.ExecuteWorkflow, AgentCapability.WriteKnowledge],
+        // Only for work the agent took (checked in the handler). Accepting a result stays with a person.
+        ["record_test_result"] = [AgentCapability.ExecuteWorkflow, AgentCapability.WriteKnowledge],
         ["resolve_spec"] = [AgentCapability.ReadKnowledge],
         ["get_effective_spec"] = [AgentCapability.ReadKnowledge],
         ["list_spec_topics"] = [AgentCapability.ReadKnowledge],

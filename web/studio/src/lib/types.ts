@@ -460,6 +460,22 @@ export interface EvidenceItem {
   reviewState: string;
   recordedAt?: string;
   integrityHash?: string | null;
+  /** What an agent says it checked (ADR-005). Older records have none. */
+  testResult?: TestResult | null;
+}
+
+export interface TestResult {
+  workItemId: string;
+  criterionKey: string;
+  succeeded: boolean;
+  checked: string;
+  happened: string;
+  notChecked: string;
+  passed: number;
+  failed: number;
+  skipped: number;
+  commitSha?: string | null;
+  runUrl?: string | null;
 }
 
 export interface Metric {

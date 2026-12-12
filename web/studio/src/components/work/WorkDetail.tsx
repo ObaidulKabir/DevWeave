@@ -10,6 +10,7 @@ import { criteriaOf, gistOf } from '../../lib/workBasis';
 import { waitingFor, workHistory, workSteps, type WorkEvent, type WorkStatus, type WorkTransition } from '../../lib/workStatus';
 import { useWorkspace } from '../../workspace/WorkspaceContext';
 import { AgentBundle } from '../AgentBundle';
+import { WorkProof } from './WorkProof';
 import { KnowledgeKindMark } from '../KnowledgeKindMark';
 
 const TONE: Record<WorkStatus['tone'], string> = {
@@ -153,6 +154,11 @@ export function WorkDetail({
           </ul>
         )}
       </Part>
+
+      <WorkProof key={`proof-${item.id}`} workItemId={item.id} pinned={links.flatMap((link) => {
+        const basis = knowledge.find((entry) => entry.id === link.knowledgeItemId);
+        return basis ? [{ basis, revisionId: link.revisionId }] : [];
+      })} />
 
       {pullRequests.length > 0 || gitHubConnected || (gitHubConnected === false && finished) ? (
         <Part title="On GitHub">

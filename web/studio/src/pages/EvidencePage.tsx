@@ -25,7 +25,7 @@ export function EvidencePage() {
     );
     setReviewTarget(null);
     if (updated) {
-      setEvidence((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      setEvidence((current) => current.map((item) => (item.id === updated.id ? { ...updated, gitHub: item.gitHub } : item)));
     }
   }
 
@@ -44,7 +44,7 @@ export function EvidencePage() {
                     <StateBadge value={item.reviewState} />
                   </div>
                   <p className="mt-2 text-xs text-[var(--muted)]">{item.relatedCriterion}</p>
-                  {item.testResult ? <EvidenceSaid result={item.testResult} /> : null}
+                  {item.testResult ? <EvidenceSaid result={item.testResult} gitHub={item.gitHub} /> : null}
                   {item.criterionRevisionId ? (
                     <p className="mt-1 text-[11px] text-[var(--muted)]">
                       pinned revision {item.criterionRevisionId.slice(0, 8)}

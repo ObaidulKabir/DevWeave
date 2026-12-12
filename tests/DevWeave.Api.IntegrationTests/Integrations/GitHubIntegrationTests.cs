@@ -1,3 +1,5 @@
+using DevWeave.Domain.Evidence;
+using DevWeave.Domain.Activities;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -204,6 +206,54 @@ public sealed class GitHubIntegrationTests : IClassFixture<IdentityTestFactory>,
         var shown = Assert.Single((await WorkAsync(owner, seed, "W-1")).PullRequests!);
         Assert.Equal("Passed", shown.Tests);
         await InDatabaseAsync(async db => Assert.Equal(3, await db.CommitChecks.CountAsync(row => row.ProjectId == seed.Project.Id)));
+    }
+
+    [Fact]
+    public async Task A_test_result_is_shown_with_what_GitHub_says_about_the_same_commit_and_is_accepted_by_nobody_but_a_person()
+    {
+        var seed = await SeedAsync();
+        using var owner = Person(seed, seed.Owner);
+        var evidencePath = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/evidence";
+        await InDatabaseAsync(async db =>
+        {
+            var item = KnowledgeItem.Create(seed.Tenant.Id, seed.Project.Id, "REQ-1", "Order", Classification.Internal, RepresentationKind.Text, "requirements.functional", "1.0", seed.Owner.Id);
+            var revision = item.AddRevision("1.0", "{}", seed.Owner.Id, "Written", null, null, 0);
+            var claim = Activity.Create(seed.Tenant.Id, seed.Project.Id, ActivityType.Claim, seed.Owner.Id, "Test", ActivityStatus.Completed,
+                DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, null, null, [], []);
+            db.AddRange(item, revision, claim);
+            foreach (var (key, sha) in new (string, string?)[] { ("AC-1", Head), ("AC-2", null), ("AC-3", new string('c', 40)) })
+                db.Add(Evidence.Create(seed.Tenant.Id, seed.Project.Id, claim.Id, "test-result", null, null, item.Id, revision.Id, key,
+                    new TestResult(Guid.NewGuid(), key, true, "Checked", "Happened", "Nothing", 1, 0, 0, sha, null)));
+            await db.SaveChangesAsync();
+        });
+
+        async Task<Dictionary<string, (string Review, string? State, string Failed)>> ReadAsync() =>
+            (await owner.GetFromJsonAsync<JsonElement>(evidencePath)).EnumerateArray().ToDictionary(
+                record => record.GetProperty("testResult").GetProperty("criterionKey").GetString()!,
+                record =>
+                {
+                    var says = record.GetProperty("gitHub");
+                    return (record.GetProperty("reviewState").GetRawText(),
+                        says.ValueKind == JsonValueKind.Null ? null : says.GetProperty("state").GetString(),
+                        says.ValueKind == JsonValueKind.Null ? "" : string.Join(',', says.GetProperty("failed").EnumerateArray().Select(name => name.GetString())));
+                });
+
+        // Nothing is said about GitHub while no repository is connected.
+        Assert.All((await ReadAsync()).Values, record => Assert.Null(record.State));
+
+        var connected = await ConnectAsync(owner, seed, "acme/shop");
+        var gitHub = new GitHub(_server.CreateClient(), connected.Repository.Path, connected.Secret, "acme/shop");
+        Assert.Equal("NotReported", (await ReadAsync())["AC-1"].State);
+
+        await gitHub.SendAsync("check_run", Check("build", 30, "completed", "success"));
+        var passed = await ReadAsync();
+        Assert.Equal(("Passed", "NotReported", "NotReported"), (passed["AC-1"].State, passed["AC-2"].State, passed["AC-3"].State));
+
+        await gitHub.SendAsync("check_run", Check("unit", 31, "completed", "failure"));
+        var failed = (await ReadAsync())["AC-1"];
+        Assert.Equal(("Failed", "unit"), (failed.State, failed.Failed));
+        // What GitHub says accepts and refuses nothing.
+        Assert.All((await ReadAsync()).Values, record => Assert.Equal(passed["AC-1"].Review, record.Review));
     }
 
     [Fact]

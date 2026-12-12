@@ -462,6 +462,8 @@ export interface EvidenceItem {
   integrityHash?: string | null;
   /** What an agent says it checked (ADR-005). Older records have none. */
   testResult?: TestResult | null;
+  /** GitHub's own result for the commit the test result names. Null when no repository is connected. */
+  gitHub?: { state: 'Passed' | 'Failed' | 'Running' | 'NotReported'; failed: string[] } | null;
 }
 
 export interface TestResult {

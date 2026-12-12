@@ -117,11 +117,15 @@ public static class EvidenceEndpoints
         Guid tenantId,
         Guid projectId,
         ListEvidenceForProject useCase,
+        GitHubConfirmation confirmation,
         CancellationToken ct)
     {
         var records = await useCase.ExecuteAsync(new TenantId(tenantId), new ProjectId(projectId), ct);
+        var github = await confirmation.ForAsync(new TenantId(tenantId), new ProjectId(projectId), records, ct);
 
-        return Results.Ok(records.Select(Map).ToList());
+        return Results.Ok(records.Select(record => github.TryGetValue(record.Id.Value, out var says)
+            ? Map(record) with { GitHub = new GitHubConfirmationResponse(says.State, says.Failed) }
+            : Map(record)).ToList());
     }
 
     private static async Task<IResult> GetClaimVerificationAsync(

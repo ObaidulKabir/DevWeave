@@ -76,6 +76,8 @@ services:
       Database__MigrateOnStartup: ${DATABASE_MIGRATE_ON_STARTUP:-true}
       Auth__Oidc__Authority: ${OIDC__AUTHORITY:-}
       Auth__Oidc__Audience: ${OIDC__AUDIENCE:-devweave-api}
+      # Principal ids of the people who run the platform, separated by commas. Empty means nobody.
+      Platform__Administrators: ${PLATFORM__ADMINISTRATORS:-}
       ObjectStorage__Endpoint: http://object-storage:9000
       ObjectStorage__Bucket: ${OBJECT_STORAGE__BUCKET:-devweave-artifacts}
       Auth__SigningKey: ${Auth__SigningKey:-devweave-local-dev-signing-key-change-in-production-0123456789}

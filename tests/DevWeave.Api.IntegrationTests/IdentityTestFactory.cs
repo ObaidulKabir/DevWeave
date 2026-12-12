@@ -146,6 +146,8 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
         // application + endpoint pipeline without requiring an external object store.
         builder.ConfigureTestServices(services =>
         {
+            // The server's settings name the platform administrators. A test names one by asking for its client.
+            services.AddSingleton<IPlatformAdministrators>(new NamedInTests(PlatformAdministratorIds));
             services
                 .AddAuthentication()
                 .AddScheme<AuthenticationSchemeOptions, TestTenantAuthenticationHandler>(
@@ -213,6 +215,7 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
             
             if (isPlatformAdmin)
             {
+                PlatformAdministratorIds[principalId] = true;
                 claims.Add(new System.Security.Claims.Claim("platform_admin", "true"));
             }
         }
@@ -274,6 +277,15 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
 
         return scope.ServiceProvider.GetRequiredService<IAccessTokenService>()
             .Issue(tenant, agent, PrincipalType.AiAgent, TimeSpan.FromHours(1), key.Id);
+    }
+
+    /// <summary>Who the test server holds to be platform administrators.</summary>
+    public static System.Collections.Concurrent.ConcurrentDictionary<Guid, bool> PlatformAdministratorIds { get; } = new(
+        [new KeyValuePair<Guid, bool>(TestTenantAuthenticationHandler.TestPrincipalId, true)]);
+
+    private sealed class NamedInTests(System.Collections.Concurrent.ConcurrentDictionary<Guid, bool> ids) : IPlatformAdministrators
+    {
+        public bool Includes(Guid principalId) => ids.ContainsKey(principalId);
     }
 
     public HttpClient CreatePlatformAdminClient(Guid tenantId, Guid principalId)

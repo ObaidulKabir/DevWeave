@@ -214,6 +214,9 @@ if (builder.Environment.IsDevelopment() && string.IsNullOrWhiteSpace(oidcAuthori
         builder.Configuration["Auth:SigningKey"]
             ?? throw new InvalidOperationException("Auth:SigningKey is required for Development pilot JWTs.")));
 }
+// Platform administrators are the people the server's settings name, not whoever a token says (ADR-006).
+builder.Services.AddSingleton<IPlatformAdministrators, ConfiguredPlatformAdministrators>();
+builder.Services.AddSingleton<IClaimsTransformation, PlatformAdministratorClaims>();
 builder.Services.AddAuthorization(options =>
 {
     var humanPolicy = new AuthorizationPolicyBuilder(ApiAuthenticationSchemes.SmartBearer)

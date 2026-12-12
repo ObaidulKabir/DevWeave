@@ -70,8 +70,10 @@ Resource-ID routes for knowledge items/revisions, artifacts, relationships, acti
 resolve their owning project and apply the same membership check. Review, approval, and revocation
 routes require project Owner/Admin. Tenant-wide project and knowledge collections, actor-activity
 queries, tenant membership management, and tenant governance operations are restricted to tenant
-Owner/Admin. Platform-global schema and relation-type mutations require a trusted OIDC
-`platform_admin=true` claim.
+Owner/Admin. Platform-global changes (schemas, relation types, commercial plans and assignments) need a platform
+administrator. Those are the people named in `Platform:Administrators` (`PLATFORM__ADMINISTRATORS`, principal ids separated by
+commas). The server decides: a `platform_admin` claim in a token is ignored unless the principal is named, and a named principal
+is an administrator without one. Nobody is named until somebody writes them there.
 
 Knowledge Search is exposed only at
 `POST /tenants/{tenantId}/projects/{projectId}/search`. The application verifies an active Human

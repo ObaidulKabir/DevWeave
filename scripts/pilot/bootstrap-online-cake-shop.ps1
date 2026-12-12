@@ -16,7 +16,10 @@ param(
   [string]$SandboxPath = "C:\Prospectbd Software\business projects\online-cake-shop",
   [string]$Branch = "main",
   [string]$ReuseSessionPath = "",
-  [switch]$WriteStudioEnv
+  [switch]$WriteStudioEnv,
+  # A platform administrator (named in PLATFORM__ADMINISTRATORS) publishes item types that the server does not have yet.
+  [string]$AdminTenantId = "",
+  [string]$AdminPrincipalId = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,6 +46,9 @@ function Invoke-Json {
   catch {
     $detail = $_.ErrorDetails.Message
     if (-not $detail) { $detail = $_.Exception.ToString() }
+    if ($_.Exception.Response.StatusCode.value__ -eq 403 -and $Url -match '/(schemas|relation-types)') {
+      $detail = "Publishing item types needs a platform administrator. Name one in PLATFORM__ADMINISTRATORS, restart the API, and pass -AdminTenantId and -AdminPrincipalId.`n$detail"
+    }
     throw "HTTP $Method $Url failed: $($_.Exception.Message)`n$detail`nBody=$($params.Body)"
   }
 }
@@ -87,6 +93,11 @@ if (-not $token) {
 }
 
 $H = @{ Authorization = "Bearer $token" }
+$AdminH = $H
+if ($AdminTenantId -and $AdminPrincipalId) {
+  $admin = Invoke-Json -Method Post -Url "$ApiBase/auth/pilot/token" -Body @{ tenantId = $AdminTenantId; principalId = $AdminPrincipalId }
+  $AdminH = @{ Authorization = "Bearer $($admin.accessToken)" }
+}
 $who = Invoke-Json -Method Get -Url "$ApiBase/auth/whoami" -Headers $H
 Write-Host "whoami: $($who.principalType) tenant=$($who.tenantId)"
 
@@ -94,16 +105,16 @@ function Ensure-PublishedSchema([string]$namespace, [string]$version, [string]$d
   $schemas = Invoke-Json -Method Get -Url "$ApiBase/schemas" -Headers $H
   $existing = @($schemas) | Where-Object { $_.namespace -eq $namespace -and $_.version -eq $version } | Select-Object -First 1
   if (-not $existing) {
-    $schema = Invoke-Json -Method Post -Url "$ApiBase/schemas" -Headers $H -Body @{
+    $schema = Invoke-Json -Method Post -Url "$ApiBase/schemas" -Headers $AdminH -Body @{
       namespace = $namespace; version = $version; owner = "platform"
       description = $description; document = $document
     }
-    $null = Invoke-Json -Method Post -Url "$ApiBase/schemas/$($schema.id)/publish" -Headers $H
+    $null = Invoke-Json -Method Post -Url "$ApiBase/schemas/$($schema.id)/publish" -Headers $AdminH
     Write-Host "Published schema $namespace@$version"
     return
   }
   if ($existing.status -ne "Published") {
-    $null = Invoke-Json -Method Post -Url "$ApiBase/schemas/$($existing.id)/publish" -Headers $H
+    $null = Invoke-Json -Method Post -Url "$ApiBase/schemas/$($existing.id)/publish" -Headers $AdminH
     Write-Host "Published existing schema $namespace@$version"
   } else {
     Write-Host "Schema $namespace@$version already published"
@@ -124,7 +135,7 @@ Ensure-PublishedSchema "plan.constraint" "1.0" "Non-negotiable constraint" `
 $relationTypes = Invoke-Json -Method Get -Url "$ApiBase/relation-types" -Headers $H
 $supports = @($relationTypes) | Where-Object { $_.code -eq "supports" } | Select-Object -First 1
 if (-not $supports) {
-  $supports = Invoke-Json -Method Post -Url "$ApiBase/relation-types" -Headers $H -Body @{
+  $supports = Invoke-Json -Method Post -Url "$ApiBase/relation-types" -Headers $AdminH -Body @{
     code = "supports"; name = "Supports"
     allowedSourceTypeIds = @("design.decision")
     allowedTargetTypeIds = @("plan.requirement")

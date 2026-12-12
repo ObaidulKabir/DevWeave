@@ -42,7 +42,7 @@ public static class PilotAuthEndpoints
         try
         {
             var registered = await registerTenant.ExecuteAsync(request.TenantName, request.OwnerEmail, ct);
-            var accessToken = tokens.Issue(registered.Tenant.Id, registered.Owner.Id, platformAdmin: true);
+            var accessToken = tokens.Issue(registered.Tenant.Id, registered.Owner.Id);
 
             return Results.Ok(new
             {
@@ -106,5 +106,5 @@ public static class PilotAuthEndpoints
         string.IsNullOrWhiteSpace(configuration["Auth:Oidc:Authority"]);
 
     public sealed record PilotBootstrapRequest(string TenantName, string OwnerEmail);
-    public sealed record PilotTokenRequest(Guid TenantId, Guid PrincipalId, bool PlatformAdmin = true);
+    public sealed record PilotTokenRequest(Guid TenantId, Guid PrincipalId, bool PlatformAdmin = false);
 }

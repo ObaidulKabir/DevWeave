@@ -19,6 +19,7 @@ import { PlanMapPage } from './pages/PlanMapPage';
 import { PlanImportPage } from './pages/PlanImportPage';
 import { PlanOutlinePage } from './pages/PlanOutlinePage';
 import { PlanVersionsPage } from './pages/PlanVersionsPage';
+import { PlatformPage } from './pages/PlatformPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -53,6 +54,7 @@ export default function App() {
             >
               <Route path="apps" element={<TenantAppsPage />} />
               <Route path="today" element={<TodayPage />} />
+              <Route path="platform" element={<PlatformPage />} />
               <Route path="design" element={<AreaPage key="design" area="design" />} />
               <Route path="monitor" element={<AreaPage key="monitor" area="monitor" />} />
               <Route path="govern" element={<AreaPage key="govern" area="govern" />} />

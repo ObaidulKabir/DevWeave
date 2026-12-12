@@ -360,6 +360,7 @@ app.MapAgentEndpoints();
 
 // Commercial Pilot surface (SRS COM-001..COM-026).
 app.MapCommercialEndpoints();
+app.MapPlatformEndpoints();
 
 // Requirement impact analysis and plan rebase decisions (dynamic project state §6–§8).
 app.MapImpactEndpoints();

@@ -1,6 +1,6 @@
 # ADR-006: A platform dashboard of names and figures
 
-Status: Proposed. Nothing in it is built.  
+Status: Accepted by the Product Owner on 2026-12-12. Built in steps; see the order at the end.  
 Date: 2026-12-12  
 Deciders: Product Owner and Architecture, because it adds a view across tenants.  
 Review date: 2027-03-10, or after four weeks of use, whichever comes first.  
@@ -31,8 +31,9 @@ not tenants' content**.
 4. **What it never shows.** Requirements, designs, plans, work text, agent messages, evidence, documents, names or addresses
    of a tenant's members, repository names, or any secret. To see a tenant's content, the platform needs the time-limited
    permission that the tenant grants today (TEN-009); the dashboard gives no shortcut.
-5. **How it reads.** Tenant data stays separated in the database. The dashboard reads through one narrow, read-only source
-   that returns only the figures above, under its own database role. No general bypass of the separation is added.
+5. **How it reads.** Tenant data stays separated in the database. The dashboard reads under its own database role, which is
+   granted only the columns the figures are made of (names, states and times), and may not write. The database itself refuses
+   it anything else. No general bypass of the separation is added.
 6. **Recorded.** Each view is written to the audit record, and a tenant's Owner can see that the platform looked at its figures.
 7. **In Studio.** A separate area, Platform, that only a platform administrator sees. It is not mixed into the tenant's areas.
 
@@ -50,7 +51,7 @@ piece of a tenant's own words shown; it is kept because figures without a name c
 - What "not working" means first, so the first screen lists those projects: nothing heard from an agent for days, work stuck,
   or decisions waiting too long.
 
-## Order of building, once accepted
+## Order of building
 
 1. Naming platform administrators on the server, and requiring identity provider sign-in for the role.
 2. The read-only source and its database role, with tests that no content can be read through it.

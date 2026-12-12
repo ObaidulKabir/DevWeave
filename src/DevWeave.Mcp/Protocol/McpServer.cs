@@ -51,6 +51,13 @@ public sealed class McpServer
         "Extend the catalog with propose_spec_overlay only when no topic or option fits, and say which ones you looked at. " +
         "Turning on a pack is an extension too. A person decides about each of them.";
 
+    /// <summary>What a design agent writes before work is built (ADR-005), in the same words wherever it reads about it.</summary>
+    public const string CriteriaFirst =
+        "Write the acceptance criteria before the work: every piece of work you propose builds at least one requirement " +
+        "that has testable acceptance criteria (in a functional requirement, acceptanceCriteria with an id such as AC-1 and " +
+        "one observable statement). A person approves them before the work is built. Never rewrite an approved criterion to " +
+        "fit what was built.";
+
     /// <summary>When and how to record proof (ADR-005), in the same words wherever an agent reads about it.</summary>
     public const string ProofRule =
         "When a piece of work you took is built, record proof with record_test_result for each acceptance criterion of the " +

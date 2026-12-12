@@ -1,5 +1,7 @@
 using System.Collections;
 using System.Text.Json;
+using DevWeave.Domain.Evidence;
+using DevWeave.Application.Evidence;
 using DevWeave.Application.Abstractions;
 using DevWeave.Application.Abstractions.Planned;
 using DevWeave.Application.Coordination;
@@ -49,6 +51,13 @@ public sealed class McpServer
         "Extend the catalog with propose_spec_overlay only when no topic or option fits, and say which ones you looked at. " +
         "Turning on a pack is an extension too. A person decides about each of them.";
 
+    /// <summary>When and how to record proof (ADR-005), in the same words wherever an agent reads about it.</summary>
+    public const string ProofRule =
+        "When a piece of work you took is built, record proof with record_test_result for each acceptance criterion of the " +
+        "requirements it builds: what you checked and what happened in plain words for a person, what you did not check, and " +
+        "the test counts. Record a failure as a failure. A person accepts it; you cannot.";
+
+    private readonly RecordTestResult _recordTestResult;
     private readonly ICoordinationChannels _channels;
     private readonly IRuntimeRegistry _runtimeRegistry;
     private readonly ILeaseAuthority _leases;
@@ -98,6 +107,7 @@ public sealed class McpServer
         TransitionWorkItem transitionWorkItem,
         ClaimNextReadyWorkItem claimNextReadyWorkItem,
         WorkClaimPolicy claimPolicy,
+        RecordTestResult recordTestResult,
         SpecificationService specs,
         IAgentGrantRepository grants,
         ICoordinationRepository coordination,
@@ -125,6 +135,7 @@ public sealed class McpServer
         _transitionWorkItem = transitionWorkItem;
         _claimNextReadyWorkItem = claimNextReadyWorkItem;
         _claimPolicy = claimPolicy;
+        _recordTestResult = recordTestResult;
         _specs = specs;
         _grants = grants;
         _coordination = coordination;
@@ -285,6 +296,7 @@ public sealed class McpServer
             "If the bundle has a pullRequestRule, follow it: the project listens to GitHub, and the person sees the tests of a pull request " +
             "only if it names the work. The answer to your report says which tests failed there. " +
             "Projects can set rules for how agents use GitHub: read get_source_control_rules and follow what rules says. " +
+            ProofRule + " " +
             "C6 code — one execution agent, one live lease, one disjoint resourceScope, commit in git, never paste source here, " +
             "and submit_change_set your commit while you still hold the lease; " +
             "C7 test and C8 quality — run locally, then report as under Reporting; you cannot verify or approve, " +
@@ -705,6 +717,15 @@ public sealed class McpServer
                 expectedVersion = new { type = "integer", description = "Optional CAS version. Defaults to the current version." },
             },
             ["note"]),
+        NamedTool("record_test_result", ProofRule + " The criterion is one of the requirements the work is linked to: criterionItemId from get_implementation_bundle, criterionKey such as AC-1. Never send source, logs with secrets or file contents.",
+            new
+            {
+                workItemId = UuidProp(), key = StringProp("Work item key, instead of workItemId"), criterionItemId = UuidProp(), criterionKey = StringProp("Such as AC-1"),
+                succeeded = new { type = "boolean" }, @checked = StringProp("What you checked, in plain words"), happened = StringProp("What happened, in plain words"),
+                notChecked = StringProp("What you did not check, or 'nothing'"), passed = IntProp(), failed = IntProp(), skipped = IntProp(),
+                commitSha = StringProp(), runUrl = StringProp("https address of the run, if there is one"),
+            },
+            new[] { "criterionItemId", "criterionKey", "succeeded", "checked", "happened", "notChecked", "passed", "failed" }),
         NamedTool("release_work_item", "Give a claimed Work item back so any agent can take it, when you cannot or will not finish it. Pass workItemId or key and a reason. The item returns to NotStarted and appears as ready work again. Only the agent holding the claim can release it. Requires ExecuteWorkflow or WriteKnowledge.",
             new
             {
@@ -832,6 +853,7 @@ public sealed class McpServer
             "claim_next_ready_work_item" => await ClaimNextReadyWorkItemFromArgsAsync(scope, args, ct),
             "heartbeat_work_item" => await HeartbeatWorkItemFromArgsAsync(scope, args, ct),
             "release_work_item" => await ReleaseWorkItemFromArgsAsync(scope, args, ct),
+            "record_test_result" => await RecordTestResultFromArgsAsync(scope, args, ct),
             "resolve_spec" => SpecProjection.Resolution(await _specs.ResolveAsync(
                 scope.TenantId, scope.ProjectId!, scope.ActorId, args.GetProperty("topic").GetString()!, ct)),
             "get_effective_spec" => SpecProjection.Effective(await _specs.EffectiveAsync(
@@ -1677,6 +1699,20 @@ public sealed class McpServer
         return MapWorkChange(change);
     }
 
+    private async Task<object> RecordTestResultFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
+    {
+        var details = await ResolveWorkItemFromArgsAsync(scope, args, ct);
+        if (!args.TryGetProperty("succeeded", out var succeeded) || succeeded.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new ArgumentException("succeeded is required: true or false.");
+        var criterion = OptionalGuid(args, "criterionItemId") ?? throw new ArgumentException("criterionItemId is required.");
+        var result = new TestResult(
+            details.Item.Id.Value, RequireString(args, "criterionKey"), succeeded.GetBoolean(), RequireString(args, "checked"),
+            RequireString(args, "happened"), RequireString(args, "notChecked"), OptionalInt(args, "passed") ?? 0,
+            OptionalInt(args, "failed") ?? 0, OptionalInt(args, "skipped") ?? 0, OptionalString(args, "commitSha"), OptionalString(args, "runUrl"));
+        var record = await _recordTestResult.ExecuteAsync(scope, details.Item, criterion, result, ct);
+        return new { evidenceId = record.Id.Value, criterion = record.RelatedCriterion, reviewState = record.ReviewState.ToString(), note = "A person accepts or refuses it in Studio." };
+    }
+
     private async Task<WorkItemDetails> ResolveWorkItemFromArgsAsync(AuthorizedScope scope, JsonElement args, CancellationToken ct)
     {
         var listed = await _listWorkItems.ExecuteAsync(scope.TenantId, scope.ProjectId!, scope.ActorId, ct);
@@ -1837,6 +1873,7 @@ public sealed class McpServer
 
     private static object UuidProp() => new { type = "string", format = "uuid" };
     private static object StringProp() => new { type = "string" };
+    private static object IntProp() => new { type = "integer" };
     private static object StringProp(string description) => new { type = "string", description };
     private static object ArrayOf(object items, string description) => new { type = "array", description, items };
     private static object ObjectSchema(object properties, string[] required) => new { type = "object", properties, required };

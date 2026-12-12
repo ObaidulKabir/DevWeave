@@ -143,6 +143,7 @@ public static class DependencyInjection
         services.AddScoped<PurgeExpiredQuarantine>();
 
         services.AddScoped<RecordEvidence>();
+        services.AddScoped<RecordTestResult>();
         services.AddScoped<ReviewEvidence>();
         services.AddScoped<ListEvidenceForClaim>();
         services.AddScoped<ListEvidenceForProject>();

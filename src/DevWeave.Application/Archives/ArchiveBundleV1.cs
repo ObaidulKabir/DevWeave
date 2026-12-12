@@ -78,7 +78,8 @@ public sealed record ArchiveEvidenceRow(
     Guid CriterionRevisionId,
     string RelatedCriterion,
     string ReviewState,
-    Guid? ReviewedBy);
+    Guid? ReviewedBy,
+    TestResult? TestResult = null);
 
 public sealed record ArchiveBundlePayload(
     Guid SourceTenantId,
@@ -239,7 +240,8 @@ public static class ArchiveGraphs
                 record.CriterionRevisionId!.Value,
                 record.RelatedCriterion,
                 record.ReviewState.ToString(),
-                record.ReviewedBy?.Value)).ToArray());
+                record.ReviewedBy?.Value,
+                record.TestResult)).ToArray());
 
     public static void EnsureClean(int existingKnowledgeCount)
     {
@@ -368,7 +370,8 @@ public static class ArchiveGraphs
                 relatedArtifactId: null,
                 MappedItem(map, row.CriterionItemId),
                 new KnowledgeRevisionId(Mapped(map, row.CriterionRevisionId)),
-                row.RelatedCriterion);
+                row.RelatedCriterion,
+                row.TestResult is { } result ? result with { WorkItemId = map.TryGetValue(result.WorkItemId, out var work) ? work : result.WorkItemId } : null);
             if (Enum.TryParse<EvidenceReviewState>(row.ReviewState, ignoreCase: true, out var review) &&
                 review != EvidenceReviewState.Unreviewed)
             {

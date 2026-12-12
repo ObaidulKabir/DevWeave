@@ -17,7 +17,22 @@ public sealed record EvidenceResponse(
     string RelatedCriterion,
     EvidenceReviewState ReviewState,
     Guid? ReviewedBy,
-    DateTimeOffset? ReviewedAt);
+    DateTimeOffset? ReviewedAt,
+    TestResultResponse? TestResult = null);
+
+/// <summary>What an agent says it checked for a criterion, and the numbers behind it (ADR-005).</summary>
+public sealed record TestResultResponse(
+    Guid WorkItemId,
+    string CriterionKey,
+    bool Succeeded,
+    string Checked,
+    string Happened,
+    string NotChecked,
+    int Passed,
+    int Failed,
+    int Skipped,
+    string? CommitSha,
+    string? RunUrl);
 
 /// <summary>Whether a claim is verified, together with the evidence records that drove the verdict (SRS PRO-006).</summary>
 public sealed record ClaimVerificationResponse(

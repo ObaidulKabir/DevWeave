@@ -1230,6 +1230,70 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
     }
 
+    [Fact]
+    public async Task An_agent_records_proof_for_a_criterion_of_work_it_built_and_only_a_person_accepts_it()
+    {
+        var seed = await SeedAsync();
+        Guid requirementId;
+        var key = Guid.NewGuid().ToString("N")[..8];
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DevWeaveDbContext>();
+            var requirement = KnowledgeItem.Create(seed.Tenant.Id, seed.Project.Id, $"REQ-{key}", "Order a cake", Classification.Internal,
+                RepresentationKind.Text, "requirements.functional", "1.0", seed.Owner.Id);
+            var revision = requirement.AddRevision("1.0",
+                "{\"description\":\"Order\",\"acceptanceCriteria\":[{\"id\":\"AC-1\",\"statement\":\"A customer gets a confirmation.\"}]}",
+                seed.Owner.Id, "Written", null, null, 0);
+            var work = WorkItem.Create(seed.Tenant.Id, seed.Project.Id, $"W-{key}", "Build the order page", "Do it", null, null, null, WorkPriority.Normal, seed.Owner.Id);
+            db.AddRange(requirement, revision, work);
+            await db.SaveChangesAsync();
+            requirement.Approve(revision.Id);
+            await db.SaveChangesAsync();
+            var design = scope.ServiceProvider.GetRequiredService<PlanDesignService>();
+            await design.AttachAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, requirement.Id, seed.RootId, 0);
+            await design.LinkAsync(seed.Tenant.Id, seed.Project.Id, seed.Owner.Id, work.Id, requirement.Id, revision.Id);
+            requirementId = requirement.Id.Value;
+        }
+
+        var url = $"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/mcp/rpc";
+        using var builder = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.Executor.Id.Value);
+        using var other = _factory.CreateAuthenticatedAgentClient(seed.Tenant.Id.Value, seed.ExecutorB.Id.Value);
+        var id = 1;
+        Task<JsonElement> Tool(HttpClient client, string name, object args) => CallAsync(client, url, id++, McpMethods.CallTool, new { name, arguments = args });
+        object Result(string criterion = "AC-1", bool succeeded = true, int failed = 0, string checkedWords = "I ordered a cake for Friday.") => new
+        {
+            key = $"W-{key}", criterionItemId = requirementId, criterionKey = criterion, succeeded, @checked = checkedWords,
+            happened = "A confirmation appeared.", notChecked = "Paying by card.", passed = 3, failed, skipped = 1,
+        };
+
+        _ = McpJson.Payload(await Tool(builder, "claim_next_ready_work_item", WithEstimate(new { })));
+        var recorded = McpJson.Payload(await Tool(builder, "record_test_result", Result()));
+        Assert.Equal("Unreviewed", recorded.GetProperty("reviewState").GetString());
+        Assert.StartsWith("AC-1: A customer gets", recorded.GetProperty("criterion").GetString(), StringComparison.Ordinal);
+
+        // Somebody else's work, a criterion that is not there, a result that contradicts itself, and empty words are refused.
+        Assert.True((await Tool(other, "record_test_result", Result())).TryGetProperty("error", out _));
+        Assert.True((await Tool(builder, "record_test_result", Result("AC-9"))).TryGetProperty("error", out _));
+        Assert.True((await Tool(builder, "record_test_result", Result(failed: 1))).TryGetProperty("error", out _));
+        Assert.True((await Tool(builder, "record_test_result", Result(checkedWords: " "))).TryGetProperty("error", out _));
+
+        using var owner = _factory.CreateAuthenticatedHumanClient(seed.Tenant.Id.Value, seed.Owner.Id.Value);
+        var listed = await owner.GetFromJsonAsync<JsonElement>($"/tenants/{seed.Tenant.Id.Value}/projects/{seed.Project.Id.Value}/evidence");
+        var one = Assert.Single(listed.EnumerateArray());
+        Assert.Equal("I ordered a cake for Friday.", one.GetProperty("testResult").GetProperty("checked").GetString());
+        Assert.Equal("Paying by card.", one.GetProperty("testResult").GetProperty("notChecked").GetString());
+
+        var review = await builder.PostAsJsonAsync(
+            $"/tenants/{seed.Tenant.Id.Value}/evidence/{one.GetProperty("id").GetGuid()}/review", new { state = "Accepted", reviewer = seed.Executor.Id.Value });
+        Assert.False(review.IsSuccessStatusCode);
+
+        var tools = (await CallAsync(builder, url, id++, McpMethods.ListTools, new { })).GetProperty("result").GetProperty("tools").EnumerateArray()
+            .ToDictionary(tool => tool.GetProperty("name").GetString()!, tool => tool.GetProperty("description").GetString()!);
+        Assert.Contains(McpServer.ProofRule, tools["record_test_result"], StringComparison.Ordinal);
+        var init = await CallAsync(builder, url, id++, McpMethods.Initialize, null);
+        Assert.Contains(McpServer.ProofRule, McpJson.Result(init).GetProperty("instructions").GetString(), StringComparison.Ordinal);
+    }
+
     private async Task<Seed> SeedAsync()
     {
         using var scope = _factory.Services.CreateScope();
@@ -1269,7 +1333,7 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         await scope.ServiceProvider.GetRequiredService<PlanDesignService>()
             .AttachAsync(tenant.Id, project.Id, owner.Id, root.Id, null, 0);
 
-        return new Seed(tenant, project, owner, planner, executor, executorB, rootRevision);
+        return new Seed(tenant, project, owner, planner, executor, executorB, rootRevision) { RootId = root.Id };
     }
 
     private static AgentGrant Approved(
@@ -1287,5 +1351,8 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         Principal Planner,
         Principal Executor,
         Principal ExecutorB,
-        KnowledgeRevision RootRevision);
+        KnowledgeRevision RootRevision)
+    {
+        public KnowledgeItemId RootId { get; init; } = null!;
+    }
 }

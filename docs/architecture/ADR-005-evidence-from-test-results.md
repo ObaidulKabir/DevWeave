@@ -1,6 +1,6 @@
 # ADR-005: Test results as evidence, shown beside the work
 
-Status: Proposed. Nothing in it is built.  
+Status: Accepted by the Product Owner on 2026-12-12. Built in steps; see the order at the end.  
 Date: 2026-12-12  
 Deciders: Product Owner and Architecture.  
 Review date: 2027-03-10, or after the first project has used it for four weeks, whichever comes first.  
@@ -67,7 +67,7 @@ is built.
 2. **The claim behind a report.** Evidence belongs to a claim record. A report of a piece of work has to create or use one;
    how is to be designed with the tool.
 
-## Order of building, once accepted
+## Order of building
 
 1. The criteria: the rule in the agent instructions that the design agent writes them for each piece of work, and the
    work page showing them.

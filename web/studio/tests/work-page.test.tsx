@@ -163,6 +163,15 @@ describe('the Work page', () => {
     expect(page.textContent).not.toMatch(/NotStarted|InProgress|Unverified|Pending|Completed/);
   });
 
+  it('says when what the work builds has no criteria to check it against', async () => {
+    const answer = apiFetch.getMockImplementation()!;
+    apiFetch.mockImplementation((path: string, ...rest: unknown[]) => path.endsWith('/revisions')
+      ? Promise.resolve([{ id: 'r1', content: JSON.stringify({ description: 'A customer can order.', acceptanceCriteria: [] }) }])
+      : answer(path, ...rest));
+    open([built]);
+    expect(await within(screen.getByRole('article')).findByText(/No criteria\. Ask the design agent/)).toBeTruthy();
+  });
+
   it('checks finished work or sends it back, with the words that belong to it', async () => {
     open([built]);
     const right = screen.getByRole('button', { name: 'It is right' }) as HTMLButtonElement;

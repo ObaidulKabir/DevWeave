@@ -43,7 +43,7 @@ is built.
    The first kind is the test result. It holds no source code and no secrets; the content checks that apply to what agents
    write apply here too.
 4. **The execution agent records, a person accepts.** A new agent tool records a result for a criterion of work the agent
-   holds. It is unreviewed until a person accepts or refuses it. An agent has no way to accept evidence.
+   holds. It is unreviewed until an Owner or Admin accepts or refuses it, as today. An agent has no way to accept evidence.
 5. **GitHub adds a confirmation, never an acceptance.** When DevWeave has a check result for the same commit from a connected
    repository, it shows it beside the recorded result: "GitHub agrees: passed", "GitHub says: failed", or "GitHub has not
    reported". A disagreement is shown in full. DevWeave states only what it was told, and says so when it cannot tell.
@@ -62,11 +62,9 @@ is built.
 
 ## To settle before building
 
-1. **Who accepts.** Today an Owner or Admin reviews evidence. Keep it that way, or let any member who did not build the work
-   accept a result?
-2. **Work without criteria.** Work already planned has none. Proposed: it is shown as "no criteria", and the design agent is
+1. **Work without criteria.** Work already planned has none. Proposed: it is shown as "no criteria", and the design agent is
    asked to write them; nothing stops.
-3. **The claim behind a report.** Evidence belongs to a claim record. A report of a piece of work has to create or use one;
+2. **The claim behind a report.** Evidence belongs to a claim record. A report of a piece of work has to create or use one;
    how is to be designed with the tool.
 
 ## Order of building, once accepted

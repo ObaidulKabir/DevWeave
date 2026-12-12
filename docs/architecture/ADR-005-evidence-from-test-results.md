@@ -17,28 +17,42 @@ a checksum. What is missing is the way in and the place to look:
 - the test results GitHub reports for a pull request are shown, but are not connected to any evidence.
 
 The owner decided: evidence is **shown, not required**; the kind that matters is the **test result**; a result from GitHub is an
-**additional confirmation**; and this is written down before anything is built.
+**additional confirmation**; **agents supply the evidence, not people**; a design agent writes the criteria, a person approves
+them, and the execution agent that does the work supplies proof a person can understand. This is written down before anything
+is built.
 
 ## Decision
 
-1. **Evidence never blocks.** Approving work, accepting an integration and locking a plan work as they do today, with or
+1. **Three roles, one order.**
+
+   | Who | Does |
+   | --- | --- |
+   | Design agent | Writes the acceptance criteria of a piece of work |
+   | Person | Approves the criteria, before the work is built |
+   | Execution agent | Builds the work, and records for each criterion the proof it can show |
+
+   People do not record evidence. A criterion is an approved acceptance criterion at one revision, linked to the work. The
+   approval is the one every design item already needs. Criteria stay with a person even if ADR-004 is accepted and the owner
+   lets the design agent approve other design items.
+2. **Evidence never blocks.** Approving work, accepting an integration and locking a plan work as they do today, with or
    without evidence. A screen says plainly how much of the work has accepted proof and how much has none. It does not say
    that something is proven when it is not. Making evidence required would be a new decision.
-2. **The first kind is the test result.** It records what was run, how many tests passed, failed and were skipped, the commit
-   it ran on, a link to the run when there is one, and optionally the report file, stored with its checksum. It holds no source
-   code and no secrets; the content checks that apply to what agents write apply here too. Other kinds can come later.
-3. **An agent records, a person accepts.** A new agent tool records a test result for a criterion of work the agent holds.
-   It is unreviewed until a person accepts or refuses it. An agent has no way to accept evidence, and whoever built the work
-   does not accept the evidence for it.
-4. **GitHub adds a confirmation, never an acceptance.** When DevWeave has a check result for the same commit from a connected
+3. **A person can understand it without reading a test log.** Each record starts with plain words: which criterion it is for,
+   what was checked, what happened, and what was not checked. Behind that are the facts: what was run, how many tests passed,
+   failed and were skipped, the commit, a link to the run when there is one, and optionally the report file with its checksum.
+   The first kind is the test result. It holds no source code and no secrets; the content checks that apply to what agents
+   write apply here too.
+4. **The execution agent records, a person accepts.** A new agent tool records a result for a criterion of work the agent
+   holds. It is unreviewed until a person accepts or refuses it. An agent has no way to accept evidence.
+5. **GitHub adds a confirmation, never an acceptance.** When DevWeave has a check result for the same commit from a connected
    repository, it shows it beside the recorded result: "GitHub agrees: passed", "GitHub says: failed", or "GitHub has not
-   reported". A disagreement is shown in full. A person still accepts. DevWeave states only what it was told, and says so when
-   it cannot tell.
-5. **Proof is shown where the work is checked.** The work page has a part named Proof: each criterion, the results recorded
-   for it, their state, and what GitHub said, with accept and refuse there. The list of evidence to review on Today leads to it.
-6. **Old proof is visible.** When a criterion gets a new revision, its accepted results stay on record, marked as for an older
+   reported". A disagreement is shown in full. DevWeave states only what it was told, and says so when it cannot tell.
+6. **Proof is shown where the work is checked.** The work page has a part named Proof: each criterion in words, the results
+   recorded for it, their state, and what GitHub said, with accept and refuse there. The list of evidence to review on Today
+   leads to it. A criterion with no result says so.
+7. **Old proof is visible.** When a criterion gets a new revision, its accepted results stay on record, marked as for an older
    text, and count as no proof until a new result is accepted.
-7. **Nothing already recorded changes.** The existing records, review states and verification rule stay as they are.
+8. **Nothing already recorded changes.** The existing records, review states and verification rule stay as they are.
 
 ## Not decided here
 
@@ -48,21 +62,21 @@ The owner decided: evidence is **shown, not required**; the kind that matters is
 
 ## To settle before building
 
-1. **The GitHub confirmation.** Point 4 reads "additional confirmation" as: shown beside the result, never accepting it. Is
-   that what was meant?
-2. **Who accepts.** Today an Owner or Admin reviews evidence. Keep it that way, or let any member who did not build the work
-   accept a test result?
-3. **What a criterion is.** An acceptance criterion item linked to the work, or any approved item the work builds? A project
-   without separate criterion items would otherwise have nothing to attach proof to.
-4. **The claim behind a report.** Evidence belongs to a claim record. A report of a piece of work has to create or use one;
+1. **Who accepts.** Today an Owner or Admin reviews evidence. Keep it that way, or let any member who did not build the work
+   accept a result?
+2. **Work without criteria.** Work already planned has none. Proposed: it is shown as "no criteria", and the design agent is
+   asked to write them; nothing stops.
+3. **The claim behind a report.** Evidence belongs to a claim record. A report of a piece of work has to create or use one;
    how is to be designed with the tool.
 
 ## Order of building, once accepted
 
-1. The agent tool and the test result record, with the rule that says when to use it in the agent instructions.
-2. The Proof part of the work page and the count of work with and without proof.
-3. The GitHub confirmation, using the check results DevWeave already receives.
-4. The list of proof that is for an older text.
+1. The criteria: the rule in the agent instructions that the design agent writes them for each piece of work, and the
+   work page showing them.
+2. The agent tool and the test result record, with the rule that says when the execution agent uses it.
+3. The Proof part of the work page and the count of work with and without proof.
+4. The GitHub confirmation, using the check results DevWeave already receives.
+5. The list of proof that is for an older text.
 
 Each step is usable without the ones after it.
 

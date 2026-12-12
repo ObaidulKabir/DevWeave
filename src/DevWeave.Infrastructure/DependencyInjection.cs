@@ -109,6 +109,7 @@ public static class DependencyInjection
         services.AddSingleton<IObjectStorage, S3ObjectStorage>();
         services.AddSingleton<IQuarantineStore, S3QuarantineStore>();
         services.AddSingleton<IContentInspector, ContentInspector>();
+        services.AddSingleton<DevWeave.Application.Platform.IPlatformFigures, DevWeave.Infrastructure.Platform.PlatformFiguresReader>();
         services.AddSingleton<IRepositoryReferenceAdapter, GitHubReferenceAdapter>();
         services.AddScoped<IExternalWorkspaceProvider, ExternalWorkspaceProvider>();
 

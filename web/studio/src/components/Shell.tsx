@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { areaOf, AREAS, pageAddress } from '../lib/areas';
+import { usePlatformAccess } from '../lib/platform';
 import { useWaiting } from '../lib/waiting';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { BrandMark } from './BrandMark';
@@ -12,6 +13,7 @@ export function Shell() {
   const { logout, principalId, source } = useAuth();
   const { tenantId, project, projects, setProjectId, connection, live, error, workspaceRole, managesWorkspace } = useWorkspace();
   const { pathname, hash } = useLocation();
+  const runsPlatform = usePlatformAccess();
   const { groups, total } = useWaiting();
   const here = pageAddress(pathname, hash);
   const area = areaOf(pathname, hash);
@@ -92,6 +94,16 @@ export function Shell() {
               </div>
             );
           })}
+          {/* Apart from the areas of the tenant: it is about every tenant, and only the platform's people see it. */}
+          {runsPlatform ? (
+            <Link
+              to="/platform"
+              aria-current={pathname === '/platform' ? 'page' : undefined}
+              className={`mt-3 block rounded-lg border-t border-[var(--line)] px-3 py-2.5 text-base font-semibold transition ${pathname === '/platform' ? 'bg-teal-50 text-[var(--signal)]' : 'text-[var(--ink-soft)] hover:bg-[var(--mist)] hover:text-[var(--ink)]'}`}
+            >
+              Platform
+            </Link>
+          ) : null}
         </nav>
 
         <div className="mt-auto space-y-2 border-t border-[var(--line)] px-3 py-3">

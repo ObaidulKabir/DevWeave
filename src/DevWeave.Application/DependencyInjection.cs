@@ -147,6 +147,7 @@ public static class DependencyInjection
         services.AddScoped<ReviewEvidence>();
         services.AddScoped<ListEvidenceForClaim>();
         services.AddScoped<ListEvidenceForProject>();
+        services.AddScoped<GitHubConfirmation>();
         services.AddScoped<GetClaimVerification>();
 
         services.AddScoped<RegisterAgent>();

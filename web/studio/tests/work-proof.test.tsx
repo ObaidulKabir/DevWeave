@@ -52,6 +52,22 @@ describe('the proof of a piece of work', () => {
     expect(screen.getByText('For an older text')).toBeTruthy();
   });
 
+  it('says what GitHub says about the same commit, and points out when it disagrees', async () => {
+    const sha = 'a'.repeat(40);
+    const withSha = (over: object) => record({ ...over, testResult: { ...record().testResult, commitSha: sha } });
+    open([withSha({ gitHub: { state: 'Failed', failed: ['unit'] } })]);
+    expect(await screen.findByText('GitHub disagrees: its tests failed: unit.')).toBeTruthy();
+    cleanup();
+    open([withSha({ gitHub: { state: 'Passed', failed: [] } })]);
+    expect(await screen.findByText('GitHub agrees: its tests passed.')).toBeTruthy();
+    cleanup();
+    open([withSha({ gitHub: { state: 'NotReported', failed: [] } })]);
+    expect(await screen.findByText('GitHub has not reported on this commit.')).toBeTruthy();
+    cleanup();
+    open([record({ gitHub: { state: 'NotReported', failed: [] } })]);
+    expect(await screen.findByText(/full commit id is missing/)).toBeTruthy();
+  });
+
   it('gives a member no decision', async () => {
     open([record()], 'r1', false);
     await screen.findByText('I ordered a cake.');

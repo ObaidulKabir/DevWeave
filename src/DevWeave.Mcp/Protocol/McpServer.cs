@@ -733,7 +733,7 @@ public sealed class McpServer
                 workItemId = UuidProp(), key = StringProp("Work item key, instead of workItemId"), criterionItemId = UuidProp(), criterionKey = StringProp("Such as AC-1"),
                 succeeded = new { type = "boolean" }, @checked = StringProp("What you checked, in plain words"), happened = StringProp("What happened, in plain words"),
                 notChecked = StringProp("What you did not check, or 'nothing'"), passed = IntProp(), failed = IntProp(), skipped = IntProp(),
-                commitSha = StringProp(), runUrl = StringProp("https address of the run, if there is one"),
+                commitSha = StringProp("The full 40-character commit SHA, so GitHub's own result can be shown beside yours"), runUrl = StringProp("https address of the run, if there is one"),
             },
             new[] { "criterionItemId", "criterionKey", "succeeded", "checked", "happened", "notChecked", "passed", "failed" }),
         NamedTool("release_work_item", "Give a claimed Work item back so any agent can take it, when you cannot or will not finish it. Pass workItemId or key and a reason. The item returns to NotStarted and appears as ready work again. Only the agent holding the claim can release it. Requires ExecuteWorkflow or WriteKnowledge.",

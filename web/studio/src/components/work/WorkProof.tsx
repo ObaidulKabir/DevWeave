@@ -64,7 +64,7 @@ export function WorkProof({ workItemId, pinned }: { workItemId: string; pinned: 
       body: JSON.stringify({ state: asking.state, reviewer: '00000000-0000-0000-0000-000000000000' }),
     }));
     setAsking(null);
-    if (updated) setEvidence((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+    if (updated) setEvidence((current) => current.map((item) => (item.id === updated.id ? { ...updated, gitHub: item.gitHub } : item)));
   }
 
   if (!live || !criteria || criteria.length === 0) return null;
@@ -90,7 +90,7 @@ export function WorkProof({ workItemId, pinned }: { workItemId: string; pinned: 
                   <span className="ml-2 text-xs font-normal text-[var(--muted)]">{record.reviewState === 'Unreviewed' ? 'Waiting to be accepted' : record.reviewState}</span>
                   {older(record) ? <span className="ml-2 text-xs font-semibold text-amber-800">For an older text</span> : null}
                 </p>
-                <EvidenceSaid result={record.testResult!} />
+                <EvidenceSaid result={record.testResult!} gitHub={record.gitHub} />
                 {decides && record.reviewState === 'Unreviewed' ? (
                   <div className="mt-2 flex flex-wrap gap-2">
                     <button type="button" className="btn btn-primary text-xs" disabled={busy} onClick={() => setAsking({ record, state: 'Accepted' })}>Accept proof…</button>

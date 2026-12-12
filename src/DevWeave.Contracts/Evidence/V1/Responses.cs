@@ -18,7 +18,11 @@ public sealed record EvidenceResponse(
     EvidenceReviewState ReviewState,
     Guid? ReviewedBy,
     DateTimeOffset? ReviewedAt,
-    TestResultResponse? TestResult = null);
+    TestResultResponse? TestResult = null,
+    GitHubConfirmationResponse? GitHub = null);
+
+/// <summary>GitHub's own result for the commit a test result names: Passed, Failed, Running or NotReported (ADR-005).</summary>
+public sealed record GitHubConfirmationResponse(string State, IReadOnlyList<string> Failed);
 
 /// <summary>What an agent says it checked for a criterion, and the numbers behind it (ADR-005).</summary>
 public sealed record TestResultResponse(

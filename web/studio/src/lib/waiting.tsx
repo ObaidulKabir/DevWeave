@@ -132,7 +132,9 @@ export function waitingGroups(facts: WaitingFacts, known: { knowledge: Knowledge
       key: 'knowledge', area: 'design', one: 'design item to approve', many: 'design items to approve', hint: 'It stays out of the plan until a person approved it.', to: '/knowledge', action: 'Review them',
       things: proposed.filter((item) => item.typeId !== 'spec.decision').map(design),
     },
-    { key: 'evidence', area: 'govern', one: 'piece of evidence to review', many: 'pieces of evidence to review', hint: 'It proves nothing until somebody looked at it.', to: '/evidence', action: 'Review evidence', things: [], count: evidence.filter((record) => record.reviewState === 'Unreviewed').length },
+    { key: 'evidence', area: 'govern', one: 'piece of evidence to review', many: 'pieces of evidence to review', hint: 'It proves nothing until somebody looked at it.', to: '/evidence', action: 'Review evidence',
+      // A test result is reviewed where the work is checked, so it leads there.
+      things: evidence.filter((record) => record.reviewState === 'Unreviewed' && record.testResult).map((record) => ({ id: record.id, title: record.relatedCriterion, detail: record.testResult!.succeeded ? 'Tests passed' : 'Tests failed', to: `/work?item=${record.testResult!.workItemId}` })), count: evidence.filter((record) => record.reviewState === 'Unreviewed').length },
     { key: 'grants', area: 'govern', one: 'permission an agent asks for', many: 'permissions agents ask for', hint: 'It has no effect until it is approved.', to: '/agents', action: 'Decide', things: [], count: facts.grants },
     {
       key: 'repositories', area: 'setup', one: 'repository an agent added', many: 'repositories agents added', hint: 'No campaign starts from it until it is accepted.', to: '/source-control#repositories', action: 'Look at it',

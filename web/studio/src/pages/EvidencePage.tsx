@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EvidenceSaid } from '../components/EvidenceSaid';
 import { EmptyState, Panel } from '../components/Panel';
@@ -9,7 +10,12 @@ import type { EvidenceItem } from '../lib/types';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 
 export function EvidencePage() {
-  const { tenantId, live, busy, run, evidence, setEvidence } = useWorkspace();
+  const { tenantId, live, busy, run, evidence, setEvidence, knowledge } = useWorkspace();
+  // Accepted proof of a criterion that was changed afterwards: it proves the old text, so it counts for nothing now.
+  const outdated = evidence.filter((record) => {
+    const current = knowledge?.find((item) => item.id === record.criterionItemId)?.currentRevisionId;
+    return record.reviewState === 'Accepted' && Boolean(current && record.criterionRevisionId && current !== record.criterionRevisionId);
+  });
   const [reviewTarget, setReviewTarget] = useState<EvidenceItem | null>(null);
 
   async function acceptEvidence() {
@@ -31,6 +37,18 @@ export function EvidencePage() {
 
   return (
     <>
+      {outdated.length > 0 ? (
+        <Panel title={`Proof for an older text (${outdated.length})`} subtitle="Its criterion changed after it was accepted, so it proves nothing about the new text. Ask an agent to check the work again.">
+          <ul className="divide-y divide-[var(--line)]" aria-label="Proof for an older text">
+            {outdated.map((record) => (
+              <li key={record.id} className="px-5 py-3 text-sm">
+                <p className="break-words font-semibold">{record.relatedCriterion}</p>
+                {record.testResult ? <Link className="text-xs font-semibold text-[var(--signal)] hover:underline" to={`/work?item=${record.testResult.workItemId}`}>Look at the work</Link> : null}
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
         <Panel title="Evidence review" subtitle="Accepted evidence verifies a claim only while its criterion pin matches that item's current revision. A newer revision makes the pin stale (PRO-005, UI-03).">
         {evidence.length === 0 ? (
           <EmptyState label="No evidence records loaded." />

@@ -10,7 +10,7 @@ namespace DevWeave.Api.IntegrationTests;
 public sealed class TestTenantAuthenticationHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
     public const string SchemeName = "TestTenant";
-    private static readonly Guid TestPrincipalId = Guid.Parse("75f2ab39-d852-4a79-8a3c-b167dd2a1da2");
+    internal static readonly Guid TestPrincipalId = Guid.Parse("75f2ab39-d852-4a79-8a3c-b167dd2a1da2");
 
     public TestTenantAuthenticationHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,

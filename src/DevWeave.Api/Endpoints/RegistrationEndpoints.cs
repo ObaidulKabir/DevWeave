@@ -52,7 +52,7 @@ public static class RegistrationEndpoints
             if (PilotAuthEndpoints.IsPilotEnabled(environment, configuration))
             {
                 accessToken = services.GetRequiredService<PilotHumanTokenService>()
-                    .Issue(registered.Tenant.Id, registered.Owner.Id, platformAdmin: true);
+                    .Issue(registered.Tenant.Id, registered.Owner.Id);
             }
 
             return Results.Ok(new

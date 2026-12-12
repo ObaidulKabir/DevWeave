@@ -83,6 +83,11 @@ public sealed class McpCasePlaybookTests : IClassFixture<IdentityTestFactory>
         Assert.Contains("Prefer a profile of the built-in catalog", plannerTools["propose_spec_profile"], StringComparison.Ordinal);
         Assert.Contains("Only when nothing in the built-in catalog fits", plannerTools["propose_spec_overlay"], StringComparison.Ordinal);
         Assert.Contains("Look here before proposing anything", plannerTools["get_spec_catalog"], StringComparison.Ordinal);
+        // The design agent writes the criteria before the work (ADR-005), and hears it wherever it proposes work.
+        var plannerInit = await CallAsync(planner, url, 7, McpMethods.Initialize, null);
+        Assert.Contains(McpServer.CriteriaFirst, McpJson.Result(plannerInit).GetProperty("instructions").GetString(), StringComparison.Ordinal);
+        foreach (var name in new[] { "propose_initial_plan", "propose_plan_expansion" })
+            Assert.Contains(McpServer.CriteriaFirst, plannerTools[name], StringComparison.Ordinal);
 
         var executionTools = await ToolNamesAsync(executor, url, 2);
         Assert.Contains("request_assignment", executionTools);
